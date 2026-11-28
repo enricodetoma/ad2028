@@ -1,0 +1,235 @@
+# AGENTS.md
+
+Guidance for AI coding agents (and human contributors) working on **A.D. 2027**.
+Read this file before making changes. Keep it up to date when decisions change.
+
+> Status: **pre-alpha, repository bootstrapped.** Only `LICENSE`, `README.md` and this file exist.
+> Everything under "Planned layout" and "Commands" is the target, not the current state.
+> When you create a piece of the structure, update the relevant section here.
+
+## 1. Project summary
+
+**A.D. 2027** is an open source, browser-based, turn-based 4X strategy game with
+**simultaneous turn resolution**, about the conquest of space. It is inspired by
+[Legatum](https://playlegatum.com) (a Civilization VI-style web game) in architecture, not in setting.
+
+- **Multiplayer** (online, host-authoritative) and **single player vs AI**.
+- **Multilingual from the first commit**: English (`en`) and Italian (`it`) at launch; more languages via PRs.
+- **License:** MIT (see `LICENSE`).
+- Working title: *A.D. 2027*. Alternates considered: *Umbra 2027*, *Lagrange 2027*, *Selene 2027*, *L1: 2027*.
+  Note for SEO/branding: it can collide with the RTS *0 A.D.*; always write the full "A.D. 2027" form.
+
+### Setting and fiction
+
+Each player leads a **superpower** (e.g. USA, China, EU, India, Private Consortium) with asymmetric bonuses.
+Starting in **2027**, players build an autonomous **Moon base** and from it launch satellites to the
+**Sun–Earth Lagrange point L1** to shade the Earth and fight climate change.
+
+### Phases
+
+| Phase | Theme | Status |
+|-------|-------|--------|
+| 1 | Moon base + Lagrange shield | **In scope now** |
+| 2 | Mars colonization | Out of scope; keep architecture open for it (see §9) |
+
+### Phase 1 map model
+
+Two linked map layers:
+
+1. **Lunar surface** – hex map centered on the South Pole: ice-rich craters, peaks of eternal light, Helium-3 deposits, regolith.
+2. **Orbital map** – Earth, Moon, and Lagrange points L1–L5 with limited orbital slots (L1 is the contested one).
+
+### Core mechanics
+
+- **Global climate meter** (shared). If players ignore it and fight each other, Earth-side disasters cut *everyone's* budget and resupply. This is the "competition under common threat" lever.
+- **Contested resources:** best lunar hexes (water ice, He-3) and L1 slots.
+- **Asymmetric superpowers:** each has distinct bonuses, units and unique buildings.
+- **Resources (initial set):** Oxygen, Water, Food, Energy, Credits, Regolith/Minerals, Propellant, Helium-3.
+
+### Phase 1 completion goals (unlock Mars)
+
+A player completes Phase 1 only when **all four** structural goals are met:
+
+1. **Closed-Loop Self-Sufficiency** – Oxygen, Water, Food and Energy balances all positive for **5 consecutive turns** with **zero Earth cargo launches** received in that window.
+2. **Mass Driver** – build an electromagnetic catapult on the lunar surface (cheap launches to L1 thanks to low gravity).
+3. **Solar Shield Threshold (L1 quota)** – deploy and keep alive a satellite constellation at L1 that brings the player's **Active Shadow share to 100%** of their quota (stabilizing their share of the Earth thermal anomaly), and can beam clean power to Earth (Credits) or to the Moon (industry).
+4. **Cislunar Shipyard** – assemble, in lunar orbit or at L2, the frame of the first Mars colony ship using lunar-mined minerals and propellant made from polar ice.
+
+The **first** player to finish all four unlocks the Mars map with a tech bonus (**"Martian Pioneer"** perk).
+Others keep playing Phase 1 to catch up, or negotiate/sabotage access to the leader's L1 power network.
+All thresholds are tunable data (`data/`), never hardcoded; balance via the headless simulator.
+
+## 2. Architecture
+
+```
+┌───────────────────────────── Browser ─────────────────────────────┐
+│  TypeScript UI + 2D renderer (Canvas 2D / PixiJS)                 │
+│        ▲ commands / state views            │ i18n lookup          │
+│        │                                   ▼                      │
+│  Rust core compiled to WebAssembly   locales/*.json               │
+│  (deterministic, integer-only, no text, no graphics)              │
+└──────────────┬────────────────────────────────────────────────────┘
+               │ WebSocket (host ↔ relay ↔ guests)
+┌──────────────▼─────────────┐
+│ Cloudflare Worker +        │   Cloudflare Pages hosts the static
+│ Durable Objects (relay)    │   client + .wasm
+└────────────────────────────┘
+```
+
+- **Core (`crates/core`)** – Rust → WASM. Map generation, rules, simultaneous-turn resolution, climate model, AI.
+  Pure simulation. **No I/O, no clock, no RNG outside the seeded PRNG, no floating point, no user-facing strings.**
+- **Client (`web/`)** – TypeScript. UI, hex renderer, orbital view, i18n, input → commands.
+- **Relay (`server/`)** – Cloudflare Worker + Durable Objects. Lobby list, invite links, room membership,
+  turn-command forwarding, reconnection. It holds **no game logic**.
+- **Host-authoritative multiplayer:** the host's browser tab runs the authoritative core, the AI and saves.
+  Guests send *commands*; the host resolves each simultaneous turn and broadcasts the result
+  (state snapshot or turn event log). Treat guests as untrusted: the host validates every command.
+- **Headless CLI (`crates/sim`)** – runs AI-vs-AI games in parallel across cores for balancing.
+- **Tests:** Rust unit/property tests, golden determinism tests, Playwright for UI/e2e.
+
+## 3. Planned repository layout
+
+```
+/AGENTS.md
+/LICENSE                MIT
+/README.md
+/Cargo.toml             Rust workspace
+/crates/
+  core/                 game rules → WASM (no text, no float)
+  wasm/                 wasm-bindgen glue, thin API surface for the client
+  sim/                  headless balance/simulation CLI
+/data/                  tunable game data (units, buildings, goals, superpowers) – ids only, no prose
+/locales/
+  en.json               source-of-truth language
+  it.json
+/web/                   TypeScript client (Vite)
+/server/                Cloudflare Worker + Durable Objects relay (wrangler)
+/tests/e2e/             Playwright
+/docs/                  design notes, ADRs, translation guide
+```
+
+## 4. Hard rules (do not break)
+
+### 4.1 Determinism (core)
+- Same seed + same ordered commands ⇒ **bit-identical** state on every platform. Multiplayer and replays depend on it.
+- **Integer / fixed-point math only.** No `f32`/`f64` anywhere in `crates/core`. Use fixed-point newtypes for ratios (e.g. per-mille).
+- Use a **single seeded PRNG** owned by the game state (e.g. PCG/xoshiro implemented in-repo). No `rand::thread_rng`, no system time.
+- **No `HashMap`/`HashSet` iteration** where order affects results. Use `BTreeMap`/`Vec` or sort by stable id.
+- Resolve simultaneous commands in a **defined canonical order** (e.g. by phase, then player id, then command index), and document conflict rules (two players claiming the same hex/slot, etc.).
+- Add a golden test: fixed seed + scripted commands ⇒ expected state hash. Any intentional change to the hash must be called out in the PR.
+
+### 4.2 Language-agnostic core / i18n
+- The Rust core **never emits human-readable text.** It emits **stable keys and codes**:
+  e.g. `BUILDING_MASS_DRIVER`, `EVENT_SOLAR_FLARE`, `GOAL_CLOSED_LOOP`, with numeric parameters in structured form.
+- All visible text lives in `locales/<lang>.json` and is resolved in the TypeScript client.
+- **Every new key is added to both `en.json` and `it.json` in the same change.** `en.json` is the source of truth.
+  A CI check fails on missing/extra keys or mismatched placeholders between locales.
+- Use ICU-style placeholders and plural rules (`{count}`, plural forms). Never concatenate translated fragments. Never build sentences in code.
+- Don't hardcode strings in UI components, canvas labels, tooltips, error messages, or `aria-label`s.
+- Format numbers, dates and units through `Intl` using the active locale.
+- Key naming: `domain.thing.aspect`, lowercase, dot-separated (e.g. `building.mass_driver.name`, `building.mass_driver.desc`, `event.solar_flare.title`). Rust enum code `BUILDING_MASS_DRIVER` ↔ locale key `building.mass_driver.*` via a documented, mechanical mapping.
+- Adding a language = add `locales/<code>.json`, register it in the language list, run the locale check. No code changes elsewhere.
+
+### 4.3 Multiplayer & security
+- The relay is dumb and stateless w.r.t. rules. Never move game logic into the Worker.
+- Host validates all guest commands (ownership, costs, range, phase). Never trust client-supplied state.
+- No secrets in the repo. Cloudflare tokens/IDs come from environment/CI secrets only.
+- Support reconnection: a returning player resyncs from the host's latest snapshot.
+- Define and version the wire protocol (`protocol_version` in handshake); reject incompatible peers with a keyed error code (not text).
+
+### 4.4 Data-driven content
+- Units, buildings, goals, superpower perks, costs and thresholds live in `data/` (RON/JSON/TOML – pick one in the first data PR and record it in §8).
+- Data files reference ids only; names/descriptions come from locales.
+- Balance changes should be data changes, validated by the sim CLI, not code changes.
+
+## 5. Conventions
+
+- **Languages:** Rust (stable, `edition = "2021"` or newer), TypeScript (`strict: true`). Code, comments, commit messages, docs and identifiers are in **English**.
+- **Rust:** `cargo fmt`, `cargo clippy -- -D warnings`. Prefer small modules, explicit types for ids (`PlayerId`, `HexCoord`, `BuildingId`), no `unwrap()` in non-test code (return `Result`/error codes).
+- **TypeScript:** ESLint + Prettier, no `any`, wrap the WASM API in a typed module; UI never reaches into raw WASM memory.
+- **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`); one logical change per commit.
+- **Branches/PRs:** small PRs, each with tests; don't mix refactors with behavior changes. Don't open a PR unless asked.
+- **Tests required for:** every rule in the core, every completion goal, command conflict resolution, serialization round-trips, determinism golden hash, locale key parity.
+- **Docs:** significant decisions go in `docs/adr/NNNN-title.md`.
+- Don't add dependencies casually, especially to `crates/core` (it must stay small, `no_std`-friendly if feasible, and WASM-compatible). Justify new deps in the PR.
+- Accessibility: keyboard-navigable UI, sufficient contrast, no color-only signalling (the climate meter and shadow share must also be readable as numbers/patterns).
+
+## 6. Commands (target; create them as the workspace appears)
+
+```bash
+# Rust
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+
+# WASM build (core → web)
+wasm-pack build crates/wasm --target web --out-dir ../../web/src/wasm
+
+# Client
+cd web && npm install
+npm run dev            # local dev server
+npm run lint && npm run typecheck && npm test
+npm run check:locales  # en/it key + placeholder parity
+
+# Relay (local)
+cd server && npx wrangler dev
+
+# E2E
+npx playwright test --trace off
+
+# Headless balance sim
+cargo run -p sim --release -- --games 1000 --players 5 --seed 42 --jobs auto
+```
+
+Keep this list truthful: when a command is added, renamed or removed, edit this section in the same change.
+
+## 7. Roadmap
+
+Estimated durations are for a small team; treat as ordering, not promises.
+
+| # | Stage | Months | Goal | Key deliverables |
+|---|-------|--------|------|------------------|
+| 1 | Foundation & core | 1–2 | Rust/WASM engine + i18n skeleton | Lunar hex map generator, base resource model, WASM build pipeline, working `en`/`it` switching, locale CI check, determinism golden test |
+| 2 | Single-player gameplay | 3–4 | Full Phase 1 loop vs AI | Base building, Mass Driver, L1 orbital view, global-warming/climate simulation, the 4 completion goals, basic AI |
+| 3 | Multiplayer & lobby | 5–6 | Online simultaneous turns | Worker + Durable Objects relay, rooms with invite links, simultaneous-turn conflict resolution, local/cloud saves, reconnection |
+| 4 | Polish & balance | 7–8 | UX and tuned simulations | AI-vs-AI headless balancing, bilingual interactive tutorial, final art and audio |
+| 5 | Open source launch & Mars bridge | 9+ | Public v1.0 | Public repo and deploy, extension points for the Mars phase |
+
+### Suggested first implementation steps (Stage 1)
+
+1. Cargo workspace with `crates/core` (deterministic types: fixed-point, PRNG, `HexCoord`, ids) and CI running fmt/clippy/test.
+2. Lunar map generator (seeded; South Pole region; ice craters, eternal-light peaks, He-3) + tests for determinism and invariants.
+3. Game state, resource model and turn skeleton with canonical command ordering + golden hash test.
+4. `crates/wasm` glue and a minimal Vite client rendering the hex map.
+5. i18n: `locales/en.json` + `it.json`, loader, language switcher, `check:locales` script wired into CI.
+6. Cloudflare Pages deploy of the static client (relay comes in Stage 3).
+
+## 8. Decisions log
+
+Record decisions here (or link an ADR). Add the date.
+
+| Date | Decision |
+|------|----------|
+| 2026-11-28 | Name: **A.D. 2027**. License: MIT. |
+| 2026-11-28 | Stack: Rust→WASM core, TypeScript client with 2D renderer, Cloudflare Pages + Workers/Durable Objects relay. |
+| 2026-11-28 | Multiplayer model: host-authoritative, simultaneous turn resolution, relay with no game logic. |
+| 2026-11-28 | Languages at launch: `en` (source of truth), `it`. Core emits keys only. |
+| _open_ | Renderer: Canvas 2D vs PixiJS. |
+| _open_ | Data format for `data/`: RON vs JSON vs TOML. |
+| _open_ | Snapshot vs event-log sync between host and guests. |
+| _open_ | Team play / alliances in Phase 1 (Legatum has permanent co-op teams). |
+
+## 9. Keeping Phase 2 (Mars) possible
+
+- Model the world as a set of **maps/layers with ids** (`Moon`, `Orbit`, later `Mars`), not as one hardcoded map.
+- A player's **phase state** (`Phase1`, `Phase1Complete`, `Phase2`) is part of the core state; goals are generic `Goal` objects evaluated by the rules engine.
+- Phase 1 completion grants **unlock flags/perks**, consumed later by the Mars content; don't special-case Mars inside Phase 1 code.
+- Keep resources, units and buildings extensible via data so Mars adds content without touching the engine.
+
+## 10. Agent working agreements
+
+- Plan briefly, then implement; run the relevant checks from §6 before finishing and report honestly what passed or failed.
+- Prefer minimal diffs that match existing patterns. Don't refactor unrelated code.
+- If a requirement conflicts with §4 (determinism, i18n, security), stop and flag it instead of working around it.
+- Never commit secrets, generated `.wasm`/`node_modules`/`target` artifacts, or large binaries without discussing it.
+- Update this file when you add structure, commands or decisions.

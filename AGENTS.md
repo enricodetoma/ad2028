@@ -63,7 +63,7 @@ All thresholds are tunable data (`data/`), never hardcoded; balance via the head
 
 ```
 ┌───────────────────────────── Browser ─────────────────────────────┐
-│  TypeScript UI + 2D renderer (Canvas 2D / PixiJS)                 │
+│  TypeScript UI + MapRenderer (Canvas 2D surface, Three.js orbit)  │
 │        ▲ commands / state views            │ i18n lookup          │
 │        │                                   ▼                      │
 │  Rust core compiled to WebAssembly   locales/*.json               │
@@ -78,7 +78,11 @@ All thresholds are tunable data (`data/`), never hardcoded; balance via the head
 
 - **Core (`crates/core`)** – Rust → WASM. Map generation, rules, simultaneous-turn resolution, climate model, AI.
   Pure simulation. **No I/O, no clock, no RNG outside the seeded PRNG, no floating point, no user-facing strings.**
-- **Client (`web/`)** – TypeScript. UI, hex renderer, orbital view, i18n, input → commands.
+- **Client (`web/`)** – TypeScript. UI, map rendering, i18n, input → commands.
+  - **Lunar surface:** hex map drawn with the **HTML Canvas 2D API** (no PixiJS). Terrain is cached in chunks per zoom level; tokens, banners and text are drawn in screen space so they stay crisp. Same approach as Legatum (`app/src/map/render.ts`).
+  - **Orbital view (Earth–Moon–L1…L5):** **Three.js**, added in Stage 2 and loaded lazily (dynamic import) so the surface view never pays for it.
+  - **`MapRenderer` interface:** the UI talks only to this interface (`mount`, `resize`, `setView`, `draw`, `pick`, `dispose`); no component touches a canvas or a Three.js object directly. This keeps the backend swappable (e.g. one Three.js scene for both views, or PixiJS if profiling demands it).
+  - HUD, labels and tooltips are DOM over the canvas, which keeps i18n and accessibility simple.
 - **Relay (`server/`)** – Cloudflare Worker + Durable Objects. Lobby list, invite links, room membership,
   turn-command forwarding, reconnection. It holds **no game logic**.
 - **Host-authoritative multiplayer:** the host's browser tab runs the authoritative core, the AI and saves.
@@ -214,7 +218,8 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-28 | Stack: Rust→WASM core, TypeScript client with 2D renderer, Cloudflare Pages + Workers/Durable Objects relay. |
 | 2026-11-28 | Multiplayer model: host-authoritative, simultaneous turn resolution, relay with no game logic. |
 | 2026-11-28 | Languages at launch: `en` (source of truth), `it`. Core emits keys only. |
-| _open_ | Renderer: Canvas 2D vs PixiJS. |
+| 2026-11-28 | Renderer: Canvas 2D for the lunar hex map (as in Legatum), Three.js for the 3D orbital view, both behind a `MapRenderer` interface. PixiJS rejected for now: it is 2D-only (Three.js would still be needed for orbit) and adds a dependency without a proven need. |
+| _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js), or (b) profiling shows Canvas 2D is a bottleneck on large maps. |
 | _open_ | Data format for `data/`: RON vs JSON vs TOML. |
 | _open_ | Snapshot vs event-log sync between host and guests. |
 | _open_ | Team play / alliances in Phase 1 (Legatum has permanent co-op teams). |

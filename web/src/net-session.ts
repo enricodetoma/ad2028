@@ -66,6 +66,7 @@ export class HostSession implements GameSession {
   private link: RelayLink;
   private coordinator: HostCoordinator | undefined;
   private lastError: string | undefined;
+  private readonly teamBySeat = new Map<number, number>();
   private linkStatus: LinkStatus = 'connecting';
   private pendingEnd: ((r: TurnResolvedMsg) => void) | undefined;
   private readonly lobbyCbs: ((s: LobbyState) => void)[] = [];
@@ -114,6 +115,17 @@ export class HostSession implements GameSession {
     this.link.send({ type: 'configure', seats: kinds as ('open' | 'ai')[] });
   }
 
+  /** Lobby team of a seat (`null` = alone). Teammates share vision and the Mars unlock. */
+  setTeam(seat: number, team: number | null): void {
+    if (team === null) this.teamBySeat.delete(seat);
+    else this.teamBySeat.set(seat, team);
+    this.emitLobby();
+  }
+
+  teamOf(seat: number): number | null {
+    return this.teamBySeat.get(seat) ?? null;
+  }
+
   /** Starts the game with the guests that are connected now; empty seats are played by the AI. */
   async startGame(): Promise<PlayerViewMsg> {
     const guestSeats = this.seats.filter((s) => s.kind === 'guest').map((s) => s.seat);
@@ -125,7 +137,7 @@ export class HostSession implements GameSession {
       radius: this.o.radius,
       players: this.o.seatCount,
       seats,
-      ...(this.o.teams ? { teams: this.o.teams } : {}),
+      ...(this.o.teams ? { teams: this.o.teams } : this.teamsFromLobby()),
     };
     this.coordinator = new HostCoordinator({
       transport: this.o.transport,
@@ -147,6 +159,13 @@ export class HostSession implements GameSession {
     void this.autosave();
     this.emitLobby();
     return view;
+  }
+
+  private teamsFromLobby(): { teams: (number | null)[] } | Record<string, never> {
+    if (this.teamBySeat.size === 0) return {};
+    return {
+      teams: Array.from({ length: this.o.seatCount }, (_, i) => this.teamBySeat.get(i) ?? null),
+    };
   }
 
   /** After a host reload: continue the saved game and re-announce ourselves to the guests. */

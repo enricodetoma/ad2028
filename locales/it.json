@@ -360,5 +360,7 @@
   "tutorial.orbit.launch": "Nel pannello Orbita metti in coda uno schermo solare per L1. Servono minerali e crediti.",
   "tutorial.orbit.arrive": "Termina i turni finché non arriva: gli schermi a L1 raffreddano la Terra e contano per l'obiettivo 3.",
   "footer.privacy": "Privacy",
-  "footer.credits": "Crediti"
+  "footer.credits": "Crediti",
+  "lobby.team": "Squadra",
+  "lobby.team_none": "Da solo"
 }

@@ -203,6 +203,22 @@ describe('online play over an in-memory relay', () => {
     ).toBe(true);
   });
 
+  it('lobby teams give teammates shared vision and a shared team id', async () => {
+    const { host, connectGuest } = await lobby();
+    const { guest } = await connectGuest();
+    host.setTeam(0, 1);
+    host.setTeam(1, 1);
+    expect(host.teamOf(1)).toBe(1);
+    await host.startGame();
+    await guest.started();
+    const gv = await guest.view();
+    const hv = await host.view();
+    expect(gv.team).toBe(hv.team);
+    // The guest sees the host's base from turn 1 (shared vision); without a team it would not.
+    expect(gv.structures.some((s) => s.owner === 0)).toBe(true);
+    expect(gv.rivals.find((r) => r.id === 0)?.team).toBe(gv.team);
+  });
+
   it('a guest cannot claim a seat once the game started, and a kicked guest is told', async () => {
     const { host, relay, connectGuest } = await lobby(3);
     const { guest } = await connectGuest();

@@ -14,34 +14,69 @@
         <p>A.D. 2028 has no accounts, no analytics and no advertising, and it sets no cookies.</p>
         <h2>Stored in your browser</h2>
         <ul>
-          <li><code>localStorage</code>: your language, and (online games) the room code plus your seat token or host token so you can come back to the same game.</li>
-          <li><code>IndexedDB</code>: your saved games. Nothing is uploaded unless you host an online game (see below).</li>
+          <li>
+            <code>localStorage</code>: your language, and (online games) the room code plus your
+            seat token or host token so you can come back to the same game.
+          </li>
+          <li>
+            <code>IndexedDB</code>: your saved games. Nothing is uploaded unless you host an online
+            game (see below).
+          </li>
         </ul>
         <h2>Online games (the relay)</h2>
-        <p>The multiplayer relay, a Cloudflare Worker, stores only what a room needs: the room code, which seats are open, taken or played by the AI, the display name a guest typed,
-        and <em>hashes</em> of the seat and host tokens (never the tokens). It forwards game messages between players without reading them and does not log them.
-        The host's browser keeps the game; if you host, an <em>encrypted</em> copy of the save is also stored on the relay (the key never leaves your browser).
-        Rooms without their host are deleted after 7 days.</p>
-        <p>Like any web service, Cloudflare processes connection metadata such as your IP address to deliver the site and the relay; the relay uses it only for in-memory rate limiting of room creation.</p>
+        <p>
+          The multiplayer relay, a Cloudflare Worker, stores only what a room needs: the room code,
+          which seats are open, taken or played by the AI, the display name a guest typed, and
+          <em>hashes</em> of the seat and host tokens (never the tokens). It forwards game messages
+          between players without reading them and does not log them. The host's browser keeps the
+          game; if you host, an <em>encrypted</em> copy of the save is also stored on the relay (the
+          key never leaves your browser). Rooms without their host are deleted after 7 days.
+        </p>
+        <p>
+          Like any web service, Cloudflare processes connection metadata such as your IP address to
+          deliver the site and the relay; the relay uses it only for in-memory rate limiting of room
+          creation.
+        </p>
         <h2>Contact</h2>
-        <p>Open an issue on <a href="https://github.com/enricodetoma/ad2028">GitHub</a>. See also <code>SECURITY.md</code> in the repository.</p>
+        <p>
+          Open an issue on <a href="https://github.com/enricodetoma/ad2028">GitHub</a>. See also
+          <code>SECURITY.md</code> in the repository.
+        </p>
       </section>
       <section lang="it">
         <h1>Privacy</h1>
         <p>A.D. 2028 non ha account, né statistiche, né pubblicità, e non imposta cookie.</p>
         <h2>Cosa resta nel tuo browser</h2>
         <ul>
-          <li><code>localStorage</code>: la lingua e, nelle partite online, il codice della stanza con il token del tuo posto o dell'host, per poter tornare nella stessa partita.</li>
-          <li><code>IndexedDB</code>: le tue partite salvate. Nulla viene caricato, a meno che tu non ospiti una partita online (vedi sotto).</li>
+          <li>
+            <code>localStorage</code>: la lingua e, nelle partite online, il codice della stanza con
+            il token del tuo posto o dell'host, per poter tornare nella stessa partita.
+          </li>
+          <li>
+            <code>IndexedDB</code>: le tue partite salvate. Nulla viene caricato, a meno che tu non
+            ospiti una partita online (vedi sotto).
+          </li>
         </ul>
         <h2>Partite online (il relay)</h2>
-        <p>Il relay multigiocatore, un Cloudflare Worker, conserva solo ciò che serve a una stanza: il codice, quali posti sono liberi, occupati o giocati dall'IA, il nome che un ospite ha digitato
-        e gli <em>hash</em> dei token del posto e dell'host (mai i token). Inoltra i messaggi di gioco fra i giocatori senza leggerli e non li registra.
-        La partita vive nel browser dell'host; se ospiti, sul relay viene tenuta anche una copia <em>cifrata</em> del salvataggio (la chiave non lascia il tuo browser).
-        Le stanze senza host vengono cancellate dopo 7 giorni.</p>
-        <p>Come ogni servizio web, Cloudflare tratta metadati di connessione come il tuo indirizzo IP per servire il sito e il relay; il relay lo usa solo per limitare in memoria la creazione di stanze.</p>
+        <p>
+          Il relay multigiocatore, un Cloudflare Worker, conserva solo ciò che serve a una stanza:
+          il codice, quali posti sono liberi, occupati o giocati dall'IA, il nome che un ospite ha
+          digitato e gli <em>hash</em> dei token del posto e dell'host (mai i token). Inoltra i
+          messaggi di gioco fra i giocatori senza leggerli e non li registra. La partita vive nel
+          browser dell'host; se ospiti, sul relay viene tenuta anche una copia <em>cifrata</em> del
+          salvataggio (la chiave non lascia il tuo browser). Le stanze senza host vengono cancellate
+          dopo 7 giorni.
+        </p>
+        <p>
+          Come ogni servizio web, Cloudflare tratta metadati di connessione come il tuo indirizzo IP
+          per servire il sito e il relay; il relay lo usa solo per limitare in memoria la creazione
+          di stanze.
+        </p>
         <h2>Contatti</h2>
-        <p>Apri una issue su <a href="https://github.com/enricodetoma/ad2028">GitHub</a>. Vedi anche <code>SECURITY.md</code> nel repository.</p>
+        <p>
+          Apri una issue su <a href="https://github.com/enricodetoma/ad2028">GitHub</a>. Vedi anche
+          <code>SECURITY.md</code> nel repository.
+        </p>
       </section>
     </main>
   </body>

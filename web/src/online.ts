@@ -154,7 +154,42 @@ export function initOnline(ctx: OnlineContext): {
                   : tr.t('lobby.make_ai'),
             )
           : null;
-      return h('li', {}, h('strong', {}, `${s.seat + 1}. `), label, presence, ' ', controls);
+      const teamSelect =
+        isHost && state.status === 'lobby'
+          ? h(
+              'label',
+              { class: 'inline' },
+              tr.t('lobby.team'),
+              h(
+                'select',
+                {
+                  onchange: (e) => {
+                    const v = (e.target as HTMLSelectElement).value;
+                    session.setTeam(s.seat, v === '' ? null : Number(v));
+                  },
+                },
+                h(
+                  'option',
+                  { value: '', selected: session.teamOf(s.seat) === null },
+                  tr.t('lobby.team_none'),
+                ),
+                ...[1, 2, 3, 4].map((t) =>
+                  h('option', { value: t, selected: session.teamOf(s.seat) === t }, String(t)),
+                ),
+              ),
+            )
+          : null;
+      return h(
+        'li',
+        {},
+        h('strong', {}, `${s.seat + 1}. `),
+        label,
+        presence,
+        ' ',
+        controls,
+        ' ',
+        teamSelect,
+      );
     });
     put(
       byId('lobby-body'),

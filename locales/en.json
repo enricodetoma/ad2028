@@ -360,5 +360,7 @@
   "tutorial.orbit.launch": "In the Orbit panel queue a solar shade for L1. It needs minerals and credits.",
   "tutorial.orbit.arrive": "End turns until it arrives: shades at L1 cool the Earth and count towards goal 3.",
   "footer.privacy": "Privacy",
-  "footer.credits": "Credits"
+  "footer.credits": "Credits",
+  "lobby.team": "Team",
+  "lobby.team_none": "Alone"
 }

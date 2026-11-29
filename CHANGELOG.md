@@ -11,6 +11,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow `docs/a
 - Online multiplayer: Cloudflare relay (Worker + Durable Objects), host-authoritative simultaneous turns, invite links, reconnection, turn timers with AI takeover,
   diplomacy, teams, encrypted cloud saves.
 - Accessibility audit (axe), bundle-size budgets, pseudo-locale, randomised hardening tests, a CSP test that plays under the production policy.
+- Original vector art (superpower emblems, resource icons, `docs/art/style.md`) and generative ambient music.
 - Undo/redo, keyboard shortcuts, turn summary, settings, synthesised sound effects, map pings for teammates, simulator matrices.
 - Mars preview: the colony ship can leave for Mars and, six turns later, a colony appears on a deterministic Mars surface that the UI can show (`LayerId`); nothing can be built there yet. `RULES_VERSION` 5.
 ### Changed

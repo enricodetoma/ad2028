@@ -538,3 +538,8 @@ dialog::backdrop {
 [hidden] {
   display: none !important;
 }
+
+svg.art {
+  vertical-align: -0.2em;
+  flex: none;
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SOUNDS, outputGain, soundForTurn } from './audio';
+import { CHORD_SECONDS, PROGRESSION, chordAt, musicGain } from './music';
 import { DEFAULT_SETTINGS, clampSettings, loadSettings, saveSettings } from './settings';
 
 describe('settings', () => {
@@ -7,6 +8,7 @@ describe('settings', () => {
     expect(clampSettings({})).toEqual(DEFAULT_SETTINGS);
     expect(clampSettings({ volume: 500, scale: 10, sound: true })).toEqual({
       sound: true,
+      music: false,
       volume: 100,
       scale: 80,
     });
@@ -21,8 +23,8 @@ describe('settings', () => {
       getItem: (k: string) => mem.get(k) ?? null,
       setItem: (k: string, v: string) => void mem.set(k, v),
     };
-    saveSettings({ sound: true, volume: 30, scale: 120 }, storage);
-    expect(loadSettings(storage)).toEqual({ sound: true, volume: 30, scale: 120 });
+    saveSettings({ sound: true, music: true, volume: 30, scale: 120 }, storage);
+    expect(loadSettings(storage)).toEqual({ sound: true, music: true, volume: 30, scale: 120 });
     mem.set('ad2028.settings', '{not json');
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
     expect(
@@ -66,5 +68,26 @@ describe('audio', () => {
     expect(soundForTurn(['life_support_shortage'], ['bad'])).toBe('bad');
     expect(soundForTurn(['climate_eased'], ['good'])).toBe('good');
     expect(soundForTurn(['construction_started'], ['info'])).toBe('turn');
+  });
+});
+
+describe('music', () => {
+  it('is silent when off and very quiet when on', () => {
+    expect(musicGain({ music: false, volume: 100 })).toBe(0);
+    expect(musicGain({ music: true, volume: 0 })).toBe(0);
+    expect(musicGain({ music: true, volume: 100 })).toBeLessThanOrEqual(0.1);
+  });
+
+  it('loops a progression of sane chords', () => {
+    expect(CHORD_SECONDS).toBeGreaterThan(2);
+    for (const chord of PROGRESSION) {
+      expect(chord.length).toBeGreaterThanOrEqual(3);
+      for (const f of chord) {
+        expect(f).toBeGreaterThan(40);
+        expect(f).toBeLessThan(800);
+      }
+    }
+    expect(chordAt(0)).toEqual(chordAt(PROGRESSION.length));
+    expect(chordAt(-1)).toEqual(chordAt(PROGRESSION.length - 1));
   });
 });

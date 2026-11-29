@@ -1,5 +1,12 @@
 {
-  "config": {"games": 300, "players": 4, "seed": 7000, "radius": 24, "max_turns": 300, "difficulty": "normal"},
+  "config": {
+    "games": 300,
+    "players": 4,
+    "seed": 7000,
+    "radius": 24,
+    "max_turns": 300,
+    "difficulty": "normal"
+  },
   "tolerance_permille": 60,
   "metrics": {
     "anomaly_peak_mean": 1256,

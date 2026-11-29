@@ -3,6 +3,7 @@
  * `MapViewController`; all text comes from the translator, all numbers from the engine.
  */
 import { CanvasMapRenderer, PLAYER_COLORS } from './canvas-renderer';
+import { emblem, resourceIcon } from './art';
 import { svgPoints } from './building-shapes';
 import { soundForTurn, type SoundName } from './audio';
 import { DepositKind, Light, Terrain, type Tile } from './core';
@@ -542,7 +543,7 @@ export class GameScreen {
       return h(
         'tr',
         { class: deficit ? 'deficit' : '' },
-        h('th', { scope: 'row' }, this.tr.t(`resource.${k}`)),
+        h('th', { scope: 'row' }, resourceIcon(k), ' ', this.tr.t(`resource.${k}`)),
         h('td', { class: 'num' }, this.tr.number(v.own.stock[k])),
         h(
           'td',
@@ -559,7 +560,8 @@ export class GameScreen {
       h(
         'p',
         { class: 'muted' },
-        `${this.tr.t(`superpower.${v.own.superpower}.name`)} · ${this.tr.t(`phase.${v.own.phase}`)}`,
+        emblem(v.own.superpower),
+        ` ${this.tr.t(`superpower.${v.own.superpower}.name`)} · ${this.tr.t(`phase.${v.own.phase}`)}`,
       ),
       v.own.in_shortage && h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.shortage')),
       h(
@@ -627,6 +629,8 @@ export class GameScreen {
           style: `background:${PLAYER_COLORS[r.id % PLAYER_COLORS.length] ?? '#fff'}`,
           'aria-hidden': 'true',
         }),
+        emblem(r.superpower, 18),
+        ' ',
         `${this.name(r.id)} · ${this.tr.t(`superpower.${r.superpower}.name`)} · ${this.tr.t('rival.goals', { count })}`,
         v.pioneers.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.pioneer')}`),
       );

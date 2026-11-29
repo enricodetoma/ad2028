@@ -3,13 +3,15 @@
 export interface Settings {
   /** Sound effects on or off. Off by default until the player turns them on. */
   sound: boolean;
-  /** 0..100. */
+  /** Ambient music on or off. Off by default. */
+  music: boolean;
+  /** 0..100 (shared by sound effects and music). */
   volume: number;
   /** Interface text scale in percent (80..140). */
   scale: number;
 }
 
-export const DEFAULT_SETTINGS: Settings = { sound: false, volume: 50, scale: 100 };
+export const DEFAULT_SETTINGS: Settings = { sound: false, music: false, volume: 50, scale: 100 };
 const KEY = 'ad2028.settings';
 
 export function clampSettings(s: Partial<Settings>): Settings {
@@ -17,6 +19,7 @@ export function clampSettings(s: Partial<Settings>): Settings {
     typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : d;
   return {
     sound: typeof s.sound === 'boolean' ? s.sound : DEFAULT_SETTINGS.sound,
+    music: typeof s.music === 'boolean' ? s.music : DEFAULT_SETTINGS.music,
     volume: num(s.volume, 0, 100, DEFAULT_SETTINGS.volume),
     scale: num(s.scale, 80, 140, DEFAULT_SETTINGS.scale),
   };

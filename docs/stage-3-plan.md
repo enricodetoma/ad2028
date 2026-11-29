@@ -4,13 +4,14 @@
 
 Steps 3.1–3.16 are implemented and 3.17 is verified against a real workerd relay by the integration and Playwright suites; the pieces that
 need a real Cloudflare account are **not** verified. Deviations and gaps:
-* the relay has a Node-independent `RoomCore` (unit tested) plus the Worker/Durable Object adapter; no Node dev server was needed because `wrangler dev` runs in CI;
-* 3.5: a separate Worker, a `staging` environment and a `deploy-relay` CI job are configured but were never deployed from here;
-* 3.12/3.13: diplomacy (treaties, war, sabotage) and teams (shared vision, Credits gifts, shared Mars unlock) are in the core, wasm API and UI
+
+- the relay has a Node-independent `RoomCore` (unit tested) plus the Worker/Durable Object adapter; no Node dev server was needed because `wrangler dev` runs in CI;
+- 3.5: a separate Worker, a `staging` environment and a `deploy-relay` CI job are configured but were never deployed from here;
+- 3.12/3.13: diplomacy (treaties, war, sabotage) and teams (shared vision, Credits gifts, shared Mars unlock) are in the core, wasm API and UI
   (diplomacy panel), the host assigns teams in the lobby and teammates can ping hexes for each other (host-relayed, one per second per seat);
-* 3.15: the cloud save is an encrypted blob stored by the relay (key derived from the host token); there is no manual hand-off of a save to another host;
-* 3.16: soak numbers in `docs/ops/soak.md` are local; Cloudflare CPU/cost not measured;
-* AI diplomacy is limited to accepting proposals (`AiParams::accepts_treaties`); the AI never proposes or declares war.
+- 3.15: the cloud save is an encrypted blob stored by the relay (key derived from the host token); there is no manual hand-off of a save to another host;
+- 3.16: soak numbers in `docs/ops/soak.md` are local; Cloudflare CPU/cost not measured;
+- AI diplomacy is limited to accepting proposals (`AiParams::accepts_treaties`); the AI never proposes or declares war.
 
 > Goal (from `AGENTS.md` §7): people play the Phase 1 loop **online with simultaneous turns**: a host opens a room,
 > shares an invite link, guests join from their browsers, and every turn is resolved by the host's core and delivered
@@ -49,6 +50,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 ## Track A — Protocol and relay
 
 ### 3.1 Wire protocol specification
+
 - **Goal:** one written, versioned protocol that host, guests and relay agree on.
 - **Work:** ADR `docs/adr/NNNN-wire-protocol.md` and `docs/protocol.md`. Two layers:
   1. **Relay envelope** (the only thing the Worker reads): `hello`, `create_room`, `join_room`, `leave`, `forward { to: seat | host, payload }`,
@@ -61,6 +63,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Decision needed:** whether game payloads are encrypted end-to-end host↔guest (keeps the relay blind, costs complexity). Proposal: not in Stage 3; payloads are already filtered per seat.
 
 ### 3.2 Relay skeleton (`server/`)
+
 - **Goal:** a Worker + one Durable Object per room that forwards WebSocket messages.
 - **Work:** `server/wrangler.jsonc`, `server/src/index.ts` (HTTP routing, upgrade to WebSocket, room-code → DO id), `RoomDO` using the
   **WebSocket Hibernation API** so idle rooms cost nothing. The DO stores only membership: room code, host connection, seat list, hashed seat tokens,
@@ -68,6 +71,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Tests:** create/join/forward/leave in-process; DO survives hibernation with membership intact; relay never inspects `payload`.
 
 ### 3.3 Rooms, seats and tokens
+
 - **Goal:** the identity model, without accounts.
 - **Work:** host creates a room and receives a **host token**; the host defines seats (`human_open`, `human_reserved`, `ai`). A guest claiming a seat receives a
   **seat token** (random 128-bit, stored hashed in the DO, kept by the guest in `localStorage` per game). Invite link `https://ad2028.com/#room=<code>`
@@ -76,6 +80,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Tests:** a token opens only its own seat; reused/forged tokens refused; seat cannot be taken twice; expired rooms are cleaned up.
 
 ### 3.4 Relay hardening
+
 - **Goal:** the relay is safe to expose publicly.
 - **Work:** caps (placeholders): guest message ≤ 64 KiB, host message ≤ 1 MiB (views), ≤ 8 seats per room, rate limits per connection and per IP for
   room creation/joins; `Origin` check (`ad2028.com`, `www.ad2028.com`, localhost in dev); heartbeat/ping and idle timeouts; no logging of payloads;
@@ -83,6 +88,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Tests:** each cap and limit returns its keyed code; wrong origin refused; a flood from one connection does not affect another room.
 
 ### 3.5 Relay deploy
+
 - **Goal:** the relay runs in production next to the site.
 - **Work:** decide the origin (proposal: `relay.ad2028.com` as a separate Worker, so static-site deploys and relay deploys are independent);
   CI job `deploy-relay` on push to `main` (same secrets as `docs/deploy.md`, token permissions extended to Durable Objects); a **staging** environment
@@ -92,12 +98,14 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 ## Track B — Game session
 
 ### 3.6 Session abstraction in the client
+
 - **Goal:** the UI does not know whether the game is local or online.
 - **Work:** `GameSession` interface in `web/src/session/`: `view()`, `draftOrders()`, `submit()`, `setReady()`, `onTurnResolved()`, `onPresence()`.
   Implementations: `LocalSession` (single player: core + AI workers in this tab), `HostSession` (core + AI here, plus relay), `GuestSession` (relay only, no core).
 - **Tests:** the single-player Playwright flow from 2.13 passes unchanged on `LocalSession`.
 
 ### 3.7 Host loop
+
 - **Goal:** the host tab is the authority for one game.
 - **Work:** the host collects `submit_orders` per seat (latest submission per turn wins until `ready`), AI seats are filled by the AI worker, and when every
   seat is ready (or the timer expires, 3.10) it calls `resolve_turn`, then sends each seat **only its own** `PlayerView` + `VisibleEvent`s. The host validates
@@ -107,6 +115,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
   scripted 3-seat online game produces the same `state_hash` as the same orders resolved locally.
 
 ### 3.8 Guest client
+
 - **Goal:** a guest plays from views only.
 - **Work:** `GuestSession` renders the received `PlayerView`, drafts orders locally, shows other seats' ready state, and keeps **unsent edits only for the same
   game and turn** (`localStorage`, discarded on a new turn). Client-side checks are hints only; the host decides.
@@ -114,6 +123,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
   unsent edits restored after a reload in the same turn and dropped after a turn change.
 
 ### 3.9 Reconnection
+
 - **Goal:** closing a tab or losing Wi-Fi does not end the game.
 - **Work:** guest: `join_room` with its seat token ⇒ the host sends a fresh `view_snapshot`; previously sent orders are **never replayed blindly**. Host: on reload it
   loads the autosave, re-opens the room with the host token, and guests in `paused` state resume. Exponential backoff with jitter on the client; presence
@@ -123,6 +133,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Tests:** kill and restore guest and host connections mid-turn in e2e; no duplicated orders; resumed state hash equals uninterrupted run.
 
 ### 3.10 Dropped seats and turn timers
+
 - **Goal:** one absent player cannot block a room forever.
 - **Work:** lobby options: turn timer (off / placeholder 2, 5, 15 min, or "async" 24 h), what happens to a seat that misses the deadline (`skip` = no orders,
   or `ai_takeover` after N missed turns, using the Stage 2 AI from the host). The host can kick a seat (it becomes AI or open). All choices are visible in
@@ -132,6 +143,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 ## Track C — Rules that multiplayer exposes
 
 ### 3.11 Final simultaneous-conflict rules
+
 - **Goal:** replace the Stage 1 placeholder ("everyone on the contested hex/slot bounces") with rules that feel fair between humans.
 - **Work:** write the rules in an ADR first, then implement in `turn.rs`. Candidates: keep bounce (simple, punishes both); **tie-break by a sealed bid** of
   Credits/Influence; priority to the player with an adjacent structure; or seeded random winner. Cover hexes, orbital slots (2.4), and same-turn goal completion.
@@ -139,6 +151,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Tests:** one test per conflict shape (2 and 3 players, hex and slot, mixed with affordability failure); golden hashes updated deliberately.
 
 ### 3.12 Diplomacy (minimal)
+
 - **Goal:** peace, war and alliance between teams (`AGENTS.md` §1), with no tech/resource trading.
 - **Work:** `DiplomaticState` per team pair in `GameState`; orders `ProposeTreaty`, `AcceptTreaty`, `DeclareWar` resolved at a defined pipeline phase; what war
   enables in Phase 1 (proposal: contesting adjacent hexes, sabotage of a rival's L1 power network — open question 7 of Stage 2) and what peace forbids.
@@ -147,6 +160,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Tests:** state transitions, simultaneous proposals in the same turn, war-only orders refused at peace, AI responds deterministically.
 
 ### 3.13 Co-op teams (lobby option)
+
 - **Goal:** permanent lobby-chosen teams (e.g. 2 humans vs AI) as decided on 2026-11-29.
 - **Work:** team assignment in the lobby (no mid-game changes), shared victory, Credits gifts between teammates, map pings, no tech/resource trade.
   Resolve the two `_open_` rows in `AGENTS.md` §8: Mars unlock under co-op (proposal: when **all** members complete the 4 goals) and shared vision/unit control.
@@ -155,6 +169,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 ## Track D — Lobby and saves
 
 ### 3.14 Lobby UI
+
 - **Goal:** create, invite, configure and start a game in a few clicks.
 - **Work:** "Host game" (seats, AI difficulty, map seed/radius, timer, teams), copy invite link, seat claim with superpower choice, ready/start, chat-free presence
   list (text chat is **out of scope**: it brings moderation duties; map pings and emotes only). Optional public room list (decide: proposal no, invite links only).
@@ -162,6 +177,7 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 - **Tests:** Playwright: host + 2 guests reach turn 1; every lobby error shows a localized message from its code.
 
 ### 3.15 Multiplayer saves (local and cloud)
+
 - **Goal:** "local/cloud saves" from the roadmap.
 - **Work:** local: the host autosaves every turn (IndexedDB, `save_version`), can export/import a save file, and can hand off a save to another player
   who becomes host (seat tokens are re-issued). Cloud: a host-encrypted save blob (key derived from the host token, never sent) stored by the relay in
@@ -172,12 +188,14 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 ## Track E — Verification
 
 ### 3.16 Multi-browser e2e and soak
+
 - **Work:** Playwright with several browser contexts against `wrangler dev` (local) and staging (CI): full game for a few turns, reconnection, timer, AI takeover.
   A headless **bot guest** (Node script driving the protocol with AI orders) for soak tests: 50 rooms × 100 turns against staging, measuring message sizes,
   latency, DO CPU time and costs.
 - **Tests:** green in CI (local relay); soak results recorded in `docs/balance/` or `docs/ops/` with the numbers.
 
 ### 3.17 Stage 3 acceptance (definition of done)
+
 - [ ] Two to eight seats (humans + AI) finish an online game started from an invite link on https://ad2028.com.
 - [ ] Guests never receive another seat's view or hidden events (tested); order errors leak nothing.
 - [ ] Guest and host reconnect mid-turn without duplicated orders; resumed state hash matches.
@@ -188,13 +206,13 @@ new locale keys in `en.json` **and** `it.json`; golden hashes updated deliberate
 
 ## Open design questions
 
-| # | Question | Proposal |
-|---|----------|----------|
-| 1 | End-to-end encryption of game payloads | no in Stage 3; revisit at launch |
-| 2 | Host migration | no; paused game + manual save hand-off |
-| 3 | Final conflict rule for contested hexes/slots | ADR in 3.11; leaning to sealed Credits bid with bounce on ties |
-| 4 | What war allows in Phase 1 | hex contest + sabotage of L1 power network; no unit combat yet |
-| 5 | Accounts | none; seat/host tokens + exportable saves |
-| 6 | Public room list | no; invite links only |
-| 7 | Text chat | out of scope (moderation); pings/emotes only |
-| 8 | Relay origin | `relay.ad2028.com`, separate Worker |
+| #   | Question                                      | Proposal                                                       |
+| --- | --------------------------------------------- | -------------------------------------------------------------- |
+| 1   | End-to-end encryption of game payloads        | no in Stage 3; revisit at launch                               |
+| 2   | Host migration                                | no; paused game + manual save hand-off                         |
+| 3   | Final conflict rule for contested hexes/slots | ADR in 3.11; leaning to sealed Credits bid with bounce on ties |
+| 4   | What war allows in Phase 1                    | hex contest + sabotage of L1 power network; no unit combat yet |
+| 5   | Accounts                                      | none; seat/host tokens + exportable saves                      |
+| 6   | Public room list                              | no; invite links only                                          |
+| 7   | Text chat                                     | out of scope (moderation); pings/emotes only                   |
+| 8   | Relay origin                                  | `relay.ad2028.com`, separate Worker                            |

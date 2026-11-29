@@ -17,6 +17,7 @@ import { SCENARIOS } from './scenarios';
 import { TutorialRunner, type Scenario, type Step } from './tutorial';
 import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
 import { Sfx } from './audio';
+import { Music } from './music';
 import { initOnline } from './online';
 import { clampSettings, loadSettings, saveSettings } from './settings';
 import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
@@ -136,6 +137,7 @@ async function main(): Promise<void> {
 
   let settings = loadSettings();
   const sfx = new Sfx(settings);
+  const music = new Music(settings);
   const applyScale = (): void => {
     document.documentElement.style.fontSize = `${settings.scale}%`;
   };
@@ -330,6 +332,7 @@ async function main(): Promise<void> {
   byId('help-close').addEventListener('click', () => helpDialog.close());
   const settingsDialog = byId<HTMLDialogElement>('settings-dialog');
   const setSound = byId<HTMLInputElement>('set-sound');
+  const setMusic = byId<HTMLInputElement>('set-music');
   const setVolume = byId<HTMLInputElement>('set-volume');
   const setScale = byId<HTMLInputElement>('set-scale');
   const readSettings = (): void => {
@@ -340,15 +343,17 @@ async function main(): Promise<void> {
     });
     saveSettings(settings);
     sfx.update(settings);
+    music.update(settings);
     applyScale();
   };
   byId('btn-settings').addEventListener('click', () => {
     setSound.checked = settings.sound;
+    setMusic.checked = settings.music;
     setVolume.value = String(settings.volume);
     setScale.value = String(settings.scale);
     settingsDialog.showModal();
   });
-  for (const el of [setSound, setVolume, setScale]) {
+  for (const el of [setSound, setMusic, setVolume, setScale]) {
     el.addEventListener('input', readSettings);
   }
   setSound.addEventListener('change', () => sfx.play('click'));

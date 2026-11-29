@@ -375,7 +375,7 @@
   "settings.sound": "Sound effects",
   "settings.volume": "Volume",
   "settings.scale": "Interface size",
-  "settings.sound_note": "Sounds are short beeps that repeat what the event log says; nothing is only audible.",
+  "settings.sound_note": "Sounds and music are generated in your browser; sounds are short beeps that repeat what the event log says, so nothing is only audible.",
   "menu.help": "Help",
   "turn.undo": "Undo",
   "turn.redo": "Redo",
@@ -392,5 +392,6 @@
   "layer.mars": "Mars",
   "layer.show": "Show {layer}",
   "layer.mars_hint": "Mars is a preview: the surface and your colony exist, but nothing can be built there yet.",
-  "info.colony": "Colony of {owner}"
+  "info.colony": "Colony of {owner}",
+  "settings.music": "Ambient music"
 }

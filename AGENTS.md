@@ -7,8 +7,56 @@ Read this file before making changes. Keep it up to date when decisions change.
 > (fixed-point `Permille`, in-repo PCG32, FNV-1a state hash, axial `HexCoord`, ids), the seeded lunar map generator
 > (`map.rs`, `mapgen.rs`, tunables in `data/mapgen.rs`), the game state, resource model and turn skeleton
 > (`state.rs`, `resources.rs`, `orders.rs`, `turn.rs`, rules in `data/rules.rs`), CI, `scripts/check-no-float.sh`.
-> Everything else under "Planned layout" and "Commands" is still the target, not the current state.
+> Everything marked ⏳ in "Repository layout" (§3) and under "Commands" (§6) is still the target, not the current state.
 > When you create a piece of the structure, update the relevant section here.
+
+## 0. Session handoff (read this first in a new session)
+
+**Where we are (2026-11-29):** Stage 1 steps 1–3 are done (see §7); the Rust core is a deterministic library with a seeded lunar map
+generator and a simultaneous-turn skeleton. There is **no UI, no WASM crate, no i18n files, no AI, no server yet**.
+Stage 2 is planned step by step in [`docs/stage-2-plan.md`](docs/stage-2-plan.md).
+
+**Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
+(code, comments, docs, commits, PRs) is in **English**.
+
+**Verify the baseline before changing anything** (all must pass; 44 tests at the time of writing):
+
+```bash
+scripts/check-no-float.sh && cargo fmt --all --check \
+  && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+```
+
+**Code map (`crates/core/src/`):**
+
+| File | What it holds |
+|------|---------------|
+| `fixed.rs` | `Permille` fixed-point ratio, `mul_div` (128-bit intermediate, truncates toward zero) |
+| `rng.rs` | `Pcg32` (in-repo, matches the official reference vector), `below`, `range_i32`, `chance`, `shuffle`, `fork`, `pick_index` |
+| `hash.rs` | `Fnv1a64` for golden state hashes (little-endian) |
+| `hex.rs` | `HexCoord` (axial, row-major `Ord`), `HexDir`, `ring`, `spiral`, `hex_count` |
+| `ids.rs` | `PlayerId`, `TeamId` (`solo_team`) |
+| `map.rs` / `mapgen.rs` | `LunarMap` (tiles row-major, `index_of`, `state_hash`) and the generator (`generate`, `MapParams`, `MapGenError`) |
+| `resources.rs` | `ResourceKind` (8 kinds), `Stock` (integer, checked/saturating ops) |
+| `orders.rs` / `turn.rs` | `Order::BuildOutpost`, `Submission`, `RejectReason`; `resolve_turn` (pipeline documented in the module docs), `Event`, `TurnReport`, `TurnError` |
+| `state.rs` | `GameSetup`, `GameState` (map, players, structures in a `BTreeMap`, PRNG, `state_hash`) |
+| `data/mapgen.rs`, `data/rules.rs` | All tunables as consts (placeholder balance) and `RULES_VERSION` |
+
+**Things a new session must know (caveats, not bugs we hid):**
+- **Golden hashes were recorded from our own output** (`GOLDEN_SPIRAL_5` in `hex.rs`, `GOLDEN_MAP_2028_4P` in `mapgen.rs`,
+  `GOLDEN_SCRIPTED_GAME` in `turn.rs`). They catch accidental change; they do not prove the rules are right. Update them deliberately and say so in the PR.
+- **All balance numbers are placeholders** (`data/*.rs`); real tuning needs the sim CLI (Stage 2 step 2.10–2.11).
+- **Conflict rule is a placeholder:** several players on one hex in one turn ⇒ everyone bounces, nobody pays.
+- **`generate` can return `MapGenError::NoValidStarts`** on tiny maps with many players (e.g. radius 10 with 8 players fails on some seeds). Callers must handle it.
+- `rust-version = "1.80"` in `Cargo.toml` was **not verified**; development used Rust 1.97. The CI workflow (`.github/workflows/ci.yml`) uses stable.
+- Not implemented yet: serialization/saves, `PlayerView`/`VisibleEvent`, climate, goals, AI, WASM, client, relay, locales.
+- **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL; repo-settings writes are refused). The repo was renamed
+  `ad2027` → `ad2028` on 2026-11-29 (old URL redirects); pushing requires the repo to be attached to the session (`add_repo`).
+  Develop on the branch the session names; never push to `main` directly; don't open a PR unless asked.
+
+**Recommended next actions (pick with the owner):**
+1. Stage 1 steps 4–6 (WASM crate + minimal Vite client, i18n skeleton with `check:locales`, Pages deploy) — gives visual feedback and unblocks all UI work.
+2. In parallel or instead, Stage 2 core steps 2.1–2.7 (`docs/stage-2-plan.md`) — they need no UI.
+3. Resolve the open questions in `docs/stage-2-plan.md` §"Open design questions" and the `_open_` rows in §8.
 
 ## 1. Project summary
 
@@ -98,25 +146,30 @@ All thresholds live in the central rules tables (`crates/core/src/data/`), never
 - **Headless CLI (`crates/sim`)** – runs AI-vs-AI games in parallel across cores for balancing.
 - **Tests:** Rust unit/property tests, golden determinism tests, Playwright for UI/e2e.
 
-## 3. Planned repository layout
+## 3. Repository layout
+
+Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 
 ```
-/AGENTS.md
-/LICENSE                MIT
-/README.md
-/Cargo.toml             Rust workspace
+/AGENTS.md                         ✅ this file
+/LICENSE, /README.md               ✅ MIT, overview
+/Cargo.toml, /Cargo.lock           ✅ Rust workspace (members: crates/core)
+/.github/workflows/ci.yml          ✅ fmt, clippy, tests, no-float check
+/scripts/check-no-float.sh         ✅ fails on f32/f64/decimal literals in crates/core
 /crates/
-  core/                 game rules → WASM (no text, no float)
-  wasm/                 wasm-bindgen glue, thin API surface for the client
-  sim/                  headless balance/simulation CLI
-/data/                  scenarios and AI tunables (JSON). Rules tables are Rust consts in crates/core/src/data/
-/locales/
-  en.json               source-of-truth language
-  it.json
-/web/                   TypeScript client (Vite)
-/server/                Cloudflare Worker + Durable Objects relay (wrangler)
-/tests/e2e/             Playwright
-/docs/                  design notes, ADRs, translation guide
+  core/                            ✅ game rules (no text, no float, no I/O); src/data/ holds the rules tables
+  wasm/                            ⏳ [1.4] wasm-bindgen glue, thin API for the client
+  ai/                              ⏳ [2.9] AI that plays from PlayerView only
+  sim/                             ⏳ [2.10] headless balance/simulation CLI
+/data/                             ⏳ scenarios and AI tunables (JSON); rules tables are Rust consts in crates/core/src/data/
+/locales/en.json, it.json          ⏳ [1.5] en is the source of truth
+/web/                              ⏳ [1.4] TypeScript client (Vite)
+/server/                           ⏳ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler)
+/tests/e2e/                        ⏳ [2.13] Playwright
+/docs/
+  stage-2-plan.md                  ✅ concrete Stage 2 steps, acceptance criteria, open questions
+  adr/                             ⏳ architecture decision records (first: serialization, step 2.1)
+  balance/                         ⏳ [2.11] tuning notes and sim summaries
 ```
 
 ## 4. Hard rules (do not break)
@@ -216,7 +269,7 @@ Estimated durations are for a small team; treat as ordering, not promises.
 | 4 | Polish & balance | 7–8 | UX and tuned simulations | AI-vs-AI headless balancing, bilingual interactive tutorial, final art and audio |
 | 5 | Open source launch & Mars bridge | 9+ | Public v1.0 | Public repo and deploy, extension points for the Mars phase |
 
-### Suggested first implementation steps (Stage 1)
+### Stage 1 steps (1–3 done)
 
 1. ✅ Cargo workspace with `crates/core` (deterministic types: fixed-point, PRNG, `HexCoord`, ids) and CI running fmt/clippy/test.
 2. ✅ Lunar map generator (seeded; South Pole region; ice craters, eternal-light peaks, He-3) + tests for determinism and invariants.
@@ -230,9 +283,31 @@ Estimated durations are for a small team; treat as ordering, not promises.
    (nobody builds, nobody pays). Affordability is judged in canonical order `(phase, player id, command index)` against the
    turn-start stock. Bad orders become `Event::OrderRejected`; only unknown/duplicate submitters are a `TurnError`.
    Not done yet: serialization (saves, `save_version` round-trip tests), `PlayerView`/`VisibleEvent` filtering, climate meter, goals.
-4. `crates/wasm` glue and a minimal Vite client rendering the hex map.
-5. i18n: `locales/en.json` + `it.json`, loader, language switcher, `check:locales` script wired into CI.
-6. Cloudflare Pages deploy of the static client (relay comes in Stage 3).
+4. ⏳ `crates/wasm` glue and a minimal Vite client rendering the hex map (Canvas 2D behind `MapRenderer`).
+5. ⏳ i18n: `locales/en.json` + `it.json`, loader, language switcher, `check:locales` script wired into CI.
+6. ⏳ Cloudflare Pages deploy of the static client (relay comes in Stage 3).
+
+### Stage 2 steps (detail, acceptance criteria and open questions: [`docs/stage-2-plan.md`](docs/stage-2-plan.md))
+
+| Step | Deliverable | Needs |
+|------|-------------|-------|
+| 2.1 | Serialization + save format (`save_version`, ADR on serde vs hand-written) | — |
+| 2.2 | Buildings and multi-turn construction (replaces single `BuildOutpost`) | 2.1 |
+| 2.3 | Economy and life support (balances, shortage events, Earth cargo record) | 2.2 |
+| 2.4 | Orbital layer, launches, Mass Driver, slot contention | 2.2, 2.3 |
+| 2.5 | Climate model and Earth economy (shared anomaly, L1 shade, disasters) | 2.4 |
+| 2.6 | Goals engine + phase state (the 4 completion goals, `MartianPioneer` flag) | 2.3–2.5 |
+| 2.7 | Superpowers (asymmetric perks as table lookups) | 2.2–2.5 |
+| 2.8 | `PlayerView` / `VisibleEvent` (fog of war) | 2.1 |
+| 2.9 | AI crate (plays from `PlayerView` only) | 2.6, 2.8 |
+| 2.10 | Sim CLI v0 (AI-vs-AI, parallel, deterministic per seed) | 2.9 |
+| 2.11 | First balance pass (`docs/balance/stage-2.md`) | 2.10 |
+| 2.12 | WASM API for the full loop (AI in a Web Worker) | 1.4, 2.8 |
+| 2.13 | Single-player UI loop (HUD, build menu, goals, climate meter, i18n) | 1.5, 2.12 |
+| 2.14 | Orbital view (Three.js, lazy-loaded) | 2.13 |
+| 2.15 | New-game screen, IndexedDB saves, language switch | 2.1, 2.13 |
+| 2.16 | Tutorial hooks (scenario loader, highlight API) | 2.13 |
+| 2.17 | Acceptance: a human completes all 4 goals vs AI in the browser | all |
 
 ## 8. Decisions log
 
@@ -250,6 +325,8 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Content data: Rust `const` tables in `crates/core` (as Legatum does), not RON/JSON/TOML files. JSON only for scenarios and AI params. Revisit only if community modding becomes a goal. |
 | 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |
 | 2026-11-29 | Teams: `TeamId` exists in the core from the start. Launch = one player per superpower. Permanent lobby-chosen co-op teams (no mid-game changes, shared victory, gold gifts, map pings, no tech/resource trade) added later as a lobby option. Diplomacy limited to peace/war/alliance between teams; alliances share nothing. |
+| 2026-11-29 | Stage 2 planned in `docs/stage-2-plan.md`. AI lives in its own `crates/ai` (plays from `PlayerView` only); a first sim CLI is pulled forward from Stage 4 into Stage 2 (step 2.10) so goal reachability and balance can be checked early. |
+| _open_ | Stage 2 design questions (serialization, turn length, shade quota, goal-3 hold time, vision, climate randomness): see `docs/stage-2-plan.md` table. |
 | _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
 | _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |
 

@@ -46,8 +46,8 @@ Exit:                  5.12 v1.0 acceptance
 
 ### 5.2 Workflow for outside contributions
 
-- **Work:** the current rule "agents push directly to `main`, no PRs" (`AGENTS.md` §10, decision 2026-11-29) cannot apply to external contributors.
-  Proposal for the owner: protect `main`, require CI to pass, accept contributions via pull requests from forks; maintainers may keep pushing directly.
+- **Work:** the first rule "agents push directly to `main`, no PRs" was removed (`AGENTS.md` §10, decision 2026-11-29); changes now reach `main` through pull requests.
+  Proposal for the owner for outside contributors: protect `main`, require CI to pass, accept contributions via pull requests from forks.
   Labels (`good first issue`, `translation`, `balance`), a public roadmap (GitHub project or `docs/roadmap.md`), and Discussions for design ideas.
   Update `AGENTS.md` §5, §8 and §10 with whatever the owner decides.
 
@@ -130,7 +130,7 @@ Exit:                  5.12 v1.0 acceptance
 
 | #   | Question                                                   | Proposal                                                         |
 | --- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
-| 1   | Contribution workflow after going public                   | protected `main` + PRs from forks; maintainers may push directly |
+| 1   | Contribution workflow after going public                   | protected `main` + PRs from forks |
 | 2   | Deploy on every `main` push vs on tags                     | staging on `main`, production on tags                            |
 | 3   | Save migrations from v1.0                                  | yes for saves within the same major version                      |
 | 4   | Keep previous client version for games in progress         | yes, versioned path for 14 days                                  |

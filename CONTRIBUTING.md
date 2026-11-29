@@ -31,7 +31,7 @@ Relay integration tests: run `npx wrangler dev --port 8787 --local` in `server/`
 * Commits follow Conventional Commits; one logical change per commit, with its tests.
 
 ## Workflow
-The maintainer pushes directly to `main` (every push that passes CI deploys the site). **External contributors should open a pull request from a fork**;
+Changes reach `main` through pull requests (every merge that passes CI deploys the site). **External contributors should open a pull request from a fork**;
 CI must be green. Good first issues: translations, tutorial text, accessibility fixes, balance experiments with simulator evidence.
 
 ## Proposing balance changes

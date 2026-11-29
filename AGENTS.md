@@ -15,14 +15,13 @@ Read this file before making changes. Keep it up to date when decisions change.
 **Where we are (2026-11-29):** Stages 1–3 are implemented and Stages 4–5 partly (see §7 and the *Status* block at the top of each `docs/stage-N-plan.md` for exactly what
 is done, partial and not done). A human can play the whole Phase 1 loop against AI opponents in the browser, or online with friends (host a room, share the invite link,
 simultaneous turns, reconnection, turn timers, diplomacy and teams in the engine). The site is deployed by the CI `deploy` job on every push to `main`
-([`docs/deploy.md`](docs/deploy.md)); the relay is configured to deploy from CI too but **has never been deployed**, and nothing here has been verified against the real
-Cloudflare account. There is **no illustrated art** (original vector icons and procedural shapes; sound and music are synthesised) and **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; a Mars-specific surface pass (`martianize`) but no dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
+([`docs/deploy.md`](docs/deploy.md)); the relay deploys from CI too and **was deployed on 2026-11-29** after PR #6 merged (`relay.ad2028.com/api/health` answers `ok`); a full online game against the real relay has **not** been played or verified. There is **no illustrated art** (original vector icons and procedural shapes; sound and music are synthesised) and **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; a Mars-specific surface pass (`martianize`) but no dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
 Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 113 core + 7 ai + 5 sim + 17 wasm Rust tests, 67 web tests, 19 relay unit tests (+5 integration) and 25 e2e tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 113 core + 7 ai + 5 sim + 17 wasm Rust tests, 88 web tests, 19 relay unit tests (+5 integration) and 31 e2e tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
@@ -68,11 +67,12 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `web/src/game-ui.ts`, `main.ts`, `dom.ts` | the game screen, the page controller and DOM helpers |
 | `web/src/canvas-renderer.ts`, `renderer.ts`, `map-view.ts`, `building-shapes.ts` | `MapRenderer` interface, Canvas 2D backend (fog, structures by shape, highlights), pan/zoom/click controller |
 | `web/src/orbit-view.ts` | Three.js orbit view, loaded only through `import()` |
-| `web/src/saves.ts`, `tutorial.ts` | IndexedDB saves; tutorial scenario loader/runner and highlight API |
-| `data/scenarios/*.json` | tutorial scenarios |
+| `web/src/saves.ts` | IndexedDB saves |
+| `web/src/tutorial.ts`, `tutorial-card.ts`, `tutorial-progress.ts`, `scenarios.ts` | tutorial runner (conditions, explanation steps, `lessonParams` from the engine's rules), the lesson card, finished-lesson marks, the ordered lesson list |
+| `web/src/lessons.test.ts` | plays every lesson through the real engine: a lesson that cannot be finished fails CI |
+| `data/scenarios/*.json` | the seven tutorial lessons (text, reason and hint are locale keys) |
 | `tests/e2e/` | Playwright specs against the production build |
 | `web/src/net-protocol.ts`, `host-coordinator.ts`, `net-session.ts`, `relay-client.ts`, `online.ts`, `cloud-save.ts` | online play: game messages, the host's turn coordinator (orders, timers, AI takeover, per-seat views), `HostSession`/`GuestSession`, WebSocket link with reconnection, lobby UI flows, encrypted cloud saves |
-| `web/src/scenarios.ts`, `data/scenarios/*.json` | the four tutorial scenarios |
 | `server/src/` | `protocol.ts` (relay envelope), `room.ts` (`RoomCore`: pure room logic, tested without a runtime), `room-do.ts`/`limiter-do.ts`/`index.ts` (Cloudflare adapters), integration tests against `wrangler dev` |
 | `docs/adr/`, `docs/balance/`, `docs/ops/` | ADRs 0001–0003, balance notes and baseline, soak results and runbook |
 | `docs/protocol.md`, `architecture.md`, `translating.md`, `extending.md`, `performance.md`, `phase-2-design.md` | reference documents |
@@ -102,11 +102,10 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 - **Online gaps:** (teams are assigned in the host's lobby; map pings reach teammates only, 1 per second) no manual save hand-off, the AI never proposes treaties or declares war, and
   `AGENTS.md` §4.3's "never replay previously sent orders" is honoured (a returning guest only gets a fresh view).
 - **Not implemented:** He-3 sink, illustrated art (the game draws original vector shapes and icons), Mars beyond the first slice (`Order::LaunchColonyShip` then `Order::BuildMars` on the Mars layer: colony at arrival, `MARS_BUILDABLE` kinds at ×1.5 cost and +1 build turn, the `MarsFootholdEstablished` goal; still missing: dust storms and a Mars climate, Mars-only resources, Mars scenarios, Mars balance; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
-- **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). **Workflow (owner's rule, 2026-11-29): commit and push directly to `main`; no feature branches,
-  no pull requests** (§10). If a cloud session's own instructions name a different branch, follow the session and tell the owner (this session worked on `ccr-ecc812c1-1bmv7z`).
+- **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). Work on the branch the session names; changes reach `main` through a pull request (§10).
 
 **Recommended next actions (pick with the owner):**
-1. **Owner:** (the CSP is verified locally, see above) deploy the relay (`docs/deploy.md`), open the site, play a full game alone and online, confirm the CSP and worker setup in production, and decide the contribution workflow (§10 versus `CONTRIBUTING.md`).
+1. **Owner:** open the site, play a full game alone and online through the deployed relay, confirm the CSP and worker setup in production, and decide the workflow for outside contributors (step 5.2; `CONTRIBUTING.md` has the proposal).
 2. Human playtests, then a balance pass (`docs/balance/`); decide whether to commission illustrated art and recorded music (`docs/art/style.md`).
 3. Mars: a Mars-specific generator, climate and resources, AI support and balance on top of the first playable slice (`docs/extending.md`, `docs/phase-2-design.md`).
 
@@ -279,7 +278,7 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 - **Rust:** `cargo fmt`, `cargo clippy -- -D warnings`. Prefer small modules, explicit types for ids (`PlayerId`, `HexCoord`, `BuildingId`), no `unwrap()` in non-test code (return `Result`/error codes).
 - **TypeScript:** ESLint + Prettier, no `any`, wrap the WASM API in a typed module; UI never reaches into raw WASM memory.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`); one logical change per commit.
-- **Git workflow:** commit and push **directly to `main`**; no feature branches and no pull requests (§10). Keep commits small, each with its tests; don't mix refactors with behavior changes.
+- **Git workflow:** work on a branch; changes reach `main` through a pull request (§10). Keep commits small, each with its tests; don't mix refactors with behavior changes.
 - **Tests required for:** every rule in the core, every completion goal, command conflict resolution, serialization round-trips, determinism golden hash, locale key parity.
 - **Docs:** significant decisions go in `docs/adr/NNNN-title.md`.
 - Core lints (workspace `Cargo.toml`): `unsafe_code` forbidden; `float_arithmetic`, `unwrap_used`, `expect_used`, `panic` denied (relaxed only under `cfg(test)`). Release builds keep `overflow-checks = true`.
@@ -387,7 +386,7 @@ Status: ✅ steps 2.1–2.16 are implemented. 2.11 is only partly met (see `docs
 
 ### Stage 3 steps (detail: [`docs/stage-3-plan.md`](docs/stage-3-plan.md))
 
-Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and two-browser Playwright tests; 3.17 acceptance holds locally only. Gaps: no map pings, relay never deployed, Cloudflare cost/CPU unmeasured.
+Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and two-browser Playwright tests; 3.17 acceptance holds locally only. Gaps: the relay is deployed (2026-11-29) but no full game has been played through it; Cloudflare cost/CPU unmeasured.
 
 | Step | Deliverable | Needs |
 |------|-------------|-------|
@@ -452,6 +451,28 @@ Status: documents, CI and a Phase 2 stub. ✅ 5.1, 5.3 (tooling), 5.4 (ADR 0003)
 | 5.11 | Phase 2 design document | 5.10 |
 | 5.12 | v1.0 acceptance | all |
 
+### Tutorial track (detail: [`docs/tutorial-plan.md`](docs/tutorial-plan.md))
+
+Status: T.1–T.6 and T.14 done (lesson card with reason and hint, "Got it" explanation steps, seven ordered lessons, completion marks, tests that finish every lesson against the engine, rejection-aware launch and cargo steps, UI labels filled from the active language with a guard test and a style guide). T.10, T.11, T.12 partial (tips for ten refusals, a first-run offer and a help link, live region and kept focus).
+Open: T.7–T.9 (starting kits for lessons that need a mid-game state, and the lessons that depend on them: mass driver, shield, shipyard, Mars, diplomacy, online), T.13 (clarity playtests with real people), and the rest of T.10–T.12.
+
+| Step | Deliverable | Needs |
+|------|-------------|-------|
+| T.1 | Lesson card: instruction, reason, hint, progress, "Got it" | — |
+| T.2 | Orientation lesson "Reading the screen" | T.1 |
+| T.3 | Curriculum: ordered lessons, summaries, completion marks, next lesson | T.1 |
+| T.4 | Lessons "The four goals" and "Climate and the shield" | T.1 |
+| T.5 | Integrity tests (finishable, numbers from rules, highlighted ids exist, both languages) | T.1 |
+| T.6 | Rejection-aware steps for launches and Earth cargo | T.5 |
+| T.7 | Scenario starting kits (an ADR, `RULES_VERSION` bump, golden hash) | — |
+| T.8 | Lessons: mass driver, shield share, shipyard, Mars | T.7 |
+| T.9 | Lessons: rivals and diplomacy, online play | T.7 |
+| T.10 | Reactive tips for rejections and shortages (rejections done, shortages open) | T.1 |
+| T.11 | Contextual help per panel and a first-run offer (offer and help link done, per-panel "?" open) | T.3 |
+| T.12 | Touch, phone and screen-reader pass (live region, focus, 44 px done; phone width and screen-reader run open) | T.1 |
+| T.13 | Clarity playtests with real people, en and it | T.8, T.12 |
+| T.14 | Text style guide and an automated check of quoted UI labels (done) | T.5 |
+
 ## 8. Decisions log
 
 Record decisions here (or link an ADR). Add the date.
@@ -467,7 +488,8 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Hosting: the domain **ad2028.com** is registered on Cloudflare. The site is served by Workers Static Assets (the owner enabled Workers; Pages is not used), deployed from GitHub Actions on push to `main`. Cloudflare tokens/IDs only as GitHub secrets. |
 | 2026-11-29 | WASM toolchain: plain `cargo` + pinned `wasm-bindgen-cli` (0.2.100) instead of wasm-pack; the generated glue in `web/src/wasm` is never committed. `crates/wasm` is exempt from the workspace `unsafe_code = "forbid"` lint (macro expansion); all rules stay in `crates/core`. |
 | 2026-11-29 | Client stack: vanilla TypeScript + Vite, no UI framework for now. i18n is a small in-repo module (flat keys, `{name}` placeholders) rather than a library; revisit when plural/select formatting is needed. |
-| 2026-11-29 | Git workflow: the owner wants agents to **push directly to `main`, without branches or pull requests**. Consequence to keep in mind: there is no review gate, and every push to `main` runs CI and, if it passes, deploys to https://ad2028.com. So run the full baseline (§0) before every push. |
+| 2026-11-29 | Git workflow, first version: agents push directly to `main`, without branches or pull requests. **Superseded the same day** (next row). |
+| 2026-11-29 | The directive to push directly to `main` was **removed**. Agents work on a branch and changes reach `main` through a pull request. A merge to `main` still runs CI and, if it passes, deploys to https://ad2028.com, so run the full baseline (§0) before opening the PR. |
 | _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js), or (b) profiling shows Canvas 2D is a bottleneck on large maps. |
 | 2026-11-29 | Content data: Rust `const` tables in `crates/core` (as Legatum does), not RON/JSON/TOML files. JSON only for scenarios and AI params. Revisit only if community modding becomes a goal. |
 | 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |
@@ -480,6 +502,7 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Conflict rules (ADR 0002): closest contender wins a hex (PRNG on ties), slots shared round-robin by fewest satellites. Diplomacy is peace/war/alliance between teams; war enables sabotage of enemy satellites; alliances and teams share vision; teams share the Mars unlock (granted when all members finish) and can gift Credits; nothing is traded. |
 | 2026-11-29 | Relay: a separate Worker (`relay.ad2028.com`) with one Durable Object per room, WebSocket Hibernation, tokens stored as SHA-256 hashes, cloud saves encrypted by the host. No accounts, no public room list, no text chat, no end-to-end payload encryption, no host migration (a returning host resumes from its autosave or the cloud save). |
 | 2026-11-29 | Versioning and compatibility: ADR 0003. Open question 'contribution workflow after going public' (PRs from forks, maintainer pushes to `main`) is *proposed* in `CONTRIBUTING.md` and not yet an owner decision. |
+| 2026-11-29 | Tutorial: a first-class track with its own goals (`docs/tutorial-plan.md`). Lessons teach what, why and how; numbers come from the engine's rules, never typed into texts; a step is done when the game state says so; every lesson must be finishable by `lessons.test.ts`. Lessons that need a mid-game state wait for scenario starting kits (T.7, an ADR). |
 | _open_ | Stage 2 design questions (serialization, turn length, shade quota, goal-3 hold time, vision, climate randomness): see `docs/stage-2-plan.md` table. |
 | _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
 | _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |
@@ -493,8 +516,8 @@ Record decisions here (or link an ADR). Add the date.
 
 ## 10. Agent working agreements
 
-- **Push directly to `main`** (`git push origin main`): no feature branches, no pull requests. Rebase on `origin/main` before pushing; never force-push.
-  Because pushes to `main` deploy the site, run the baseline checks from §0 first and push only when they pass.
+- **Do not push to `main`.** Work on a branch; changes reach `main` through a pull request. Never force-push.
+  Because a merge to `main` deploys the site, run the baseline checks from §0 first and open the pull request only when they pass.
 - Plan briefly, then implement; run the relevant checks from §6 before finishing and report honestly what passed or failed.
 - Prefer minimal diffs that match existing patterns. Don't refactor unrelated code.
 - If a requirement conflicts with §4 (determinism, i18n, security), stop and flag it instead of working around it.

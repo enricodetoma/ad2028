@@ -1,0 +1,74 @@
+{
+  "id": "climate",
+  "config": {
+    "seed": "2028",
+    "radius": 24,
+    "players": 2,
+    "seats": [
+      "human",
+      "easy"
+    ],
+    "superpowers": [
+      "usa",
+      null
+    ]
+  },
+  "steps": [
+    {
+      "id": "meter",
+      "text": "tutorial.climate.meter",
+      "why": "tutorial.climate.meter_why",
+      "highlight": "#panel-climate",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "levels",
+      "text": "tutorial.climate.levels",
+      "why": "tutorial.climate.levels_why",
+      "highlight": "#panel-climate",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "shade",
+      "text": "tutorial.climate.shade",
+      "why": "tutorial.climate.shade_why",
+      "highlight": "#panel-orbit",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "quota",
+      "text": "tutorial.climate.quota",
+      "why": "tutorial.climate.quota_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "watch",
+      "text": "tutorial.climate.watch",
+      "why": "tutorial.climate.watch_why",
+      "hint": "tutorial.climate.watch_hint",
+      "highlight": "#end-turn",
+      "until": {
+        "type": "turn_at_least",
+        "turn": 3
+      }
+    },
+    {
+      "id": "next",
+      "text": "tutorial.climate.next",
+      "why": "tutorial.climate.next_why",
+      "highlight": "#panel-climate",
+      "until": {
+        "type": "acknowledged"
+      }
+    }
+  ]
+}

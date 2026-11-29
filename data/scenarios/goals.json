@@ -1,0 +1,81 @@
+{
+  "id": "goals",
+  "config": {
+    "seed": "2028",
+    "radius": 24,
+    "players": 2,
+    "seats": [
+      "human",
+      "easy"
+    ],
+    "superpowers": [
+      "usa",
+      null
+    ]
+  },
+  "steps": [
+    {
+      "id": "overview",
+      "text": "tutorial.goals.overview",
+      "why": "tutorial.goals.overview_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "closed_loop",
+      "text": "tutorial.goals.closed_loop",
+      "why": "tutorial.goals.closed_loop_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "mass_driver",
+      "text": "tutorial.goals.mass_driver",
+      "why": "tutorial.goals.mass_driver_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "solar_shield",
+      "text": "tutorial.goals.solar_shield",
+      "why": "tutorial.goals.solar_shield_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "shipyard",
+      "text": "tutorial.goals.shipyard",
+      "why": "tutorial.goals.shipyard_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "rivals",
+      "text": "tutorial.goals.rivals",
+      "why": "tutorial.goals.rivals_why",
+      "highlight": "#panel-rivals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "plan",
+      "text": "tutorial.goals.plan",
+      "why": "tutorial.goals.plan_why",
+      "highlight": "#panel-build",
+      "until": {
+        "type": "acknowledged"
+      }
+    }
+  ]
+}

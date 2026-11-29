@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeEvent, isLogged, severity, summarizeTurn } from './events';
+import { REJECT_TIPS, describeEvent, isLogged, severity, summarizeTurn } from './events';
 import { createTranslator } from './i18n';
 import {
   BUILDING_KEYS,
@@ -85,5 +85,30 @@ describe('event descriptions', () => {
     ];
     expect(summarizeTurn(events)).toEqual({ completed: 2, refused: 1, alerts: 2 });
     expect(summarizeTurn([])).toEqual({ completed: 0, refused: 0, alerts: 0 });
+  });
+});
+
+describe('refusal tips', () => {
+  it.each(['en', 'it'] as const)('every common refusal says what to do next (%s)', (loc) => {
+    const tr = createTranslator(loc);
+    for (const reason of REJECT_TIPS) {
+      expect(REJECT_KEYS as readonly string[]).toContain(reason);
+      const text = describeEvent(
+        { type: 'order_rejected', player: 0, index: 0, reason } as GameEvent,
+        { tr, viewer: 0 },
+      );
+      const tip = tr.t(`tip.reject.${reason}` as 'tip.reject.occupied');
+      expect(tip).not.toMatch(/^tip\./);
+      expect(text).toContain(tip);
+    }
+  });
+
+  it('a refusal without a tip is just the reason', () => {
+    const tr = createTranslator('en');
+    const text = describeEvent(
+      { type: 'order_rejected', player: 0, index: 0, reason: 'too_many_orders' } as GameEvent,
+      { tr, viewer: 0 },
+    );
+    expect(text).toBe('Order 1 refused: too many orders');
   });
 });

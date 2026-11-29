@@ -3,7 +3,9 @@ import { expect, test, type Page } from '@playwright/test';
 const START = '/#seed=2028&opponents=2&radius=24';
 
 async function ready(page: Page): Promise<void> {
-  await expect(page.locator('#turn-label')).toHaveText(/\S/, { timeout: 20_000 });
+  await expect(page.locator('#turn-label')).toHaveText(/\S/, {
+    timeout: 20_000,
+  });
 }
 
 async function turn(page: Page): Promise<number> {
@@ -108,7 +110,9 @@ test('an incompatible save is refused with a keyed message, not a crash', async 
   await page.setInputFiles('#import-file', {
     name: 'bad.json',
     mimeType: 'application/json',
-    buffer: Buffer.from('{"protocol_version":1,"game":"ad2028-save 1\\nsetup 1 24 2 0 0 0 0 0 0 0 0\\nhash 1"}'),
+    buffer: Buffer.from(
+      '{"protocol_version":1,"game":"ad2028-save 1\\nsetup 1 24 2 0 0 0 0 0 0 0 0\\nhash 1"}',
+    ),
   });
   await expect(page.locator('#banner')).toHaveText(/other rules/i);
   await expect(page.locator('#turn-label')).toHaveText('Turn 1');
@@ -147,17 +151,98 @@ test('the new game dialog starts a different game', async ({ page }) => {
   await expect(page.locator('#ng-error')).toBeVisible();
 });
 
-test('the tutorial scenario guides a first building and completes', async ({ page }) => {
+test('the tutorial lists seven lessons in teaching order', async ({ page }) => {
   await page.goto(START);
   await ready(page);
   await page.locator('#btn-tutorial').click();
-  await expect(page.locator('#tutorial-list button')).toHaveCount(4);
-  await page.getByRole('button', { name: 'First steps' }).click();
-  await expect(page.locator('#tutorial')).toContainText('Step 1 of 4');
+  await expect(page.locator('#tutorial-list button')).toHaveCount(7);
+  await expect(page.locator('#tutorial-list button').first()).toContainText(
+    '1. Reading the screen',
+  );
+  await expect(page.locator('#tutorial-list button').first()).toContainText('A guided tour');
+});
+
+test('the screen tour explains each part, needs only "Got it" and leads to the next lesson', async ({
+  page,
+}) => {
+  await page.goto(START);
+  await ready(page);
+  await page.locator('#btn-tutorial').click();
+  await page.getByRole('button', { name: /Reading the screen/ }).click();
+  const card = page.locator('#tutorial');
+  await expect(card).toContainText('Lesson: Reading the screen');
+  await expect(card).toContainText('Step 1 of 8');
+  await expect(card).toContainText('Why it matters:');
+  await expect(card.locator('progress')).toHaveAttribute('max', '8');
+  for (let i = 1; i <= 8; i++) {
+    await expect(card).toContainText(`Step ${i} of 8`);
+    await card.getByRole('button', { name: 'Got it, continue' }).click();
+  }
+  await expect(card).toContainText('Lesson complete.');
+  await card.getByRole('button', { name: /Next lesson: First steps/ }).click();
+  await expect(card).toContainText('Lesson: First steps');
+  await expect(card).toContainText('Step 1 of 4');
+  // The finished lesson is marked in the list.
+  await page.locator('#btn-tutorial').click();
+  await expect(page.locator('#tutorial-list button').first()).toContainText('Completed');
+});
+
+test('a lesson with actions gives a hint on request and completes', async ({ page }) => {
+  await page.goto(START);
+  await ready(page);
+  await page.locator('#btn-tutorial').click();
+  await page.getByRole('button', { name: /First steps/ }).click();
+  const card = page.locator('#tutorial');
+  await expect(card).toContainText('Step 1 of 4');
+  await expect(card.locator('.tutorial-hint')).toHaveCount(0);
+  await card.getByRole('button', { name: 'Show a hint' }).click();
+  await expect(card.locator('.tutorial-hint')).toContainText('highlighted Build panel');
+  await card.getByRole('button', { name: 'Hide the hint' }).click();
+  await expect(card.locator('.tutorial-hint')).toHaveCount(0);
   await queueBuildNextToBase(page, /Solar array/);
-  await expect(page.locator('#tutorial')).toContainText('Step 3 of 4');
+  await expect(card).toContainText('Step 3 of 4');
   await page.locator('#end-turn').click();
-  await expect(page.locator('#tutorial')).toContainText('Tutorial complete', { timeout: 15_000 });
+  await expect(card).toContainText('Step 4 of 4', { timeout: 15_000 });
+  await card.getByRole('button', { name: 'Got it, continue' }).click();
+  await expect(card).toContainText('Lesson complete.');
+  await card.getByRole('button', { name: 'Leave the lesson' }).click();
+  await expect(card).toBeHidden();
+});
+
+test('a first visit offers the tour once, and the tour can be driven from the keyboard', async ({
+  page,
+}) => {
+  await page.goto(START);
+  await ready(page);
+  const offer = page.locator('#tutorial-offer');
+  await expect(offer).toBeVisible();
+  await expect(offer).toContainText('New here?');
+  await page.reload();
+  await ready(page);
+  await expect(offer).toBeHidden();
+  // From the help dialog the lessons stay reachable.
+  await page.keyboard.press('?');
+  await page.locator('#help-tutorial').click();
+  await expect(page.locator('#tutorial-list button')).toHaveCount(7);
+  await page.getByRole('button', { name: /Reading the screen/ }).click();
+  const card = page.locator('#tutorial');
+  // Keyboard only: the card is rebuilt at every step, so focus must stay on its button.
+  await page.locator('#tutorial button', { hasText: 'Got it, continue' }).focus();
+  for (let i = 1; i <= 8; i++) {
+    await expect(card).toContainText(`Step ${i} of 8`);
+    await expect(page.locator('#tutorial-live')).toContainText(/\S/);
+    await page.keyboard.press('Enter');
+  }
+  await expect(card).toContainText('Lesson complete.');
+  await expect(page.locator('#tutorial :focus')).toHaveCount(1);
+});
+
+test('the first-run offer starts the tour', async ({ page }) => {
+  await page.goto(START);
+  await ready(page);
+  await page.locator('#tutorial-offer').getByRole('button', { name: 'Start the tour' }).click();
+  await expect(page.locator('#tutorial-offer')).toBeHidden();
+  await expect(page.locator('#tutorial')).toContainText('Lesson: Reading the screen');
 });
 
 test('undo and redo walk through the queued orders, also with the keyboard', async ({ page }) => {
@@ -176,7 +261,9 @@ test('undo and redo walk through the queued orders, also with the keyboard', asy
   await page.keyboard.press('Control+y');
   await expect(page.locator('#panel-orders li')).toHaveCount(1);
   await page.keyboard.press('Control+Enter');
-  await expect(page.locator('#turn-label')).toHaveText('Turn 2', { timeout: 15_000 });
+  await expect(page.locator('#turn-label')).toHaveText('Turn 2', {
+    timeout: 15_000,
+  });
   await expect(page.locator('#panel-log .summary')).toContainText('building');
 });
 

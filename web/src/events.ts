@@ -15,15 +15,33 @@ function who(ctx: EventContext, id: number): string {
   return id === ctx.viewer ? ctx.tr.t('player.you') : ctx.tr.t('player.name', { n: id + 1 });
 }
 
+/** Refusal reasons a beginner meets often; each has a one-line "what to do" (`tip.reject.<reason>`). */
+export const REJECT_TIPS: ReadonlySet<string> = new Set([
+  'cannot_afford',
+  'out_of_range',
+  'occupied',
+  'not_buildable',
+  'not_allowed_here',
+  'no_launcher',
+  'no_factory',
+  'launcher_busy',
+  'slots_full',
+  'lost_contest',
+]);
+
 /** The localized one-line description of an event. */
 export function describeEvent(e: GameEvent, ctx: EventContext): string {
   const { tr } = ctx;
   switch (e.type) {
-    case 'order_rejected':
-      return tr.t('event.order_rejected', {
+    case 'order_rejected': {
+      const text = tr.t('event.order_rejected', {
         index: e.index + 1,
         reason: tr.t(`reject.${e.reason}`),
       });
+      return REJECT_TIPS.has(e.reason)
+        ? `${text}. ${tr.t(`tip.reject.${e.reason}` as MessageKey)}`
+        : text;
+    }
     case 'hex_contested':
       return tr.t('event.hex_contested', { q: e.q, r: e.r });
     case 'slot_contested':

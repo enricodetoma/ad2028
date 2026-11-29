@@ -84,6 +84,8 @@ Exit:                     4.14 playtests ─► 4.15 acceptance
 
 ### 4.7 Tutorial content (bilingual, interactive)
 
+> Superseded in detail by the tutorial track in [`docs/tutorial-plan.md`](tutorial-plan.md) (goals T.1–T.14), which has its own status and acceptance criteria.
+
 - **Work:** scenarios in `data/scenarios/` on the 2.16 hooks: (1) build a base and balance life support, (2) Earth cargo and why to avoid it, (3) Mass Driver and
   launches, (4) climate and L1 shade, (5) shipyard and Phase 1 completion. Each step highlights UI elements and waits for a specific order; all text in
   `locales/` (en + it). Skippable, resumable, replayable from the menu.

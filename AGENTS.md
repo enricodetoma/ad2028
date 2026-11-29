@@ -23,7 +23,7 @@ and the game itself (buildings, economy, orbit) does not exist in the UI yet**.
 Stage 2 is planned step by step in [`docs/stage-2-plan.md`](docs/stage-2-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
-(code, comments, docs, commits, PRs) is in **English**.
+(code, comments, docs, commits) is in **English**.
 
 **Verify the baseline before changing anything** (all must pass; 44 core + 3 wasm Rust tests and 11 web tests at the time of writing):
 
@@ -64,7 +64,7 @@ cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint 
 
 **Things a new session must know (caveats, not bugs we hid):**
 - **Golden hashes were recorded from our own output** (`GOLDEN_SPIRAL_5` in `hex.rs`, `GOLDEN_MAP_2028_4P` in `mapgen.rs`,
-  `GOLDEN_SCRIPTED_GAME` in `turn.rs`). They catch accidental change; they do not prove the rules are right. Update them deliberately and say so in the PR.
+  `GOLDEN_SCRIPTED_GAME` in `turn.rs`). They catch accidental change; they do not prove the rules are right. Update them deliberately and say so in the commit message.
 - **All balance numbers are placeholders** (`data/*.rs`); real tuning needs the sim CLI (Stage 2 step 2.10–2.11).
 - **Conflict rule is a placeholder:** several players on one hex in one turn ⇒ everyone bounces, nobody pays.
 - **`generate` can return `MapGenError::NoValidStarts`** on tiny maps with many players (e.g. radius 10 with 8 players fails on some seeds). Callers must handle it.
@@ -80,7 +80,8 @@ cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint 
 - Not implemented yet: serialization/saves, `PlayerView`/`VisibleEvent`, climate, goals, AI, relay.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL; repo-settings writes are refused). The repo was renamed
   `ad2027` → `ad2028` on 2026-11-29 (old URL redirects); pushing requires the repo to be attached to the session (`add_repo`).
-  Develop on the branch the session names; never push to `main` directly; don't open a PR unless asked.
+  **Workflow (owner's rule, 2026-11-29): commit and push directly to `main`; no feature branches, no pull requests** (see §10).
+  If a cloud session's own instructions name a different branch, follow the session and tell the owner, who can lift that restriction.
 
 **Recommended next actions (pick with the owner):**
 1. **Owner:** confirm in a browser that https://ad2028.com shows the map, that language switching works, and that the CSP headers are present (see the deploy caveat above).
@@ -213,7 +214,7 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 - Use a **single seeded PRNG** owned by the game state (e.g. PCG/xoshiro implemented in-repo). No `rand::thread_rng`, no system time.
 - **No `HashMap`/`HashSet` iteration** where order affects results. Use `BTreeMap`/`Vec` or sort by stable id.
 - Resolve simultaneous commands in a **defined canonical order** (e.g. by phase, then player id, then command index), and document conflict rules (two players claiming the same hex/slot, etc.).
-- Add a golden test: fixed seed + scripted commands ⇒ expected state hash. Any intentional change to the hash must be called out in the PR.
+- Add a golden test: fixed seed + scripted commands ⇒ expected state hash. Any intentional change to the hash must be called out in the commit message.
 
 ### 4.2 Language-agnostic core / i18n
 - The Rust core **never emits human-readable text.** It emits **stable keys and codes**:
@@ -251,11 +252,11 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 - **Rust:** `cargo fmt`, `cargo clippy -- -D warnings`. Prefer small modules, explicit types for ids (`PlayerId`, `HexCoord`, `BuildingId`), no `unwrap()` in non-test code (return `Result`/error codes).
 - **TypeScript:** ESLint + Prettier, no `any`, wrap the WASM API in a typed module; UI never reaches into raw WASM memory.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`); one logical change per commit.
-- **Branches/PRs:** small PRs, each with tests; don't mix refactors with behavior changes. Don't open a PR unless asked.
+- **Git workflow:** commit and push **directly to `main`**; no feature branches and no pull requests (§10). Keep commits small, each with its tests; don't mix refactors with behavior changes.
 - **Tests required for:** every rule in the core, every completion goal, command conflict resolution, serialization round-trips, determinism golden hash, locale key parity.
 - **Docs:** significant decisions go in `docs/adr/NNNN-title.md`.
 - Core lints (workspace `Cargo.toml`): `unsafe_code` forbidden; `float_arithmetic`, `unwrap_used`, `expect_used`, `panic` denied (relaxed only under `cfg(test)`). Release builds keep `overflow-checks = true`.
-- Don't add dependencies casually, especially to `crates/core` (it must stay small, `no_std`-friendly if feasible, and WASM-compatible). Justify new deps in the PR.
+- Don't add dependencies casually, especially to `crates/core` (it must stay small, `no_std`-friendly if feasible, and WASM-compatible). Justify new deps in the commit message.
 - Accessibility: keyboard-navigable UI, sufficient contrast, no color-only signalling (the climate meter and shadow share must also be readable as numbers/patterns).
 
 ## 6. Commands (target; create them as the workspace appears)
@@ -364,6 +365,7 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Hosting: the domain **ad2028.com** is registered on Cloudflare. The site is served by Workers Static Assets (the owner enabled Workers; Pages is not used), deployed from GitHub Actions on push to `main`. Cloudflare tokens/IDs only as GitHub secrets. |
 | 2026-11-29 | WASM toolchain: plain `cargo` + pinned `wasm-bindgen-cli` (0.2.100) instead of wasm-pack; the generated glue in `web/src/wasm` is never committed. `crates/wasm` is exempt from the workspace `unsafe_code = "forbid"` lint (macro expansion); all rules stay in `crates/core`. |
 | 2026-11-29 | Client stack: vanilla TypeScript + Vite, no UI framework for now. i18n is a small in-repo module (flat keys, `{name}` placeholders) rather than a library; revisit when plural/select formatting is needed. |
+| 2026-11-29 | Git workflow: the owner wants agents to **push directly to `main`, without branches or pull requests**. Consequence to keep in mind: there is no review gate, and every push to `main` runs CI and, if it passes, deploys to https://ad2028.com. So run the full baseline (§0) before every push. |
 | _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js), or (b) profiling shows Canvas 2D is a bottleneck on large maps. |
 | 2026-11-29 | Content data: Rust `const` tables in `crates/core` (as Legatum does), not RON/JSON/TOML files. JSON only for scenarios and AI params. Revisit only if community modding becomes a goal. |
 | 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |
@@ -382,6 +384,8 @@ Record decisions here (or link an ADR). Add the date.
 
 ## 10. Agent working agreements
 
+- **Push directly to `main`** (`git push origin main`): no feature branches, no pull requests. Rebase on `origin/main` before pushing; never force-push.
+  Because pushes to `main` deploy the site, run the baseline checks from §0 first and push only when they pass.
 - Plan briefly, then implement; run the relevant checks from §6 before finishing and report honestly what passed or failed.
 - Prefer minimal diffs that match existing patterns. Don't refactor unrelated code.
 - If a requirement conflicts with §4 (determinism, i18n, security), stop and flag it instead of working around it.

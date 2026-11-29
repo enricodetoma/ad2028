@@ -127,9 +127,17 @@ export class GameScreen {
       this.redoStack = [];
       void this.selectKind(this.kind);
     });
+    byId('rotate-left').addEventListener('click', () => this.mapView.rotate(-1));
+    byId('rotate-right').addEventListener('click', () => this.mapView.rotate(1));
     byId('undo-order').addEventListener('click', () => this.undo());
     byId('redo-order').addEventListener('click', () => this.redo());
     document.addEventListener('keydown', this.onShortcut);
+  }
+
+  /** Applies the map settings: oblique or flat view, hex grid on or off. */
+  setMapOptions(options: { perspective: boolean; grid: boolean }): void {
+    this.mapView.setPerspective(options.perspective);
+    this.mapView.setGrid(options.grid);
   }
 
   setTranslator(tr: Translator): void {
@@ -404,6 +412,10 @@ export class GameScreen {
       void this.endTurn();
     } else if (e.key === '?') {
       byId<HTMLDialogElement>('help-dialog').showModal();
+    } else if (!mod && !e.altKey && e.key.toLowerCase() === 'q') {
+      this.mapView.rotate(-1);
+    } else if (!mod && !e.altKey && e.key.toLowerCase() === 'e') {
+      this.mapView.rotate(1);
     }
   };
 
@@ -411,13 +423,18 @@ export class GameScreen {
     if (!this.map) return;
     const cur = this.selected ?? { q: 0, r: 0 };
     let next: { q: number; r: number } | undefined;
-    if (e.key === 'ArrowRight') next = { q: cur.q + 1, r: cur.r };
-    else if (e.key === 'ArrowLeft') next = { q: cur.q - 1, r: cur.r };
-    else if (e.key === 'ArrowUp')
-      next = e.shiftKey ? { q: cur.q + 1, r: cur.r - 1 } : { q: cur.q, r: cur.r - 1 };
-    else if (e.key === 'ArrowDown')
-      next = e.shiftKey ? { q: cur.q - 1, r: cur.r + 1 } : { q: cur.q, r: cur.r + 1 };
-    else if (e.key === 'Enter' || e.key === ' ') {
+    // Arrows follow the screen, so they still make sense after the view is rotated.
+    const arrow = {
+      ArrowRight: 'right',
+      ArrowLeft: 'left',
+      ArrowUp: 'up',
+      ArrowDown: 'down',
+    } as const;
+    const key = arrow[e.key as keyof typeof arrow];
+    if (key) {
+      const d = this.mapView.stepFor(key, e.shiftKey);
+      next = { q: cur.q + d.q, r: cur.r + d.r };
+    } else if (e.key === 'Enter' || e.key === ' ') {
       const tile = this.mapView.tileAt(cur.q, cur.r);
       if (tile) this.onSelectTile(tile);
       e.preventDefault();
@@ -540,6 +557,14 @@ export class GameScreen {
     byId('pending').textContent = this.tr.t('turn.pending', { count: this.draft.length });
     byId<HTMLButtonElement>('clear-orders').disabled = this.draft.length === 0 || this.busy;
     byId('clear-orders').textContent = this.tr.t('turn.clear');
+    for (const [id, key] of [
+      ['rotate-left', 'map.rotate_left'],
+      ['rotate-right', 'map.rotate_right'],
+    ] as const) {
+      const b = byId(id);
+      b.setAttribute('aria-label', this.tr.t(key));
+      b.title = this.tr.t(key);
+    }
     const undo = byId<HTMLButtonElement>('undo-order');
     undo.textContent = this.tr.t('turn.undo');
     undo.disabled = this.draft.length === 0 || this.busy;

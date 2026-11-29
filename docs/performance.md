@@ -10,6 +10,8 @@
 | Guest view per turn                                | < 256 KiB    | ≈ 33 KB JSON                                                        | `docs/ops/soak.md`               |
 | Relay turn latency (50 rooms × 100 turns, local)   | –            | p50 124 ms, p99 172 ms                                              | `docs/ops/soak.md`               |
 
-Not measured: frame time of the Canvas 2D map on a mid-range laptop (no real GPU/display in the cloud session; the renderer redraws every
+Note (2026-11-29): the initial-download rows above are older measurements; after the oblique map view `check:bundle` reports 229.3 KiB initial and 55.5 KiB for the largest initial chunk (budgets 260 and 60).
+
+Not measured: frame time of the Canvas 2D map (top-down and the new oblique view) on a mid-range laptop (no real GPU/display in the cloud session; the renderer redraws every
 frame with off-screen culling and has no chunk cache), Cloudflare CPU time and cost, and the WASM cold-start on slow phones.
 The renderer decision (Canvas 2D vs everything on Three.js, `AGENTS.md` §8 open row) therefore stays open until those are measured.

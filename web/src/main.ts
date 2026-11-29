@@ -244,6 +244,7 @@ async function main(): Promise<void> {
     },
     onOpenOrbit: (view) => void openOrbit(view),
   });
+  screen.setMapOptions(settings);
 
   function applyTranslations(): void {
     document.documentElement.lang = tr.locale;
@@ -423,13 +424,19 @@ async function main(): Promise<void> {
   const setMusic = byId<HTMLInputElement>('set-music');
   const setVolume = byId<HTMLInputElement>('set-volume');
   const setScale = byId<HTMLInputElement>('set-scale');
+  const setPerspective = byId<HTMLInputElement>('set-perspective');
+  const setGrid = byId<HTMLInputElement>('set-grid');
   const readSettings = (): void => {
     settings = clampSettings({
       sound: setSound.checked,
+      music: setMusic.checked,
       volume: Number(setVolume.value),
       scale: Number(setScale.value),
+      perspective: setPerspective.checked,
+      grid: setGrid.checked,
     });
     saveSettings(settings);
+    screen.setMapOptions(settings);
     sfx.update(settings);
     music.update(settings);
     applyScale();
@@ -439,9 +446,11 @@ async function main(): Promise<void> {
     setMusic.checked = settings.music;
     setVolume.value = String(settings.volume);
     setScale.value = String(settings.scale);
+    setPerspective.checked = settings.perspective;
+    setGrid.checked = settings.grid;
     settingsDialog.showModal();
   });
-  for (const el of [setSound, setMusic, setVolume, setScale]) {
+  for (const el of [setSound, setMusic, setVolume, setScale, setPerspective, setGrid]) {
     el.addEventListener('input', readSettings);
   }
   setSound.addEventListener('change', () => sfx.play('click'));

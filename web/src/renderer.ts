@@ -5,13 +5,13 @@
  */
 import type { MapData, Tile } from './core';
 import type { BuildingKey } from './protocol';
+import type { Camera } from './projection';
 
-/** Camera: `(cx, cy)` is the world point at the viewport centre, `scale` is CSS pixels per hex size. */
-export interface ViewState {
-  cx: number;
-  cy: number;
-  scale: number;
-}
+/**
+ * Camera: `(cx, cy)` is the world point at the viewport centre, `scale` is CSS pixels per hex size,
+ * `angle` rotates the view about its centre and `tilt` squashes it (1 = top-down).
+ */
+export type ViewState = Camera;
 
 /** A structure to draw on the map. */
 export interface StructureMark {
@@ -51,9 +51,11 @@ export interface MapRenderer {
   setView(view: ViewState): void;
   /** Draws the scene with the current view. */
   draw(scene: Scene): void;
-  /** The tile under a viewport point (CSS pixels, relative to the canvas), or `null`. */
+  /** The tile under a viewport point (CSS pixels, relative to the canvas), or `null`; raised hexes occlude those behind. */
   pick(map: MapData, x: number, y: number): Tile | null;
-  /** The view that shows the whole map. */
-  fit(map: MapData): ViewState;
+  /** Draw the hex grid (gaps and outlines between hexes) or merge the hexes into one surface. */
+  setGrid(on: boolean): void;
+  /** The view that shows the whole map at the given tilt (angle 0). */
+  fit(map: MapData, tilt: number): ViewState;
   dispose(): void;
 }

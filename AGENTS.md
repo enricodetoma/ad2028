@@ -65,7 +65,8 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `web/src/session.ts`, `game-worker.ts` | `GameSession`/`LocalSession`, transports (worker, loopback), `GameHost` |
 | `web/src/view-model.ts`, `events.ts` | pure helpers: map from view, order prices with perks, goal progress, overlay; event → locale key |
 | `web/src/game-ui.ts`, `main.ts`, `dom.ts` | the game screen, the page controller and DOM helpers |
-| `web/src/canvas-renderer.ts`, `renderer.ts`, `map-view.ts`, `building-shapes.ts` | `MapRenderer` interface, Canvas 2D backend (fog, structures by shape, highlights), pan/zoom/click controller |
+| `web/src/canvas-renderer.ts`, `renderer.ts`, `map-view.ts`, `building-shapes.ts` | `MapRenderer` interface, Canvas 2D backend (oblique prisms with walls, fog, upright structures, highlights), pan/zoom/rotate/click controller |
+| `web/src/projection.ts`, `relief.ts` | camera maths (rotation in 60° steps, tilt, ground/lifted round trips, screen-relative arrow steps) and relief (quantised heights, low-sun slope and wall light); plan in `docs/map-view-plan.md` |
 | `web/src/orbit-view.ts` | Three.js orbit view, loaded only through `import()` |
 | `web/src/saves.ts` | IndexedDB saves |
 | `web/src/tutorial.ts`, `tutorial-card.ts`, `tutorial-progress.ts`, `scenarios.ts` | tutorial runner (conditions, explanation steps, `lessonParams` from the engine's rules), the lesson card, finished-lesson marks, the ordered lesson list |
@@ -95,6 +96,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
   from a cloud session. What *is* verified: a Playwright test (`tests/e2e/csp.spec.ts`) injects the real policy from `web/public/_headers` into every response and plays under it (module Web Worker,
   WASM, the lazy Three.js chunk) with zero violations; it caught a real bug (inline `style` attributes are blocked by `style-src 'self'`, so `dom.ts` now sets styles through the CSSOM).
   **Rule: never set a `style` attribute with `setAttribute` or in HTML; use the CSSOM.**
+- **Map view:** the oblique default was checked with screenshots, unit tests (projection, picking with occlusion, relief) and Playwright specs (rotation, arrow keys follow the screen, the setting persists), never on a real GPU/display or a phone; touch rotation is by the two buttons only. Cast shadows are slope darkening, not drawn bands, and there is no chunk cache yet.
 - **Audio and art:** sound effects (`audio.ts`) and ambient music (`music.ts`) are synthesised with Web Audio, off by default, started only after a gesture, never the only signal; emblems and icons are original SVG (`art.ts`). There are no audio or image assets.
 - Web dependencies are pinned to majors that pass `npm audit` (vitest 5, vite 7, TypeScript 5.9, ESLint 9, three 0.181, @playwright/test 1.63).
 - **Online play was verified against `wrangler dev` (workerd) and an in-memory relay, never against real Cloudflare.** Not verified: the deployed relay and custom domains, Durable Object cost/CPU,
@@ -490,7 +492,8 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Client stack: vanilla TypeScript + Vite, no UI framework for now. i18n is a small in-repo module (flat keys, `{name}` placeholders) rather than a library; revisit when plural/select formatting is needed. |
 | 2026-11-29 | Git workflow, first version: agents push directly to `main`, without branches or pull requests. **Superseded the same day** (next row). |
 | 2026-11-29 | The directive to push directly to `main` was **removed**. Agents work on a branch and changes reach `main` through a pull request. A merge to `main` still runs CI and, if it passes, deploys to https://ad2028.com, so run the full baseline (§0) before opening the PR. |
-| _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js), or (b) profiling shows Canvas 2D is a bottleneck on large maps. |
+| 2026-11-29 | Map presentation: the lunar surface keeps its hex grid (it is in the rules) but is shown by default in an **oblique view** (hexes raised by elevation, lit by the low polar Sun, structures upright), rotatable in 60° steps (Q/E, buttons), with the flat top-down board as a setting. Client only: no change to the core, `RULES_VERSION` or saves. Plan and status: `docs/map-view-plan.md`. Full 3D is a later goal. |
+| _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js; the owner named full 3D as a later goal), or (b) profiling shows Canvas 2D is a bottleneck on large maps (frame time of the oblique view is not measured yet, `docs/performance.md`). |
 | 2026-11-29 | Content data: Rust `const` tables in `crates/core` (as Legatum does), not RON/JSON/TOML files. JSON only for scenarios and AI params. Revisit only if community modding becomes a goal. |
 | 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |
 | 2026-11-29 | Teams: `TeamId` exists in the core from the start. Launch = one player per superpower. Permanent lobby-chosen co-op teams (no mid-game changes, shared victory, gold gifts, map pings, no tech/resource trade) added later as a lobby option. Diplomacy limited to peace/war/alliance between teams; alliances share nothing. |

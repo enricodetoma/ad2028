@@ -92,6 +92,8 @@
             <span id="pending" class="muted"></span>
             <span id="net-status" class="muted" role="status"></span>
             <span class="spacer"></span>
+            <button type="button" id="rotate-left" class="secondary">⟲</button>
+            <button type="button" id="rotate-right" class="secondary">⟳</button>
             <button type="button" id="undo-order" class="secondary"></button>
             <button type="button" id="redo-order" class="secondary"></button>
             <button type="button" id="clear-orders" class="secondary"></button>
@@ -182,6 +184,8 @@
         <dd data-i18n="help.arrows"></dd>
         <dt>Enter</dt>
         <dd data-i18n="help.enter"></dd>
+        <dt>Q E</dt>
+        <dd data-i18n="help.rotate"></dd>
         <dt>?</dt>
         <dd data-i18n="help.help"></dd>
       </dl>
@@ -206,6 +210,14 @@
         <label class="inline">
           <input id="set-music" type="checkbox" />
           <span data-i18n="settings.music"></span>
+        </label>
+        <label class="inline">
+          <input id="set-perspective" type="checkbox" />
+          <span data-i18n="settings.perspective"></span>
+        </label>
+        <label class="inline">
+          <input id="set-grid" type="checkbox" />
+          <span data-i18n="settings.grid"></span>
         </label>
         <label>
           <span data-i18n="settings.volume"></span>

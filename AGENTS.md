@@ -23,7 +23,7 @@ Read this file before making changes. Keep it up to date when decisions change.
 ### Setting and fiction
 
 Each player leads a **superpower** (e.g. USA, China, EU, India, Private Consortium) with asymmetric bonuses.
-Starting in **2027**, players build an autonomous **Moon base** and from it launch satellites to the
+Starting in **2028**, players build an autonomous **Moon base** and from it launch satellites to the
 **Sun–Earth Lagrange point L1** to shade the Earth and fight climate change.
 
 ### Phases
@@ -230,7 +230,7 @@ Record decisions here (or link an ADR). Add the date.
 | Date | Decision |
 |------|----------|
 | 2026-11-28 | Name: **A.D. 2027**. License: MIT. |
-| 2026-11-29 | Renamed to **A.D. 2028**; GitHub repo `ad2028`, crate `ad2028-core`. The in-fiction start year (2027) is unchanged for now. |
+| 2026-11-29 | Renamed to **A.D. 2028**; GitHub repo `ad2028`, crate `ad2028-core`. The in-fiction start year moved from 2027 to 2028 to match. |
 | 2026-11-28 | Stack: Rust→WASM core, TypeScript client with 2D renderer, Cloudflare Pages + Workers/Durable Objects relay. |
 | 2026-11-28 | Multiplayer model: host-authoritative, simultaneous turn resolution, relay with no game logic. |
 | 2026-11-28 | Languages at launch: `en` (source of truth), `it`. Core emits keys only. |

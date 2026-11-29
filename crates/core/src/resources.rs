@@ -101,6 +101,29 @@ impl Stock {
         Stock(out)
     }
 
+    /// Component-wise halving (truncates toward zero), used for demolition refunds.
+    pub fn half(&self) -> Stock {
+        let mut out = self.0;
+        for v in &mut out {
+            *v /= 2;
+        }
+        Stock(out)
+    }
+
+    /// Component-wise multiplication by `permille / 1000`, truncating toward zero; saturating.
+    pub fn scaled_permille(&self, permille: i64) -> Stock {
+        let mut out = self.0;
+        for v in &mut out {
+            *v = crate::fixed::mul_div(*v, permille, 1000).unwrap_or(i64::MAX);
+        }
+        Stock(out)
+    }
+
+    /// Component-wise addition clamped to `[i64::MIN, i64::MAX]` (no cap).
+    pub fn saturating_add(&self, other: &Stock) -> Stock {
+        self.saturating_add_capped(other, i64::MAX)
+    }
+
     /// Iterates `(kind, amount)` in code order.
     pub fn iter(&self) -> impl Iterator<Item = (ResourceKind, i64)> + '_ {
         ResourceKind::ALL

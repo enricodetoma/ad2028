@@ -1,10 +1,10 @@
 //! Core rules tables. Placeholder balance values: tune with the sim CLI.
+//! Buildings, orbit, climate and superpowers have their own files in this directory.
 
 use crate::resources::{ResourceKind, Stock};
-use crate::state::StructureKind;
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 1;
+pub const RULES_VERSION: u32 = 2;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -22,24 +22,41 @@ pub const STARTING_STOCK: Stock = Stock::ZERO
     .with(ResourceKind::Minerals, 200)
     .with(ResourceKind::Propellant, 50);
 
-/// Cost of an outpost.
-pub const OUTPOST_COST: Stock = Stock::ZERO
-    .with(ResourceKind::Minerals, 40)
-    .with(ResourceKind::Credits, 30);
+/// A structure must be within this many hexes of a structure the player already owns.
+/// Must stay at most `VISION_RADIUS` so order rejections never reveal hidden hexes.
+pub const BUILD_MAX_RANGE: u32 = 3;
 
-/// An outpost must be within this many hexes of a structure the player already owns.
-pub const OUTPOST_MAX_RANGE: u32 = 3;
+/// Hexes around each own structure that a player sees.
+pub const VISION_RADIUS: u32 = 4;
+
+// Order rejections must never reveal hexes the player cannot see.
+const _: () = assert!(BUILD_MAX_RANGE <= VISION_RADIUS);
 
 /// Orders beyond this many per player per turn are rejected.
 pub const MAX_ORDERS_PER_TURN: usize = 32;
 
-/// Per-turn income of one structure.
-pub const fn income_of(kind: StructureKind) -> Stock {
-    match kind {
-        StructureKind::Base => Stock::ZERO
-            .with(ResourceKind::Credits, 20)
-            .with(ResourceKind::Minerals, 5)
-            .with(ResourceKind::Energy, 10),
-        StructureKind::Outpost => Stock::ZERO.with(ResourceKind::Minerals, 3),
-    }
-}
+/// Refund on demolition is `cost / DEMOLISH_REFUND_DIVISOR`.
+pub const DEMOLISH_REFUND_DIVISOR: i64 = 2;
+
+/// Price of one Earth cargo delivery (before superpower scaling).
+pub const CARGO_COST: Stock = Stock::ZERO.with(ResourceKind::Credits, 80);
+/// What one delivery brings (before the climate reduction).
+pub const CARGO_CONTENT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 40)
+    .with(ResourceKind::Water, 40)
+    .with(ResourceKind::Food, 40);
+/// Turns between a cargo order and its delivery.
+pub const CARGO_DELAY: u32 = 2;
+/// At most this many deliveries may be in flight per player.
+pub const MAX_CARGO_PENDING: usize = 2;
+
+/// The four life-support resources whose shortage hurts production and whose balance drives goal 1.
+pub const LIFE_SUPPORT: [ResourceKind; 4] = [
+    ResourceKind::Oxygen,
+    ResourceKind::Water,
+    ResourceKind::Food,
+    ResourceKind::Energy,
+];
+
+/// Maximum players supported (superpower override array size).
+pub const MAX_PLAYERS: usize = 8;

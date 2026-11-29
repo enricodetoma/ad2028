@@ -2,8 +2,12 @@
 
 use std::collections::BTreeMap;
 
+use crate::data::climate;
 use crate::data::mapgen as mk;
+use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
+use crate::data::superpowers::Superpower;
+use crate::goals::{GoalProgress, PlayerPhase};
 use crate::hash::Fnv1a64;
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
@@ -12,20 +16,50 @@ use crate::mapgen::{generate, MapGenError, MapParams};
 use crate::resources::Stock;
 use crate::rng::Pcg32;
 
-/// Kind of structure on the map.
+/// Kind of structure on the map. Codes are stable (saves, hashes, locale keys `building.<name>.*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum StructureKind {
     /// A player's founding base.
     Base = 0,
-    /// An expansion outpost.
+    /// A cheap territory-extending outpost.
     Outpost = 1,
+    /// Houses crew (consumes life support).
+    Habitat = 2,
+    /// Produces energy (doubled on eternal light).
+    SolarArray = 3,
+    /// Mines water ice (built on a deposit in a crater floor).
+    IceMiner = 4,
+    /// Turns water into oxygen and propellant.
+    Electrolyzer = 5,
+    /// Produces food.
+    Greenhouse = 6,
+    /// Mines minerals from a mineral deposit.
+    RegolithMine = 7,
+    /// Extracts helium-3 from a deposit.
+    He3Extractor = 8,
+    /// Manufactures satellites.
+    Factory = 9,
+    /// Launches satellites using propellant.
+    Launchpad = 10,
+    /// Launches satellites cheaply using energy (goal 2).
+    MassDriver = 11,
+    /// Assembles Mars ship modules.
+    Shipyard = 12,
 }
 
 impl StructureKind {
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8
+    }
+
+    /// Kind from its code.
+    pub fn from_code(c: u8) -> Option<StructureKind> {
+        crate::data::buildings::ALL
+            .iter()
+            .copied()
+            .find(|k| k.code() == c)
     }
 }
 
@@ -38,6 +72,28 @@ pub struct Structure {
     pub owner: PlayerId,
     /// Where it stands.
     pub coord: HexCoord,
+    /// Turns of construction left; the structure works only at 0.
+    pub build_left: u8,
+}
+
+impl Structure {
+    /// Whether construction is finished.
+    pub const fn operational(&self) -> bool {
+        self.build_left == 0
+    }
+}
+
+/// A satellite, either in flight or on station.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Satellite {
+    /// Owner.
+    pub owner: PlayerId,
+    /// What it is.
+    pub kind: SatelliteKind,
+    /// Destination node (it occupies a slot from launch).
+    pub node: OrbitalNode,
+    /// First turn on which it counts as arrived.
+    pub arrival_turn: u32,
 }
 
 /// Per-player state.
@@ -47,8 +103,26 @@ pub struct PlayerState {
     pub id: PlayerId,
     /// Team (each player alone in the launch mode).
     pub team: TeamId,
+    /// Chosen superpower.
+    pub superpower: Superpower,
     /// Stockpile.
     pub stock: Stock,
+    /// Campaign phase.
+    pub phase: PlayerPhase,
+    /// Goal progress.
+    pub goals: GoalProgress,
+    /// Delivery turns of Earth cargo in flight, ascending.
+    pub cargo_due: Vec<u32>,
+    /// Last turn an Earth cargo arrived.
+    pub last_cargo_turn: Option<u32>,
+    /// Net production minus upkeep of the last resolved turn (before clamping).
+    pub last_net: Stock,
+    /// Whether a life-support resource ran dry on the last resolved turn.
+    pub in_shortage: bool,
+    /// Active shade the player contributed on the last resolved turn.
+    pub shade: i64,
+    /// Hexes ever seen, indexed like the map tiles.
+    pub explored: Vec<bool>,
 }
 
 /// Parameters for a new game.
@@ -60,15 +134,18 @@ pub struct GameSetup {
     pub radius: u32,
     /// Number of players.
     pub players: u8,
+    /// Superpower per seat; `None` assigns them round-robin by seat.
+    pub superpowers: [Option<Superpower>; rules::MAX_PLAYERS],
 }
 
 impl GameSetup {
-    /// Default-size game.
+    /// Default-size game with automatic superpowers.
     pub const fn standard(seed: u64, players: u8) -> GameSetup {
         GameSetup {
             seed,
             radius: mk::DEFAULT_RADIUS,
             players,
+            superpowers: [None; rules::MAX_PLAYERS],
         }
     }
 }
@@ -78,6 +155,8 @@ impl GameSetup {
 pub enum SetupError {
     /// Map generation failed.
     Map(MapGenError),
+    /// More players than `MAX_PLAYERS`.
+    TooManyPlayers,
 }
 
 /// The authoritative game state.
@@ -86,6 +165,12 @@ pub struct GameState {
     pub(crate) turn: u32,
     pub(crate) players: Vec<PlayerState>,
     pub(crate) structures: BTreeMap<HexCoord, Structure>,
+    pub(crate) satellites: BTreeMap<u32, Satellite>,
+    pub(crate) next_satellite: u32,
+    pub(crate) anomaly: i64,
+    pub(crate) climate_level: u8,
+    pub(crate) climate_penalty: i64,
+    pub(crate) pioneers: Vec<PlayerId>,
     pub(crate) map: LunarMap,
     pub(crate) rng: Pcg32,
 }
@@ -93,6 +178,9 @@ pub struct GameState {
 impl GameState {
     /// Creates turn 1: generated map, one base per player on its start site, starting stock.
     pub fn new(setup: &GameSetup) -> Result<GameState, SetupError> {
+        if usize::from(setup.players) > rules::MAX_PLAYERS {
+            return Err(SetupError::TooManyPlayers);
+        }
         let map = generate(&MapParams {
             seed: setup.seed,
             radius: setup.radius,
@@ -100,13 +188,33 @@ impl GameState {
         })
         .map_err(SetupError::Map)?;
 
+        let tiles = map.len();
         let players = map
             .starts()
             .iter()
-            .map(|s| PlayerState {
-                id: s.player,
-                team: s.player.solo_team(),
-                stock: rules::STARTING_STOCK,
+            .enumerate()
+            .map(|(i, s)| {
+                let superpower = setup
+                    .superpowers
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .or_else(|| Superpower::ALL.get(i % Superpower::ALL.len()).copied())
+                    .unwrap_or(Superpower::Usa);
+                PlayerState {
+                    id: s.player,
+                    team: s.player.solo_team(),
+                    superpower,
+                    stock: rules::STARTING_STOCK.saturating_add(&superpower.starting_bonus()),
+                    phase: PlayerPhase::Phase1,
+                    goals: GoalProgress::default(),
+                    cargo_due: Vec::new(),
+                    last_cargo_turn: None,
+                    last_net: Stock::ZERO,
+                    in_shortage: false,
+                    shade: 0,
+                    explored: vec![false; tiles],
+                }
             })
             .collect();
         let structures = map
@@ -119,18 +227,49 @@ impl GameState {
                         kind: StructureKind::Base,
                         owner: s.player,
                         coord: s.coord,
+                        build_left: 0,
                     },
                 )
             })
             .collect();
 
-        Ok(GameState {
+        let mut state = GameState {
             turn: 1,
             players,
             structures,
+            satellites: BTreeMap::new(),
+            next_satellite: 0,
+            anomaly: climate::ANOMALY_START,
+            climate_level: 0,
+            climate_penalty: 0,
+            pioneers: Vec::new(),
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
-        })
+        };
+        state.update_vision();
+        Ok(state)
+    }
+
+    /// Marks every hex within vision of an own structure as explored.
+    pub(crate) fn update_vision(&mut self) {
+        let radius = rules::VISION_RADIUS;
+        for pi in 0..self.players.len() {
+            let owner = self.players.get(pi).map(|p| p.id);
+            let seen: Vec<usize> = self
+                .structures
+                .values()
+                .filter(|s| Some(s.owner) == owner)
+                .flat_map(|s| s.coord.spiral(radius))
+                .filter_map(|c| self.map.index_of(c))
+                .collect();
+            if let Some(p) = self.players.get_mut(pi) {
+                for i in seen {
+                    if let Some(slot) = p.explored.get_mut(i) {
+                        *slot = true;
+                    }
+                }
+            }
+        }
     }
 
     /// Current turn number (starts at 1).
@@ -153,6 +292,31 @@ impl GameState {
         &self.structures
     }
 
+    /// Satellites keyed (and iterated) by id.
+    pub fn satellites(&self) -> &BTreeMap<u32, Satellite> {
+        &self.satellites
+    }
+
+    /// Global climate anomaly.
+    pub fn anomaly(&self) -> i64 {
+        self.anomaly
+    }
+
+    /// Current disaster level (0 = none).
+    pub fn climate_level(&self) -> u8 {
+        self.climate_level
+    }
+
+    /// Current Credits income reduction in permille.
+    pub fn climate_penalty(&self) -> i64 {
+        self.climate_penalty
+    }
+
+    /// Players who unlocked Mars first (the "Martian Pioneer" perk).
+    pub fn pioneers(&self) -> &[PlayerId] {
+        &self.pioneers
+    }
+
     /// The lunar map.
     pub fn map(&self) -> &LunarMap {
         &self.map
@@ -165,15 +329,43 @@ impl GameState {
         h.write_u32(self.turn);
         h.write_u64(self.map.state_hash());
         self.rng.hash_into(&mut h);
+        h.write_i64(self.anomaly);
+        h.write_u8(self.climate_level);
+        h.write_i64(self.climate_penalty);
+        h.write_u32(self.next_satellite);
         for p in &self.players {
             h.write_u8(p.id.0);
             h.write_u8(p.team.0);
+            h.write_u8(p.superpower.code());
             p.stock.hash_into(&mut h);
+            h.write_u8(p.phase.code());
+            p.goals.hash_into(&mut h);
+            for d in &p.cargo_due {
+                h.write_u32(*d);
+            }
+            h.write_u32(p.last_cargo_turn.map_or(0, |t| t));
+            p.last_net.hash_into(&mut h);
+            h.write_u8(u8::from(p.in_shortage));
+            h.write_i64(p.shade);
+            for e in &p.explored {
+                h.write_u8(u8::from(*e));
+            }
         }
         for s in self.structures.values() {
             h.write_u8(s.kind.code());
             h.write_u8(s.owner.0);
+            h.write_u8(s.build_left);
             s.coord.hash_into(&mut h);
+        }
+        for (id, s) in &self.satellites {
+            h.write_u32(*id);
+            h.write_u8(s.owner.0);
+            h.write_u8(s.kind.code());
+            h.write_u8(s.node.code());
+            h.write_u32(s.arrival_turn);
+        }
+        for p in &self.pioneers {
+            h.write_u8(p.0);
         }
         h.finish()
     }

@@ -1,23 +1,43 @@
 //! Player orders. A turn is resolved from every player's submission at once.
 
+use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::hex::HexCoord;
 use crate::ids::PlayerId;
+use crate::state::StructureKind;
 
 /// Orders resolve phase by phase, in this fixed order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum OrderPhase {
-    /// Founding structures.
+    /// Founding and demolishing structures.
     Construction = 0,
+    /// Earth cargo and launches.
+    Logistics = 1,
 }
 
 /// Something a player asks for during a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Order {
-    /// Found an outpost on a hex.
-    BuildOutpost {
+    /// Start constructing a structure on a hex.
+    Build {
+        /// What to build.
+        kind: StructureKind,
         /// Target hex.
         coord: HexCoord,
+    },
+    /// Demolish an own structure (partial refund).
+    Demolish {
+        /// Target hex.
+        coord: HexCoord,
+    },
+    /// Order an Earth cargo delivery (breaks the closed-loop streak when it arrives).
+    RequestCargo,
+    /// Manufacture and launch a satellite.
+    Launch {
+        /// What to launch.
+        kind: SatelliteKind,
+        /// Where it goes.
+        to: OrbitalNode,
     },
 }
 
@@ -25,7 +45,8 @@ impl Order {
     /// The phase this order resolves in.
     pub const fn phase(&self) -> OrderPhase {
         match self {
-            Order::BuildOutpost { .. } => OrderPhase::Construction,
+            Order::Build { .. } | Order::Demolish { .. } => OrderPhase::Construction,
+            Order::RequestCargo | Order::Launch { .. } => OrderPhase::Logistics,
         }
     }
 }
@@ -57,6 +78,26 @@ pub enum RejectReason {
     OutOfRange = 5,
     /// Not enough resources (judged in canonical order).
     CannotAfford = 6,
+    /// Demolish target is not an own structure.
+    NotYours = 7,
+    /// The kind cannot be placed on this tile (light or deposit requirement).
+    NotAllowedHere = 8,
+    /// The kind cannot be ordered (the founding Base).
+    NotOrderable = 9,
+    /// The founding Base cannot be demolished.
+    CannotDemolishBase = 10,
+    /// No operational launchpad or mass driver.
+    NoLauncher = 11,
+    /// No operational Factory to build the satellite.
+    NoFactory = 12,
+    /// A Shipyard module needs an operational Shipyard.
+    NoShipyard = 13,
+    /// All launchers already used their capacity this turn.
+    LauncherBusy = 14,
+    /// No free slot at the target node.
+    SlotsFull = 15,
+    /// Too many cargo deliveries already in flight.
+    CargoPending = 16,
 }
 
 impl RejectReason {

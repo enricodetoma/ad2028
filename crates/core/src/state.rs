@@ -54,6 +54,25 @@ impl StructureKind {
         self as u8
     }
 
+    /// Stable snake_case key; locale keys are `building.<key>.name` / `.desc`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            StructureKind::Base => "base",
+            StructureKind::Outpost => "outpost",
+            StructureKind::Habitat => "habitat",
+            StructureKind::SolarArray => "solar_array",
+            StructureKind::IceMiner => "ice_miner",
+            StructureKind::Electrolyzer => "electrolyzer",
+            StructureKind::Greenhouse => "greenhouse",
+            StructureKind::RegolithMine => "regolith_mine",
+            StructureKind::He3Extractor => "he3_extractor",
+            StructureKind::Factory => "factory",
+            StructureKind::Launchpad => "launchpad",
+            StructureKind::MassDriver => "mass_driver",
+            StructureKind::Shipyard => "shipyard",
+        }
+    }
+
     /// Kind from its code.
     pub fn from_code(c: u8) -> Option<StructureKind> {
         crate::data::buildings::ALL

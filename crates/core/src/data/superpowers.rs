@@ -28,6 +28,17 @@ impl Superpower {
         Superpower::PrivateConsortium,
     ];
 
+    /// Stable snake_case key; locale keys are `superpower.<key>.name` / `.desc`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Superpower::Usa => "usa",
+            Superpower::China => "china",
+            Superpower::Eu => "eu",
+            Superpower::India => "india",
+            Superpower::PrivateConsortium => "private_consortium",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8

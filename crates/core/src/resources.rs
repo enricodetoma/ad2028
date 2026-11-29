@@ -40,6 +40,20 @@ impl ResourceKind {
         ResourceKind::Helium3,
     ];
 
+    /// Stable snake_case key; locale keys are `resource.<key>`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            ResourceKind::Oxygen => "oxygen",
+            ResourceKind::Water => "water",
+            ResourceKind::Food => "food",
+            ResourceKind::Energy => "energy",
+            ResourceKind::Credits => "credits",
+            ResourceKind::Minerals => "minerals",
+            ResourceKind::Propellant => "propellant",
+            ResourceKind::Helium3 => "helium3",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8

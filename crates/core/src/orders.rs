@@ -101,6 +101,29 @@ pub enum RejectReason {
 }
 
 impl RejectReason {
+    /// Stable snake_case key; locale keys are `reject.<key>`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            RejectReason::TooManyOrders => "too_many_orders",
+            RejectReason::OffMap => "off_map",
+            RejectReason::NotBuildable => "not_buildable",
+            RejectReason::Occupied => "occupied",
+            RejectReason::DuplicateTarget => "duplicate_target",
+            RejectReason::OutOfRange => "out_of_range",
+            RejectReason::CannotAfford => "cannot_afford",
+            RejectReason::NotYours => "not_yours",
+            RejectReason::NotAllowedHere => "not_allowed_here",
+            RejectReason::NotOrderable => "not_orderable",
+            RejectReason::CannotDemolishBase => "cannot_demolish_base",
+            RejectReason::NoLauncher => "no_launcher",
+            RejectReason::NoFactory => "no_factory",
+            RejectReason::NoShipyard => "no_shipyard",
+            RejectReason::LauncherBusy => "launcher_busy",
+            RejectReason::SlotsFull => "slots_full",
+            RejectReason::CargoPending => "cargo_pending",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8

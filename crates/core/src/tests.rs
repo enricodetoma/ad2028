@@ -1133,6 +1133,39 @@ fn malformed_submission_sets_leave_the_state_untouched() {
 }
 
 #[test]
+fn keys_are_unique_snake_case_and_stable() {
+    let mut all: Vec<&str> = Vec::new();
+    all.extend(buildings::ALL.iter().map(|k| k.key()));
+    all.extend(R::ALL.iter().map(|k| k.key()));
+    all.extend(GoalId::ALL.iter().map(|k| k.key()));
+    all.extend(OrbitalNode::ALL.iter().map(|k| k.key()));
+    all.extend(SatelliteKind::ALL.iter().map(|k| k.key()));
+    all.extend(crate::Superpower::ALL.iter().map(|k| k.key()));
+    // Keys are unique within their family; check each family separately.
+    for fam in [
+        buildings::ALL.iter().map(|k| k.key()).collect::<Vec<_>>(),
+        R::ALL.iter().map(|k| k.key()).collect(),
+        GoalId::ALL.iter().map(|k| k.key()).collect(),
+        OrbitalNode::ALL.iter().map(|k| k.key()).collect(),
+        SatelliteKind::ALL.iter().map(|k| k.key()).collect(),
+        crate::Superpower::ALL.iter().map(|k| k.key()).collect(),
+    ] {
+        let set: std::collections::BTreeSet<_> = fam.iter().collect();
+        assert_eq!(set.len(), fam.len());
+    }
+    for k in all {
+        assert!(
+            k.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+            "{k}"
+        );
+    }
+    assert_eq!(K::MassDriver.key(), "mass_driver");
+    assert_eq!(RejectReason::OutOfRange.key(), "out_of_range");
+    assert_eq!(PlayerPhase::Phase1Complete.key(), "phase1_complete");
+}
+
+#[test]
 fn building_kinds_have_consistent_tables() {
     for k in buildings::ALL {
         assert_eq!(K::from_code(k.code()), Some(k));

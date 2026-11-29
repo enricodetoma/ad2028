@@ -7,6 +7,8 @@
 
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+pub mod game;
+
 use ad2028_core::{generate, DepositKind, Light, LunarMap, MapGenError, MapParams, Terrain};
 use wasm_bindgen::prelude::*;
 

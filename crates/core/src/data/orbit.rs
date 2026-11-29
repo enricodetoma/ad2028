@@ -31,6 +31,18 @@ impl OrbitalNode {
         OrbitalNode::L5,
     ];
 
+    /// Stable snake_case key; locale keys are `orbit.<key>.name`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            OrbitalNode::LunarOrbit => "lunar_orbit",
+            OrbitalNode::L1 => "l1",
+            OrbitalNode::L2 => "l2",
+            OrbitalNode::L3 => "l3",
+            OrbitalNode::L4 => "l4",
+            OrbitalNode::L5 => "l5",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8
@@ -89,6 +101,15 @@ impl SatelliteKind {
         SatelliteKind::RelayPower,
         SatelliteKind::ShipyardModule,
     ];
+
+    /// Stable snake_case key; locale keys are `satellite.<key>.name`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            SatelliteKind::SolarShade => "solar_shade",
+            SatelliteKind::RelayPower => "relay_power",
+            SatelliteKind::ShipyardModule => "shipyard_module",
+        }
+    }
 
     /// Stable numeric code.
     pub const fn code(self) -> u8 {

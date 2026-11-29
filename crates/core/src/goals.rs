@@ -28,6 +28,16 @@ impl GoalId {
         GoalId::CislunarShipyard,
     ];
 
+    /// Stable snake_case key; locale keys are `goal.<key>.name` / `.desc`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            GoalId::ClosedLoop => "closed_loop",
+            GoalId::MassDriver => "mass_driver",
+            GoalId::SolarShield => "solar_shield",
+            GoalId::CislunarShipyard => "cislunar_shipyard",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8
@@ -45,6 +55,14 @@ pub enum PlayerPhase {
 }
 
 impl PlayerPhase {
+    /// Stable snake_case key; locale keys are `phase.<key>`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            PlayerPhase::Phase1 => "phase1",
+            PlayerPhase::Phase1Complete => "phase1_complete",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8

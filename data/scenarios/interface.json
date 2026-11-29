@@ -1,0 +1,90 @@
+{
+  "id": "interface",
+  "config": {
+    "seed": "2028",
+    "radius": 24,
+    "players": 2,
+    "seats": [
+      "human",
+      "easy"
+    ],
+    "superpowers": [
+      "usa",
+      null
+    ]
+  },
+  "steps": [
+    {
+      "id": "map",
+      "text": "tutorial.interface.map",
+      "why": "tutorial.interface.map_why",
+      "highlight": "#map",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "colony",
+      "text": "tutorial.interface.colony",
+      "why": "tutorial.interface.colony_why",
+      "highlight": "#panel-colony",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "goals",
+      "text": "tutorial.interface.goals",
+      "why": "tutorial.interface.goals_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "climate",
+      "text": "tutorial.interface.climate",
+      "why": "tutorial.interface.climate_why",
+      "highlight": "#panel-climate",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "build",
+      "text": "tutorial.interface.build",
+      "why": "tutorial.interface.build_why",
+      "highlight": "#panel-build",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "hex",
+      "text": "tutorial.interface.hex",
+      "why": "tutorial.interface.hex_why",
+      "highlight": "#panel-hex",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "orbit",
+      "text": "tutorial.interface.orbit",
+      "why": "tutorial.interface.orbit_why",
+      "highlight": "#panel-orbit",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "end",
+      "text": "tutorial.interface.end",
+      "why": "tutorial.interface.end_why",
+      "highlight": "#end-turn",
+      "until": {
+        "type": "acknowledged"
+      }
+    }
+  ]
+}

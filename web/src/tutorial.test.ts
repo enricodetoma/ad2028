@@ -5,24 +5,93 @@ import { SCENARIOS } from './scenarios';
 import { createTranslator } from './i18n';
 import type { Order } from './protocol';
 import { LocalSession, loopbackTransport } from './session';
-import { TutorialRunner, conditionMet, parseScenario, type Snapshot } from './tutorial';
+import {
+  TutorialRunner,
+  conditionMet,
+  lessonParams,
+  parseScenario,
+  type Scenario,
+  type Snapshot,
+} from './tutorial';
+import { loadCompleted, markCompleted } from './tutorial-progress';
+import { nextScenario } from './scenarios';
 
 const wasm = readFileSync(new URL('./wasm/ad2028_wasm_bg.wasm', import.meta.url));
 
 describe('every shipped scenario', () => {
   it('is valid, has a title and step texts in both languages, and a playable setup', () => {
-    expect(SCENARIOS.map((s) => s.id)).toEqual(['basics', 'lifesupport', 'cargo', 'orbit']);
+    expect(SCENARIOS.map((s) => s.id)).toEqual([
+      'interface',
+      'basics',
+      'lifesupport',
+      'goals',
+      'cargo',
+      'orbit',
+      'climate',
+    ]);
     for (const loc of ['en', 'it'] as const) {
       const tr = createTranslator(loc);
       for (const sc of SCENARIOS) {
-        const title = tr.t(`tutorial.${sc.id as 'basics'}.title`);
-        expect(title).not.toMatch(/^tutorial\./);
-        for (const step of sc.steps) expect(tr.t(step.text)).not.toBe(step.text);
+        for (const part of ['title', 'summary'] as const) {
+          expect(tr.t(`tutorial.${sc.id as 'basics'}.${part}`)).not.toMatch(/^tutorial\./);
+        }
+        for (const step of sc.steps) {
+          for (const key of [step.text, step.why, step.hint]) {
+            if (key) expect(tr.t(key), key).not.toBe(key);
+          }
+        }
       }
     }
     for (const sc of SCENARIOS) {
       expect(sc.config.seats?.[0]).toBe('human');
       expect(sc.steps.length).toBeGreaterThan(2);
+    }
+  });
+
+  it('every lesson step explains why, and every action step offers a hint', () => {
+    for (const sc of SCENARIOS) {
+      for (const step of sc.steps) {
+        expect(step.why, `${sc.id}.${step.id} needs a reason`).toBeDefined();
+        if (step.until.type !== 'acknowledged') {
+          expect(step.hint, `${sc.id}.${step.id} needs a hint`).toBeDefined();
+        }
+      }
+    }
+  });
+
+  it('highlights only elements that exist on the page', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    for (const sc of SCENARIOS) {
+      for (const step of sc.steps) {
+        const id = /^#([\w-]+)$/.exec(step.highlight ?? '')?.[1];
+        expect(id, `${sc.id}.${step.id} highlights an #id`).toBeDefined();
+        expect(html, `${sc.id}.${step.id}: #${id}`).toMatch(new RegExp(`id="${id}"`));
+      }
+    }
+  });
+
+  it('every {placeholder} in a lesson text is a number the rules provide', async () => {
+    const session = await LocalSession.create(loopbackTransport(wasm), {
+      seed: '2028',
+      radius: 24,
+      players: 2,
+    });
+    const params = lessonParams(await session.rules());
+    for (const v of Object.values(params)) expect(v).toBeGreaterThan(0);
+    const keys = new Set<string>();
+    for (const loc of ['en', 'it'] as const) {
+      const json = JSON.parse(
+        readFileSync(new URL(`../../locales/${loc}.json`, import.meta.url), 'utf8'),
+      ) as Record<string, string>;
+      for (const [k, text] of Object.entries(json)) {
+        if (!k.startsWith('tutorial.')) continue;
+        for (const m of text.matchAll(/\{(\w+)\}/g)) keys.add(m[1] ?? '');
+      }
+    }
+    // `current`, `total` and `title` are filled by the card itself.
+    for (const name of keys) {
+      if (['current', 'total', 'title'].includes(name)) continue;
+      expect(params, `placeholder {${name}}`).toHaveProperty(name);
     }
   });
 
@@ -102,6 +171,9 @@ describe('a trivial scenario loads and completes against the real engine', () =>
     expect(seen.at(-1)).toBe('end');
     await session.endTurn([order]);
     runner.update(await snap([], false));
+    expect(seen.at(-1)).toBe('built');
+    expect(runner.finished).toBe(false);
+    runner.acknowledge(await snap([], false));
     expect(runner.finished).toBe(true);
     expect(seen.at(-1)).toBeNull();
   });
@@ -116,5 +188,84 @@ describe('a trivial scenario loads and completes against the real engine', () =>
     expect(conditionMet({ type: 'turn_at_least', turn: 2 }, s)).toBe(false);
     expect(conditionMet({ type: 'goal_done', goal: 'mass_driver' }, s)).toBe(false);
     expect(conditionMet({ type: 'building_exists', kind: 'base' }, s)).toBe(true);
+  });
+});
+
+describe('explanation steps and progress', () => {
+  const find = (id: string): Scenario => {
+    const sc = SCENARIOS.find((x) => x.id === id);
+    if (!sc) throw new Error(id);
+    return sc;
+  };
+
+  it('an explanation step waits for "Got it" and nothing else', async () => {
+    const sc = find('interface');
+    const session = await LocalSession.create(loopbackTransport(wasm), sc.config);
+    const seen: (string | null)[] = [];
+    const runner = new TutorialRunner(sc, { onStep: (st) => seen.push(st?.id ?? null) });
+    const snap: Snapshot = { view: await session.view(), draft: [], kindSelected: false };
+    runner.update(snap);
+    runner.update({ ...snap, kindSelected: true });
+    expect(runner.current?.id).toBe('map');
+    for (let i = 0; i < sc.steps.length - 1; i++) runner.acknowledge(snap);
+    expect(runner.current?.id).toBe('end');
+    expect(runner.finished).toBe(false);
+    runner.acknowledge(snap);
+    expect(runner.finished).toBe(true);
+    expect(seen.at(-1)).toBeNull();
+  });
+
+  it('one acknowledgement moves exactly one step, even when the next also waits for one', async () => {
+    const sc = find('goals');
+    const session = await LocalSession.create(loopbackTransport(wasm), sc.config);
+    const runner = new TutorialRunner(sc, { onStep: () => undefined });
+    const snap: Snapshot = { view: await session.view(), draft: [], kindSelected: false };
+    runner.acknowledge(snap);
+    expect(runner.current?.id).toBe('closed_loop');
+  });
+
+  it('lessons are chained in teaching order', () => {
+    expect(nextScenario('interface')?.id).toBe('basics');
+    expect(nextScenario('orbit')?.id).toBe('climate');
+    expect(nextScenario('climate')).toBeUndefined();
+    expect(nextScenario('nope')).toBeUndefined();
+  });
+
+  it('completed lessons are remembered, tolerate corrupt or blocked storage', () => {
+    const mem = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, v),
+    };
+    expect([...loadCompleted(storage)]).toEqual([]);
+    markCompleted('basics', storage);
+    markCompleted('interface', storage);
+    markCompleted('basics', storage);
+    expect([...loadCompleted(storage)].sort()).toEqual(['basics', 'interface']);
+    mem.set('ad2028.tutorial.done', '{broken');
+    expect([...loadCompleted(storage)]).toEqual([]);
+    mem.set('ad2028.tutorial.done', '[1,"cargo",null]');
+    expect([...loadCompleted(storage)]).toEqual(['cargo']);
+    expect(() =>
+      markCompleted('x', {
+        getItem: () => {
+          throw new Error('blocked');
+        },
+        setItem: () => {
+          throw new Error('blocked');
+        },
+      }),
+    ).not.toThrow();
+  });
+
+  it('the new conditions: satellite_count and share_at_least', async () => {
+    const session = await LocalSession.create(loopbackTransport(wasm), find('orbit').config);
+    const s: Snapshot = { view: await session.view(), draft: [], kindSelected: false };
+    expect(conditionMet({ type: 'satellite_count', kind: 'solar_shade', count: 1 }, s)).toBe(false);
+    expect(conditionMet({ type: 'satellite_count', kind: 'solar_shade', count: 0 }, s)).toBe(true);
+    expect(conditionMet({ type: 'share_at_least', permille: 0 }, s)).toBe(true);
+    expect(conditionMet({ type: 'share_at_least', permille: 1000 }, s)).toBe(false);
+    expect(conditionMet({ type: 'acknowledged' }, s)).toBe(false);
+    expect(conditionMet({ type: 'acknowledged' }, { ...s, acknowledged: true })).toBe(true);
   });
 });

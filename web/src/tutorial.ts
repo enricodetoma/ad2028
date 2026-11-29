@@ -1,11 +1,20 @@
 /**
- * Tutorial seams (Stage 2 step 2.16): scenarios are JSON files in `/data/scenarios` made of steps;
- * each step shows a localized text, highlights a DOM element and waits for a condition on the game.
- * Content (the real lessons) arrives in Stage 4; this is only the loader, the runner and the
- * highlight API.
+ * Tutorials: scenarios are JSON files in `/data/scenarios` made of steps; each step shows a localized
+ * instruction (and optionally a reason and a hint), highlights a DOM element and waits for a condition
+ * on the game, or for the player to press "Got it" (`acknowledged`) when it only explains something.
+ * Numbers that come from the rules (turns to hold a goal, modules required...) are not typed into the
+ * texts: they are `{placeholders}` filled from the engine's own rules by `lessonParams`.
  */
 import type { MessageKey } from './i18n';
-import type { BuildingKey, GameConfig, GoalKey, Order, PlayerViewMsg } from './protocol';
+import type {
+  BuildingKey,
+  GameConfig,
+  GoalKey,
+  Order,
+  PlayerViewMsg,
+  RulesMsg,
+  SatelliteKey,
+} from './protocol';
 
 export type Condition =
   | { type: 'kind_selected' }
@@ -19,12 +28,24 @@ export type Condition =
   | { type: 'draft_has_cargo' }
   | { type: 'draft_has_launch' }
   | { type: 'cargo_delivered' }
-  | { type: 'satellite_exists' };
+  | { type: 'satellite_exists' }
+  /** An own satellite has reached its destination (it may still be in flight before that). */
+  | { type: 'satellite_arrived' }
+  /** An Earth cargo delivery is on its way. */
+  | { type: 'cargo_in_flight' }
+  | { type: 'satellite_count'; kind: SatelliteKey; count: number }
+  | { type: 'share_at_least'; permille: number }
+  /** An explanation step: done when the player presses "Got it". */
+  | { type: 'acknowledged' };
 
 export interface Step {
   id: string;
-  /** Locale key of the instruction. */
+  /** Locale key of the instruction: what to do or look at. */
   text: MessageKey;
+  /** Locale key of the reason: why this matters for the game. */
+  why?: MessageKey;
+  /** Locale key of a hint, shown only when the player asks for it. */
+  hint?: MessageKey;
   /** CSS selector of the element to highlight. */
   highlight?: string;
   until: Condition;
@@ -41,6 +62,8 @@ export interface Snapshot {
   view: PlayerViewMsg;
   draft: readonly Order[];
   kindSelected: boolean;
+  /** The player pressed "Got it" on the current explanation step. */
+  acknowledged?: boolean;
 }
 
 export function conditionMet(c: Condition, s: Snapshot): boolean {
@@ -76,7 +99,38 @@ export function conditionMet(c: Condition, s: Snapshot): boolean {
       return s.view.own.last_cargo_turn !== null;
     case 'satellite_exists':
       return s.view.satellites.some((x) => x.owner === s.view.viewer);
+    case 'satellite_arrived':
+      return s.view.satellites.some(
+        (x) => x.owner === s.view.viewer && x.arrival_turn <= s.view.turn,
+      );
+    case 'cargo_in_flight':
+      return s.view.own.cargo_due.length > 0;
+    case 'satellite_count':
+      return (
+        s.view.satellites.filter((x) => x.owner === s.view.viewer && x.kind === c.kind).length >=
+        c.count
+      );
+    case 'share_at_least':
+      return s.view.own.share_permille >= c.permille;
+    case 'acknowledged':
+      return s.acknowledged === true;
   }
+}
+
+/** Placeholder values for lesson texts, read from the engine's rules so the text cannot drift from them. */
+export function lessonParams(rules: RulesMsg): Record<string, number> {
+  const driver = rules.buildings.find((b) => b.kind === 'mass_driver');
+  const shade = rules.satellites.find((x) => x.kind === 'solar_shade');
+  return {
+    loop_turns: rules.closed_loop_turns,
+    hold_turns: rules.shield_hold_turns,
+    modules: rules.shipyard_modules_required,
+    range: rules.build_max_range,
+    driver_turns: driver?.build_turns ?? 0,
+    cargo_delay: rules.cargo_delay,
+    shade_minerals: shade?.cost.minerals ?? 0,
+    shade_credits: shade?.cost.credits ?? 0,
+  };
 }
 
 const CONDITION_TYPES = [
@@ -92,6 +146,11 @@ const CONDITION_TYPES = [
   'draft_has_launch',
   'cargo_delivered',
   'satellite_exists',
+  'satellite_arrived',
+  'cargo_in_flight',
+  'satellite_count',
+  'share_at_least',
+  'acknowledged',
 ];
 
 /** Validates untrusted JSON (a scenario file) and returns it typed, or `undefined`. */
@@ -110,6 +169,9 @@ export function parseScenario(raw: unknown): Scenario | undefined {
     const s = step as Record<string, unknown>;
     const until = s['until'] as Record<string, unknown> | undefined;
     if (typeof s['id'] !== 'string' || typeof s['text'] !== 'string') return undefined;
+    for (const optional of ['why', 'hint']) {
+      if (s[optional] !== undefined && typeof s[optional] !== 'string') return undefined;
+    }
     if (!until || !CONDITION_TYPES.includes(String(until['type']))) return undefined;
   }
   return raw as Scenario;
@@ -123,6 +185,7 @@ export interface TutorialHooks {
 /** Walks a scenario: re-evaluates the current condition on every game update. */
 export class TutorialRunner {
   private index = 0;
+  private acked = false;
 
   constructor(
     readonly scenario: Scenario,
@@ -136,13 +199,25 @@ export class TutorialRunner {
     return this.index >= this.scenario.steps.length;
   }
 
+  /** The current step, or `undefined` once finished. */
+  get current(): Step | undefined {
+    return this.scenario.steps[this.index];
+  }
+
+  /** The player pressed "Got it" on an explanation step. */
+  acknowledge(snapshot: Snapshot): void {
+    this.acked = true;
+    this.update(snapshot);
+  }
+
   /** Call after every state change. Advances through all satisfied steps. */
   update(snapshot: Snapshot): void {
     let moved = false;
     while (!this.finished) {
       const step = this.scenario.steps[this.index];
-      if (!step || !conditionMet(step.until, snapshot)) break;
+      if (!step || !conditionMet(step.until, { ...snapshot, acknowledged: this.acked })) break;
       this.index++;
+      this.acked = false;
       moved = true;
     }
     if (moved) this.show();

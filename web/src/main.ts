@@ -13,8 +13,10 @@ import {
 } from './i18n';
 import type { GameConfig, SeatConfig, SuperpowerKey } from './protocol';
 import { SUPERPOWER_KEYS } from './protocol';
-import { SCENARIOS } from './scenarios';
-import { TutorialRunner, type Scenario, type Step } from './tutorial';
+import { SCENARIOS, nextScenario } from './scenarios';
+import { TutorialRunner, lessonParams, type Scenario, type Snapshot, type Step } from './tutorial';
+import { buildTutorialCard } from './tutorial-card';
+import { loadCompleted, markCompleted } from './tutorial-progress';
 import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
 import { Sfx } from './audio';
 import { Music } from './music';
@@ -103,34 +105,61 @@ async function main(): Promise<void> {
 
   let tutorial: TutorialRunner | undefined;
   let tutorialStep: { step: Step | null; index: number; total: number } | undefined;
+  let tutorialParams: Record<string, number> = {};
+  let hintOpen = false;
+  /** What the runner can see right now; refreshed after every game update. */
+  let snapshot: Snapshot | undefined;
+
+  /** True while a lesson is being abandoned, so that leaving is not recorded as finishing. */
+  let leavingTutorial = false;
+
+  function leaveTutorial(): void {
+    leavingTutorial = true;
+    tutorial?.skip();
+    leavingTutorial = false;
+    tutorial = undefined;
+    tutorialStep = undefined;
+    renderTutorial();
+  }
 
   function renderTutorial(): void {
     const box = byId('tutorial');
     const t = tutorialStep;
     box.hidden = !tutorial || !t;
     if (!tutorial || !t) return;
+    const id = tutorial.scenario.id;
     box.replaceChildren(
-      h('strong', {}, tr.t('tutorial.title')),
-      h(
-        'span',
-        {},
-        t.step
-          ? ` · ${tr.t('tutorial.step', { current: t.index + 1, total: t.total })}: ${tr.t(t.step.text)}`
-          : ` · ${tr.t('tutorial.done')}`,
-      ),
-      ' ',
-      h(
-        'button',
+      ...buildTutorialCard(
+        tr,
         {
-          type: 'button',
-          class: 'secondary',
-          onclick: () => {
-            tutorial?.skip();
-            tutorial = undefined;
+          lessonTitle: tr.t(`tutorial.${id as 'basics'}.title`),
+          index: t.index,
+          total: t.total,
+          step: t.step,
+          params: tutorialParams,
+          hintOpen,
+          nextTitle: nextScenario(id)
+            ? tr.t(`tutorial.${nextScenario(id)?.id as 'basics'}.title`)
+            : undefined,
+        },
+        {
+          onAck: () => {
+            if (snapshot) tutorial?.acknowledge(snapshot);
+          },
+          onToggleHint: () => {
+            hintOpen = !hintOpen;
             renderTutorial();
           },
+          onLeave: leaveTutorial,
+          onNext: () => {
+            const next = nextScenario(id);
+            if (next) startTutorial(next);
+          },
+          onList: () => {
+            leaveTutorial();
+            openLessonList();
+          },
         },
-        tr.t('tutorial.skip'),
       ),
     );
   }
@@ -145,7 +174,10 @@ async function main(): Promise<void> {
 
   const screen = new GameScreen(tr, {
     onSound: (name) => sfx.play(name),
-    onUpdate: (view, draft, kindSelected) => tutorial?.update({ view, draft, kindSelected }),
+    onUpdate: (view, draft, kindSelected) => {
+      snapshot = { view, draft, kindSelected };
+      tutorial?.update(snapshot);
+    },
     onTurnResolved: async (session) => {
       // Only single-player games autosave here; an online host autosaves from its own session.
       if (!(session instanceof LocalSession)) return;
@@ -379,29 +411,50 @@ async function main(): Promise<void> {
   const tutorialDialog = byId<HTMLDialogElement>('tutorial-dialog');
   function startTutorial(scenario: Scenario): void {
     tutorialDialog.close();
-    void startNew(scenario.config).then((ok) => {
+    leaveTutorial();
+    void startNew(scenario.config).then(async (ok) => {
       if (!ok) return;
-      tutorial = new TutorialRunner(scenario, {
+      try {
+        tutorialParams = lastSession ? lessonParams(await lastSession.rules()) : {};
+      } catch {
+        tutorialParams = {};
+      }
+      hintOpen = false;
+      const runner = new TutorialRunner(scenario, {
         onStep: (step, index, total) => {
+          hintOpen = false;
           tutorialStep = { step, index, total };
+          if (step === null && !leavingTutorial) markCompleted(scenario.id);
           renderTutorial();
         },
       });
+      tutorial = runner;
       renderTutorial();
+      if (snapshot) runner.update(snapshot);
     });
   }
-  byId('btn-tutorial').addEventListener('click', () => {
+  function openLessonList(): void {
+    const done = loadCompleted();
     byId('tutorial-list').replaceChildren(
-      ...SCENARIOS.map((sc) =>
+      ...SCENARIOS.map((sc, i) =>
         h(
           'button',
-          { type: 'button', class: 'build-btn', onclick: () => startTutorial(sc) },
-          tr.t(`tutorial.${sc.id as 'basics'}.title`),
+          { type: 'button', class: 'build-btn lesson-btn', onclick: () => startTutorial(sc) },
+          h(
+            'span',
+            { class: 'lesson-main' },
+            h('strong', {}, `${i + 1}. ${tr.t(`tutorial.${sc.id as 'basics'}.title`)}`),
+            h('span', { class: 'muted' }, tr.t(`tutorial.${sc.id as 'basics'}.summary`)),
+          ),
+          done.has(sc.id)
+            ? h('span', { class: 'lesson-done' }, `✓ ${tr.t('tutorial.completed')}`)
+            : '',
         ),
       ),
     );
     tutorialDialog.showModal();
-  });
+  }
+  byId('btn-tutorial').addEventListener('click', openLessonList);
   byId('tutorial-cancel').addEventListener('click', () => tutorialDialog.close());
   byId('btn-continue').addEventListener('click', () => {
     void (async () => {

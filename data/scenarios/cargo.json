@@ -1,9 +1,66 @@
 {
   "id": "cargo",
-  "config": { "seed": "2028", "radius": 24, "players": 2, "seats": ["human", "easy"], "superpowers": ["usa", null] },
+  "config": {
+    "seed": "2028",
+    "radius": 24,
+    "players": 2,
+    "seats": [
+      "human",
+      "easy"
+    ],
+    "superpowers": [
+      "usa",
+      null
+    ]
+  },
   "steps": [
-    { "id": "order", "text": "tutorial.cargo.order", "highlight": "#panel-orbit", "until": { "type": "draft_has_cargo" } },
-    { "id": "wait", "text": "tutorial.cargo.wait", "highlight": "#end-turn", "until": { "type": "cargo_delivered" } },
-    { "id": "cost", "text": "tutorial.cargo.cost", "highlight": "#panel-goals", "until": { "type": "turn_at_least", "turn": 4 } }
+    {
+      "id": "intro",
+      "text": "tutorial.cargo.intro",
+      "why": "tutorial.cargo.intro_why",
+      "highlight": "#panel-orbit",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "order",
+      "text": "tutorial.cargo.order",
+      "why": "tutorial.cargo.order_why",
+      "hint": "tutorial.cargo.order_hint",
+      "highlight": "#panel-orbit",
+      "until": {
+        "type": "draft_has_cargo"
+      }
+    },
+    {
+      "id": "confirm",
+      "text": "tutorial.cargo.confirm",
+      "why": "tutorial.cargo.confirm_why",
+      "hint": "tutorial.cargo.confirm_hint",
+      "highlight": "#end-turn",
+      "until": {
+        "type": "cargo_in_flight"
+      }
+    },
+    {
+      "id": "wait",
+      "text": "tutorial.cargo.wait",
+      "why": "tutorial.cargo.wait_why",
+      "hint": "tutorial.cargo.wait_hint",
+      "highlight": "#end-turn",
+      "until": {
+        "type": "cargo_delivered"
+      }
+    },
+    {
+      "id": "cost",
+      "text": "tutorial.cargo.cost",
+      "why": "tutorial.cargo.cost_why",
+      "highlight": "#panel-goals",
+      "until": {
+        "type": "acknowledged"
+      }
+    }
   ]
 }

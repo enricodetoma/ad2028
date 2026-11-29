@@ -1,11 +1,101 @@
 {
   "id": "orbit",
-  "config": { "seed": "2028", "radius": 24, "players": 2, "seats": ["human", "easy"], "superpowers": ["usa", null] },
+  "config": {
+    "seed": "2028",
+    "radius": 24,
+    "players": 2,
+    "seats": [
+      "human",
+      "easy"
+    ],
+    "superpowers": [
+      "usa",
+      null
+    ]
+  },
   "steps": [
-    { "id": "factory", "text": "tutorial.orbit.factory", "highlight": "#panel-build", "until": { "type": "building_count", "kind": "factory", "count": 1 } },
-    { "id": "launchpad", "text": "tutorial.orbit.launchpad", "highlight": "#panel-build", "until": { "type": "building_count", "kind": "launchpad", "count": 1 } },
-    { "id": "ready", "text": "tutorial.orbit.ready", "highlight": "#end-turn", "until": { "type": "building_operational", "kind": "launchpad" } },
-    { "id": "launch", "text": "tutorial.orbit.launch", "highlight": "#panel-orbit", "until": { "type": "draft_has_launch" } },
-    { "id": "arrive", "text": "tutorial.orbit.arrive", "highlight": "#panel-orbit", "until": { "type": "satellite_exists" } }
+    {
+      "id": "intro",
+      "text": "tutorial.orbit.intro",
+      "why": "tutorial.orbit.intro_why",
+      "highlight": "#panel-orbit",
+      "until": {
+        "type": "acknowledged"
+      }
+    },
+    {
+      "id": "factory",
+      "text": "tutorial.orbit.factory",
+      "why": "tutorial.orbit.factory_why",
+      "hint": "tutorial.orbit.factory_hint",
+      "highlight": "#panel-build",
+      "until": {
+        "type": "building_count",
+        "kind": "factory",
+        "count": 1
+      }
+    },
+    {
+      "id": "launchpad",
+      "text": "tutorial.orbit.launchpad",
+      "why": "tutorial.orbit.launchpad_why",
+      "hint": "tutorial.orbit.launchpad_hint",
+      "highlight": "#panel-build",
+      "until": {
+        "type": "building_count",
+        "kind": "launchpad",
+        "count": 1
+      }
+    },
+    {
+      "id": "ready",
+      "text": "tutorial.orbit.ready",
+      "why": "tutorial.orbit.ready_why",
+      "hint": "tutorial.orbit.ready_hint",
+      "highlight": "#end-turn",
+      "until": {
+        "type": "building_operational",
+        "kind": "launchpad"
+      }
+    },
+    {
+      "id": "launch",
+      "text": "tutorial.orbit.launch",
+      "why": "tutorial.orbit.launch_why",
+      "hint": "tutorial.orbit.launch_hint",
+      "highlight": "#panel-orbit",
+      "until": {
+        "type": "draft_has_launch"
+      }
+    },
+    {
+      "id": "confirm",
+      "text": "tutorial.orbit.confirm",
+      "why": "tutorial.orbit.confirm_why",
+      "hint": "tutorial.orbit.confirm_hint",
+      "highlight": "#panel-colony",
+      "until": {
+        "type": "satellite_exists"
+      }
+    },
+    {
+      "id": "arrive",
+      "text": "tutorial.orbit.arrive",
+      "why": "tutorial.orbit.arrive_why",
+      "hint": "tutorial.orbit.arrive_hint",
+      "highlight": "#panel-orbit",
+      "until": {
+        "type": "satellite_arrived"
+      }
+    },
+    {
+      "id": "shadow",
+      "text": "tutorial.orbit.shadow",
+      "why": "tutorial.orbit.shadow_why",
+      "highlight": "#panel-climate",
+      "until": {
+        "type": "acknowledged"
+      }
+    }
   ]
 }

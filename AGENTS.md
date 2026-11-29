@@ -21,7 +21,7 @@ Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 113 core + 7 ai + 5 sim + 17 wasm Rust tests, 67 web tests, 19 relay unit tests (+5 integration) and 25 e2e tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 113 core + 7 ai + 5 sim + 17 wasm Rust tests, 82 web tests, 19 relay unit tests (+5 integration) and 29 e2e tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
@@ -67,11 +67,12 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `web/src/game-ui.ts`, `main.ts`, `dom.ts` | the game screen, the page controller and DOM helpers |
 | `web/src/canvas-renderer.ts`, `renderer.ts`, `map-view.ts`, `building-shapes.ts` | `MapRenderer` interface, Canvas 2D backend (fog, structures by shape, highlights), pan/zoom/click controller |
 | `web/src/orbit-view.ts` | Three.js orbit view, loaded only through `import()` |
-| `web/src/saves.ts`, `tutorial.ts` | IndexedDB saves; tutorial scenario loader/runner and highlight API |
-| `data/scenarios/*.json` | tutorial scenarios |
+| `web/src/saves.ts` | IndexedDB saves |
+| `web/src/tutorial.ts`, `tutorial-card.ts`, `tutorial-progress.ts`, `scenarios.ts` | tutorial runner (conditions, explanation steps, `lessonParams` from the engine's rules), the lesson card, finished-lesson marks, the ordered lesson list |
+| `web/src/lessons.test.ts` | plays every lesson through the real engine: a lesson that cannot be finished fails CI |
+| `data/scenarios/*.json` | the seven tutorial lessons (text, reason and hint are locale keys) |
 | `tests/e2e/` | Playwright specs against the production build |
 | `web/src/net-protocol.ts`, `host-coordinator.ts`, `net-session.ts`, `relay-client.ts`, `online.ts`, `cloud-save.ts` | online play: game messages, the host's turn coordinator (orders, timers, AI takeover, per-seat views), `HostSession`/`GuestSession`, WebSocket link with reconnection, lobby UI flows, encrypted cloud saves |
-| `web/src/scenarios.ts`, `data/scenarios/*.json` | the four tutorial scenarios |
 | `server/src/` | `protocol.ts` (relay envelope), `room.ts` (`RoomCore`: pure room logic, tested without a runtime), `room-do.ts`/`limiter-do.ts`/`index.ts` (Cloudflare adapters), integration tests against `wrangler dev` |
 | `docs/adr/`, `docs/balance/`, `docs/ops/` | ADRs 0001–0003, balance notes and baseline, soak results and runbook |
 | `docs/protocol.md`, `architecture.md`, `translating.md`, `extending.md`, `performance.md`, `phase-2-design.md` | reference documents |
@@ -451,6 +452,28 @@ Status: documents, CI and a Phase 2 stub. ✅ 5.1, 5.3 (tooling), 5.4 (ADR 0003)
 | 5.11 | Phase 2 design document | 5.10 |
 | 5.12 | v1.0 acceptance | all |
 
+### Tutorial track (detail: [`docs/tutorial-plan.md`](docs/tutorial-plan.md))
+
+Status: T.1–T.6 done (lesson card with reason and hint, "Got it" explanation steps, seven ordered lessons, completion marks, tests that finish every lesson against the engine, rejection-aware launch and cargo steps).
+Open: T.7–T.14 (starting kits for lessons that need a mid-game state, lessons for the mass driver, shield, shipyard, Mars and diplomacy, reactive tips, contextual help, touch and screen-reader pass, clarity playtests, a text style guide with a label check).
+
+| Step | Deliverable | Needs |
+|------|-------------|-------|
+| T.1 | Lesson card: instruction, reason, hint, progress, "Got it" | — |
+| T.2 | Orientation lesson "Reading the screen" | T.1 |
+| T.3 | Curriculum: ordered lessons, summaries, completion marks, next lesson | T.1 |
+| T.4 | Lessons "The four goals" and "Climate and the shield" | T.1 |
+| T.5 | Integrity tests (finishable, numbers from rules, highlighted ids exist, both languages) | T.1 |
+| T.6 | Rejection-aware steps for launches and Earth cargo | T.5 |
+| T.7 | Scenario starting kits (an ADR, `RULES_VERSION` bump, golden hash) | — |
+| T.8 | Lessons: mass driver, shield share, shipyard, Mars | T.7 |
+| T.9 | Lessons: rivals and diplomacy, online play | T.7 |
+| T.10 | Reactive tips for rejections and shortages | T.1 |
+| T.11 | Contextual help per panel and a first-run offer | T.3 |
+| T.12 | Touch, phone and screen-reader pass | T.1 |
+| T.13 | Clarity playtests with real people, en and it | T.8, T.12 |
+| T.14 | Text style guide and an automated check of quoted UI labels | T.5 |
+
 ## 8. Decisions log
 
 Record decisions here (or link an ADR). Add the date.
@@ -479,6 +502,7 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Conflict rules (ADR 0002): closest contender wins a hex (PRNG on ties), slots shared round-robin by fewest satellites. Diplomacy is peace/war/alliance between teams; war enables sabotage of enemy satellites; alliances and teams share vision; teams share the Mars unlock (granted when all members finish) and can gift Credits; nothing is traded. |
 | 2026-11-29 | Relay: a separate Worker (`relay.ad2028.com`) with one Durable Object per room, WebSocket Hibernation, tokens stored as SHA-256 hashes, cloud saves encrypted by the host. No accounts, no public room list, no text chat, no end-to-end payload encryption, no host migration (a returning host resumes from its autosave or the cloud save). |
 | 2026-11-29 | Versioning and compatibility: ADR 0003. Open question 'contribution workflow after going public' (PRs from forks, maintainer pushes to `main`) is *proposed* in `CONTRIBUTING.md` and not yet an owner decision. |
+| 2026-11-29 | Tutorial: a first-class track with its own goals (`docs/tutorial-plan.md`). Lessons teach what, why and how; numbers come from the engine's rules, never typed into texts; a step is done when the game state says so; every lesson must be finishable by `lessons.test.ts`. Lessons that need a mid-game state wait for scenario starting kits (T.7, an ADR). |
 | _open_ | Stage 2 design questions (serialization, turn length, shade quota, goal-3 hold time, vision, climate randomness): see `docs/stage-2-plan.md` table. |
 | _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
 | _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |

@@ -431,13 +431,13 @@ impl GameState {
             for d in &p.cargo_due {
                 h.write_u32(*d);
             }
-            h.write_u32(p.last_cargo_turn.map_or(0, |t| t));
+            h.write_u32(p.last_cargo_turn.unwrap_or(0));
             p.last_net.hash_into(&mut h);
             h.write_u8(u8::from(p.in_shortage));
             h.write_i64(p.shade);
-            h.write_u32(p.mars_arrival.map_or(0, |t| t));
+            h.write_u32(p.mars_arrival.unwrap_or(0));
             h.write_u8(p.mars_streak);
-            h.write_u32(p.mars_foothold.map_or(0, |t| t));
+            h.write_u32(p.mars_foothold.unwrap_or(0));
             for e in &p.explored {
                 h.write_u8(u8::from(*e));
             }

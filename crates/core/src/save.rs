@@ -99,7 +99,7 @@ impl Game {
             out.push_str(&format!(" {}", sp.map_or(255, |s| s.code())));
         }
         for t in &self.setup.teams {
-            out.push_str(&format!(" {}", t.map_or(255, |x| x)));
+            out.push_str(&format!(" {}", t.unwrap_or(255)));
         }
         out.push('\n');
         for turn in &self.history {

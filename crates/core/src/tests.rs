@@ -1174,11 +1174,11 @@ fn shipyard_goal_counts_modules_only_at_lunar_orbit_or_l2() {
 fn finishing_all_goals_completes_phase_one_and_ties_share_the_pioneer_flag() {
     let mut g = game(3);
     let turn = g.turn();
-    for p in 0..2 {
+    for player in g.players.iter_mut().take(2) {
         for goal in [GoalId::ClosedLoop, GoalId::MassDriver, GoalId::SolarShield] {
-            g.players[p].goals.complete(goal, turn);
+            player.goals.complete(goal, turn);
         }
-        g.players[p].goals.shield_streak = 9;
+        player.goals.shield_streak = 9;
     }
     let mut ev = Vec::new();
     // Player 0 and 1 hold three goals and the shipyard modules are the last piece for both.

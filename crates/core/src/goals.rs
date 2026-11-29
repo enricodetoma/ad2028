@@ -110,7 +110,7 @@ impl GoalProgress {
         h.write_u8(self.closed_loop_streak);
         h.write_u8(self.shield_streak);
         for d in &self.done {
-            h.write_u32(d.map_or(0, |t| t));
+            h.write_u32(d.unwrap_or(0));
         }
     }
 }

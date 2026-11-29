@@ -47,3 +47,21 @@ Result: a base of 2–3 fixes the two-player case but does nothing for eight pla
 The eight-player problem is mostly an order statistic: the first of eight finishers is earlier than the first of two even when each seat's own mean finish turn is
 similar (4 players 128, 8 players about 115). It needs a lever that slows _every_ seat as the table fills (for example a larger map for more players, or slot scarcity),
 which is a design decision for the owner, not a number to nudge. The experiment was reverted; rules and `RULES_VERSION` are unchanged.
+
+## Experiment: map radius (no rule change)
+
+`--radius R`, normal AI, 200 games per cell, `--seed 42`; share of games whose first finisher lands in turns 100–150 (first finisher p50 in brackets).
+
+| Radius   | 2 players  | 4 players  | 8 players  |
+| -------- | ---------- | ---------- | ---------- |
+| 14       | 93 % (128) | 69 % (103) | 12 % (93)  |
+| 17       | 93 % (129) | 80 % (105) | 10 % (93)  |
+| 20       | 90 % (130) | 83 % (106) | 22 % (94)  |
+| 24 (now) | 91 % (133) | 91 % (110) | 32 % (96)  |
+| 30       | –          | 92 % (112) | 53 % (100) |
+| 36       | –          | 92 % (112) | 50 % (100) |
+| 44       | –          | 91 % (115) | 57 % (101) |
+
+Smaller maps make every case worse (more crowding, yet earlier finishes); larger maps help eight players up to about radius 30 and then flatten at roughly 55 %.
+A bigger map alone cannot reach 95 % at eight players. What remains to try is a lever that scales with the number of players (for example per-seat costs or slot scarcity) combined
+with a larger default radius for large tables; both change the rules and need an owner decision and a new baseline.

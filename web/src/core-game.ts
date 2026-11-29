@@ -96,6 +96,10 @@ export class Engine {
     return out;
   }
 
+  setSeat(player: number, kind: string): void {
+    guard(() => this.handle.set_seat(player, kind));
+  }
+
   resolve(): TurnResolvedMsg {
     return JSON.parse(guard(() => this.handle.resolve())) as TurnResolvedMsg;
   }

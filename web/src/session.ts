@@ -25,6 +25,7 @@ export type Request =
   | { op: 'valid_sites'; player: number; kind: string }
   | { op: 'submit'; player: number; orders: Order[] }
   | { op: 'resolve' }
+  | { op: 'set_seat'; player: number; kind: string }
   | { op: 'save' };
 
 export type Response =
@@ -73,6 +74,9 @@ export class GameHost {
         return null;
       case 'resolve':
         return this.current().resolve();
+      case 'set_seat':
+        this.current().setSeat(req.player, req.kind);
+        return null;
       case 'save':
         return this.current().save();
     }
@@ -110,9 +114,24 @@ export function workerTransport(worker: Worker): Transport {
   };
 }
 
+/** What the UI may show about an online game. */
+export interface SessionStatus {
+  connection: 'open' | 'reconnecting' | 'closed';
+  /** Guests only: whether the host is connected. */
+  hostOnline: boolean;
+  /** Online seats that have not submitted their orders for this turn. */
+  waiting: number | null;
+  /** Epoch milliseconds at which the turn resolves anyway. */
+  deadline: number | null;
+}
+
 /** What the UI uses. Rejects with `EngineError` (a stable code). */
 export interface GameSession {
   readonly seat: number;
+  /** Turns that resolved without this player pressing End turn (timer, or caught up after a reconnect). */
+  onPush?(cb: (result: TurnResolvedMsg) => void): void;
+  /** Online sessions report who we are waiting for. */
+  onStatus?(cb: (status: SessionStatus) => void): void;
   rules(): Promise<RulesMsg>;
   view(): Promise<PlayerViewMsg>;
   validSites(kind: string): Promise<[number, number][]>;

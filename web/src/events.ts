@@ -69,6 +69,32 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       return tr.t('event.phase1_completed', { player: who(ctx, e.player) });
     case 'martian_pioneer':
       return tr.t('event.martian_pioneer', { player: who(ctx, e.player) });
+    case 'treaty_proposed':
+      return tr.t('event.treaty_proposed', {
+        from: who(ctx, e.from),
+        to: who(ctx, e.to),
+        kind: tr.t(`treaty.${e.kind}`),
+      });
+    case 'treaty_concluded':
+      return tr.t('event.treaty_concluded', {
+        a: who(ctx, e.a),
+        b: who(ctx, e.b),
+        kind: tr.t(`treaty.${e.kind}`),
+      });
+    case 'war_declared':
+      return tr.t('event.war_declared', { by: who(ctx, e.by), on: who(ctx, e.on) });
+    case 'satellite_destroyed':
+      return tr.t('event.satellite_destroyed', {
+        by: who(ctx, e.by),
+        owner: who(ctx, e.owner),
+        node: tr.t(`orbit.${e.node}.name`),
+      });
+    case 'gift_sent':
+      return tr.t('event.gift_sent', {
+        from: who(ctx, e.from),
+        to: who(ctx, e.to),
+        amount: e.amount,
+      });
     case 'turn_advanced':
       return tr.t('event.turn_advanced', { turn: e.turn });
   }
@@ -87,11 +113,14 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'slot_contested':
     case 'life_support_shortage':
     case 'climate_threshold':
+    case 'war_declared':
+    case 'satellite_destroyed':
       return 'bad';
     case 'goal_completed':
     case 'phase1_completed':
     case 'martian_pioneer':
     case 'climate_eased':
+    case 'treaty_concluded':
       return 'good';
     default:
       return 'info';

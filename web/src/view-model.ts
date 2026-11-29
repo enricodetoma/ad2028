@@ -96,7 +96,17 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
       );
       return sat ? add(sat.cost, launch) : launch;
     }
+    case 'sabotage':
+      return rules.sabotage_cost;
+    case 'gift_credits': {
+      const c = zeroStock();
+      c.credits = order.amount;
+      return c;
+    }
     case 'demolish':
+    case 'propose_treaty':
+    case 'accept_treaty':
+    case 'declare_war':
       return zeroStock();
   }
 }

@@ -59,6 +59,9 @@ export type SuperpowerKey = (typeof SUPERPOWER_KEYS)[number];
 
 export type PhaseKey = 'phase1' | 'phase1_complete';
 
+export type RelationKey = 'peace' | 'war' | 'alliance';
+export type TreatyKey = 'peace' | 'alliance';
+
 export const REJECT_KEYS = [
   'too_many_orders',
   'off_map',
@@ -77,6 +80,10 @@ export const REJECT_KEYS = [
   'launcher_busy',
   'slots_full',
   'cargo_pending',
+  'lost_contest',
+  'bad_target',
+  'not_at_war',
+  'no_proposal',
 ] as const;
 export type RejectKey = (typeof REJECT_KEYS)[number];
 
@@ -88,6 +95,8 @@ export type ErrorCode =
   | 'game.not_a_human_seat'
   | 'game.bad_orders'
   | 'game.resolve_failed'
+  | 'game.stale_turn'
+  | 'game.not_started'
   | 'map_gen.invalid_radius'
   | 'map_gen.invalid_player_count'
   | 'map_gen.no_valid_starts'
@@ -102,7 +111,12 @@ export type Order =
   | { type: 'build'; kind: BuildingKey; q: number; r: number }
   | { type: 'demolish'; q: number; r: number }
   | { type: 'request_cargo' }
-  | { type: 'launch'; kind: SatelliteKey; to: NodeKey };
+  | { type: 'launch'; kind: SatelliteKey; to: NodeKey }
+  | { type: 'propose_treaty'; to: number; kind: TreatyKey }
+  | { type: 'accept_treaty'; from: number }
+  | { type: 'declare_war'; on: number }
+  | { type: 'sabotage'; satellite: number }
+  | { type: 'gift_credits'; to: number; amount: number };
 
 export type SeatConfig = 'human' | 'easy' | 'normal' | 'hard';
 
@@ -113,6 +127,8 @@ export interface GameConfig {
   players: number;
   seats?: SeatConfig[];
   superpowers?: (SuperpowerKey | null)[];
+  /** Lobby team per seat (`null` = alone); teammates share vision and the Mars unlock. */
+  teams?: (number | null)[];
 }
 
 export interface StructureMsg {
@@ -143,6 +159,7 @@ export interface PlayerViewMsg {
   type: 'player_view';
   protocol_version: number;
   viewer: number;
+  team: number;
   turn: number;
   radius: number;
   /** Five numbers per tile: terrain, light, deposit kind + 1, deposit amount, elevation. Terrain 255 = unknown. */
@@ -179,6 +196,8 @@ export interface PlayerViewMsg {
   rivals: RivalMsg[];
   climate: { anomaly: number; level: number; penalty_permille: number; thresholds: number[] };
   pioneers: number[];
+  relations: { a: number; b: number; relation: RelationKey }[];
+  proposals: { from: number; to: number; kind: TreatyKey; turn: number }[];
 }
 
 export type GameEvent =
@@ -205,6 +224,11 @@ export type GameEvent =
   | { type: 'goal_completed'; player: number; goal: GoalKey }
   | { type: 'phase1_completed'; player: number }
   | { type: 'martian_pioneer'; player: number }
+  | { type: 'treaty_proposed'; from: number; to: number; kind: TreatyKey }
+  | { type: 'treaty_concluded'; a: number; b: number; kind: TreatyKey }
+  | { type: 'war_declared'; by: number; on: number }
+  | { type: 'satellite_destroyed'; by: number; owner: number; id: number; node: NodeKey }
+  | { type: 'gift_sent'; from: number; to: number; amount: number }
   | { type: 'turn_advanced'; turn: number };
 
 export interface TurnResolvedMsg {
@@ -234,6 +258,9 @@ export interface RulesMsg {
   nodes: { node: NodeKey; slots: number; transit_turns: number }[];
   build_max_range: number;
   vision_radius: number;
+  sabotage_cost: Stock;
+  max_gift: number;
+  proposal_ttl: number;
   cargo_cost: Stock;
   cargo_content: Stock;
   cargo_delay: number;

@@ -21,6 +21,7 @@ import {
   type Order,
   type PlayerViewMsg,
   type ResourceKey,
+  type RelationKey,
   type RulesMsg,
   type SatelliteKey,
   type Stock,
@@ -292,6 +293,7 @@ export class GameScreen {
     this.renderColony(v, rules);
     this.renderGoals(v, rules);
     this.renderRivals(v);
+    this.renderDiplomacy(v, rules);
     this.renderClimate(v);
     this.renderBuild(v, rules);
     this.renderHex(v, rules);
@@ -444,6 +446,103 @@ export class GameScreen {
       byId('panel-rivals'),
       h('h2', {}, this.tr.t('panel.rivals')),
       h('ul', { class: 'plain' }, ...items),
+    );
+  }
+
+  private renderDiplomacy(v: PlayerViewMsg, rules: RulesMsg): void {
+    const relationOf = (team: number): RelationKey => {
+      const [a, b] = v.team < team ? [v.team, team] : [team, v.team];
+      return v.relations.find((r) => r.a === a && r.b === b)?.relation ?? 'peace';
+    };
+    const queued = (pred: (o: Order) => boolean): boolean => this.draft.some(pred);
+    const rows = v.rivals.map((r) => {
+      const mate = r.team === v.team;
+      const rel = mate ? null : relationOf(r.team);
+      const incoming = v.proposals.find((p) => p.from === r.team && p.to === v.team);
+      const buttons: Child[] = [];
+      const btn = (label: string, order: Order) =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary small',
+            disabled: queued((o) => JSON.stringify(o) === JSON.stringify(order)),
+            onclick: () => this.queue(order),
+          },
+          label,
+        );
+      if (mate) {
+        buttons.push(
+          btn(this.tr.t('diplomacy.gift', { amount: 50 }), {
+            type: 'gift_credits',
+            to: r.id,
+            amount: 50,
+          }),
+        );
+      } else {
+        if (incoming) {
+          buttons.push(
+            btn(this.tr.t('diplomacy.accept', { kind: this.tr.t(`treaty.${incoming.kind}`) }), {
+              type: 'accept_treaty',
+              from: r.id,
+            }),
+          );
+        }
+        if (rel === 'peace') {
+          buttons.push(
+            btn(this.tr.t('diplomacy.propose_alliance'), {
+              type: 'propose_treaty',
+              to: r.id,
+              kind: 'alliance',
+            }),
+          );
+        }
+        if (rel === 'war') {
+          buttons.push(
+            btn(this.tr.t('diplomacy.propose_peace'), {
+              type: 'propose_treaty',
+              to: r.id,
+              kind: 'peace',
+            }),
+          );
+        }
+        if (rel !== 'war')
+          buttons.push(btn(this.tr.t('diplomacy.declare_war'), { type: 'declare_war', on: r.id }));
+        if (rel === 'war') {
+          for (const s of v.satellites
+            .filter((x) => x.owner === r.id && x.arrival_turn <= v.turn)
+            .slice(0, 4)) {
+            buttons.push(
+              btn(
+                this.tr.t('diplomacy.sabotage', {
+                  satellite: this.tr.t(`satellite.${s.kind}.name`),
+                  node: this.tr.t(`orbit.${s.node}.name`),
+                }),
+                { type: 'sabotage', satellite: s.id },
+              ),
+            );
+          }
+        }
+      }
+      return h(
+        'li',
+        {},
+        h('strong', {}, this.name(r.id)),
+        ` · ${this.tr.t('diplomacy.team', { team: r.team })} · `,
+        mate ? this.tr.t('diplomacy.teammate') : this.tr.t(`relation.${rel ?? 'peace'}`),
+        h('div', { class: 'buttons' }, ...buttons),
+      );
+    });
+    put(
+      byId('panel-diplomacy'),
+      h('h2', {}, this.tr.t('panel.diplomacy')),
+      v.rivals.length === 0 ? null : h('ul', { class: 'plain' }, ...rows),
+      h('p', { class: 'small muted' }, this.tr.t('diplomacy.shared_vision')),
+      h(
+        'p',
+        { class: 'small muted' },
+        this.tr.t('diplomacy.sabotage_cost', { cost: this.fmtStock(rules.sabotage_cost) }),
+      ),
     );
   }
 
@@ -741,6 +840,19 @@ export class GameScreen {
         return this.tr.t('draft.demolish', { q: o.q, r: o.r });
       case 'request_cargo':
         return this.tr.t('draft.cargo');
+      case 'propose_treaty':
+        return this.tr.t('draft.propose', {
+          kind: this.tr.t(`treaty.${o.kind}`),
+          player: this.name(o.to),
+        });
+      case 'accept_treaty':
+        return this.tr.t('draft.accept', { player: this.name(o.from) });
+      case 'declare_war':
+        return this.tr.t('draft.war', { player: this.name(o.on) });
+      case 'sabotage':
+        return this.tr.t('draft.sabotage', { id: o.satellite });
+      case 'gift_credits':
+        return this.tr.t('draft.gift', { amount: o.amount, player: this.name(o.to) });
       case 'launch':
         return this.tr.t('draft.launch', {
           satellite: this.tr.t(`satellite.${o.kind}.name`),

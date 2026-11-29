@@ -1,0 +1,378 @@
+//! Replay-based saves (ADR `docs/adr/0001-serialization.md`).
+//!
+//! A save is the [`GameSetup`] plus every turn's submissions, as plain text. Loading replays the
+//! turns through the real rules, so the loaded state is bit-identical by construction. The final
+//! state hash is stored and checked to catch rule drift (a save made under other rules fails).
+//! No dependencies, no panics: malformed input yields a keyed [`SaveError`].
+//!
+//! ```text
+//! ad2028-save 2          <- format = RULES_VERSION
+//! setup <seed> <radius> <players> <sp0> ... <sp7>   (255 = automatic superpower)
+//! t                      <- starts a turn
+//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> D<q>,<r> C L<kind>,<node>
+//! hash <u64>
+//! ```
+
+use crate::data::orbit::{OrbitalNode, SatelliteKind};
+use crate::data::rules;
+use crate::data::superpowers::Superpower;
+use crate::hex::HexCoord;
+use crate::ids::PlayerId;
+use crate::orders::{Order, Submission};
+use crate::state::{GameSetup, GameState, SetupError, StructureKind};
+use crate::turn::{resolve_turn, TurnError, TurnReport};
+
+/// Why a save could not be loaded. Codes, not text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveError {
+    /// Not a save or truncated/garbled.
+    BadFormat,
+    /// Saved under another `RULES_VERSION`.
+    VersionMismatch(u32),
+    /// The setup no longer produces a game.
+    Setup(SetupError),
+    /// A stored turn could not be replayed.
+    Replay(TurnError),
+    /// Replaying produced a different state than the one saved.
+    HashMismatch,
+}
+
+impl SaveError {
+    /// Stable code for the client (`save.<code>` locale keys).
+    pub const fn code(self) -> &'static str {
+        match self {
+            SaveError::BadFormat => "save.bad_format",
+            SaveError::VersionMismatch(_) => "save.version_mismatch",
+            SaveError::Setup(_) => "save.setup_failed",
+            SaveError::Replay(_) => "save.replay_failed",
+            SaveError::HashMismatch => "save.hash_mismatch",
+        }
+    }
+}
+
+/// A running game together with the history needed to save it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Game {
+    setup: GameSetup,
+    history: Vec<Vec<Submission>>,
+    state: GameState,
+}
+
+impl Game {
+    /// Starts a new game.
+    pub fn new(setup: GameSetup) -> Result<Game, SetupError> {
+        Ok(Game {
+            state: GameState::new(&setup)?,
+            setup,
+            history: Vec::new(),
+        })
+    }
+
+    /// The current state.
+    pub fn state(&self) -> &GameState {
+        &self.state
+    }
+
+    /// The setup the game started from.
+    pub fn setup(&self) -> &GameSetup {
+        &self.setup
+    }
+
+    /// Resolves a turn and records it for saving. A malformed submission set records nothing.
+    pub fn resolve(&mut self, submissions: &[Submission]) -> Result<TurnReport, TurnError> {
+        let report = resolve_turn(&mut self.state, submissions)?;
+        let mut sorted = submissions.to_vec();
+        sorted.sort_by_key(|s| s.player);
+        self.history.push(sorted);
+        Ok(report)
+    }
+
+    /// Serialises the game.
+    pub fn save(&self) -> String {
+        let mut out = format!("ad2028-save {}\n", rules::RULES_VERSION);
+        out.push_str(&format!(
+            "setup {} {} {}",
+            self.setup.seed, self.setup.radius, self.setup.players
+        ));
+        for sp in &self.setup.superpowers {
+            out.push_str(&format!(" {}", sp.map_or(255, |s| s.code())));
+        }
+        out.push('\n');
+        for turn in &self.history {
+            out.push_str("t\n");
+            for sub in turn.iter().filter(|s| !s.orders.is_empty()) {
+                out.push_str(&format!("s {}", sub.player.0));
+                for o in &sub.orders {
+                    out.push(' ');
+                    out.push_str(&encode_order(o));
+                }
+                out.push('\n');
+            }
+        }
+        out.push_str(&format!("hash {}\n", self.state.state_hash()));
+        out
+    }
+
+    /// Loads a game by replaying its saved turns.
+    pub fn load(text: &str) -> Result<Game, SaveError> {
+        let mut lines = text.lines();
+        let mut head = lines.next().ok_or(SaveError::BadFormat)?.split_whitespace();
+        if head.next() != Some("ad2028-save") {
+            return Err(SaveError::BadFormat);
+        }
+        let version: u32 = head
+            .next()
+            .and_then(|v| v.parse().ok())
+            .ok_or(SaveError::BadFormat)?;
+        if version != rules::RULES_VERSION {
+            return Err(SaveError::VersionMismatch(version));
+        }
+        let setup = parse_setup(lines.next().ok_or(SaveError::BadFormat)?)?;
+        let mut turns: Vec<Vec<Submission>> = Vec::new();
+        let mut expected: Option<u64> = None;
+        for line in lines {
+            let mut parts = line.split_whitespace();
+            match parts.next() {
+                Some("t") => turns.push(Vec::new()),
+                Some("s") => {
+                    let player: u8 = parts
+                        .next()
+                        .and_then(|p| p.parse().ok())
+                        .ok_or(SaveError::BadFormat)?;
+                    let orders = parts.map(parse_order).collect::<Option<Vec<_>>>();
+                    let sub = Submission {
+                        player: PlayerId(player),
+                        orders: orders.ok_or(SaveError::BadFormat)?,
+                    };
+                    turns.last_mut().ok_or(SaveError::BadFormat)?.push(sub);
+                }
+                Some("hash") => {
+                    expected = parts.next().and_then(|h| h.parse().ok());
+                    if expected.is_none() {
+                        return Err(SaveError::BadFormat);
+                    }
+                }
+                None => {}
+                Some(_) => return Err(SaveError::BadFormat),
+            }
+        }
+        let expected = expected.ok_or(SaveError::BadFormat)?;
+        let mut game = Game::new(setup).map_err(SaveError::Setup)?;
+        for turn in &turns {
+            game.resolve(turn).map_err(SaveError::Replay)?;
+        }
+        if game.state.state_hash() != expected {
+            return Err(SaveError::HashMismatch);
+        }
+        Ok(game)
+    }
+}
+
+fn encode_order(o: &Order) -> String {
+    match o {
+        Order::Build { kind, coord } => format!("B{},{},{}", kind.code(), coord.q, coord.r),
+        Order::Demolish { coord } => format!("D{},{}", coord.q, coord.r),
+        Order::RequestCargo => "C".to_string(),
+        Order::Launch { kind, to } => format!("L{},{}", kind.code(), to.code()),
+    }
+}
+
+fn parse_order(tok: &str) -> Option<Order> {
+    let (tag, rest) = tok.split_at_checked(1)?;
+    let nums: Vec<i64> = if rest.is_empty() {
+        Vec::new()
+    } else {
+        rest.split(',')
+            .map(|n| n.parse().ok())
+            .collect::<Option<_>>()?
+    };
+    let n = |i: usize| nums.get(i).copied();
+    match (tag, nums.len()) {
+        ("B", 3) => Some(Order::Build {
+            kind: StructureKind::from_code(u8::try_from(n(0)?).ok()?)?,
+            coord: HexCoord::new(i32::try_from(n(1)?).ok()?, i32::try_from(n(2)?).ok()?),
+        }),
+        ("D", 2) => Some(Order::Demolish {
+            coord: HexCoord::new(i32::try_from(n(0)?).ok()?, i32::try_from(n(1)?).ok()?),
+        }),
+        ("C", 0) => Some(Order::RequestCargo),
+        ("L", 2) => Some(Order::Launch {
+            kind: SatelliteKind::from_code(u8::try_from(n(0)?).ok()?)?,
+            to: OrbitalNode::from_code(u8::try_from(n(1)?).ok()?)?,
+        }),
+        _ => None,
+    }
+}
+
+fn parse_setup(line: &str) -> Result<GameSetup, SaveError> {
+    let mut p = line.split_whitespace();
+    if p.next() != Some("setup") {
+        return Err(SaveError::BadFormat);
+    }
+    let mut num = || -> Result<u64, SaveError> {
+        p.next()
+            .and_then(|v| v.parse().ok())
+            .ok_or(SaveError::BadFormat)
+    };
+    let seed = num()?;
+    let radius = u32::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
+    let players = u8::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
+    let mut superpowers = [None; rules::MAX_PLAYERS];
+    for slot in &mut superpowers {
+        let code = u8::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
+        *slot = if code == 255 {
+            None
+        } else {
+            Some(Superpower::from_code(code).ok_or(SaveError::BadFormat)?)
+        };
+    }
+    Ok(GameSetup {
+        seed,
+        radius,
+        players,
+        superpowers,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::buildings;
+
+    fn played() -> Game {
+        let mut g = Game::new(GameSetup::standard(77, 2)).expect("game");
+        for t in 0..8 {
+            let subs: Vec<Submission> = (0..2u8)
+                .map(|p| {
+                    let st = g.state();
+                    let base = st.map().starts()[usize::from(p)].coord;
+                    let mut orders = vec![Order::RequestCargo];
+                    if t % 2 == 0 {
+                        if let Some(c) = st
+                            .map()
+                            .coords()
+                            .into_iter()
+                            .filter(|c| !st.structures().contains_key(c))
+                            .filter(|c| {
+                                c.distance(base) <= 2
+                                    && st.map().get(*c).is_some_and(|x| {
+                                        buildings::allowed_on(StructureKind::Outpost, x)
+                                    })
+                            })
+                            .min()
+                        {
+                            orders.push(Order::Build {
+                                kind: StructureKind::Outpost,
+                                coord: c,
+                            });
+                        }
+                    }
+                    orders.push(Order::Launch {
+                        kind: SatelliteKind::SolarShade,
+                        to: OrbitalNode::L1,
+                    });
+                    Submission {
+                        player: PlayerId(p),
+                        orders,
+                    }
+                })
+                .collect();
+            g.resolve(&subs).expect("turn");
+        }
+        g
+    }
+
+    #[test]
+    fn round_trip_gives_an_identical_state() {
+        let g = played();
+        let text = g.save();
+        let loaded = Game::load(&text).expect("load");
+        assert_eq!(loaded.state(), g.state());
+        assert_eq!(loaded.state().state_hash(), g.state().state_hash());
+        assert_eq!(loaded.save(), text, "saving again is stable");
+    }
+
+    #[test]
+    fn explicit_superpowers_survive_the_round_trip() {
+        let mut setup = GameSetup::standard(5, 2);
+        setup.superpowers[1] = Some(Superpower::Eu);
+        let g = Game::new(setup).expect("game");
+        let loaded = Game::load(&g.save()).expect("load");
+        assert_eq!(loaded.state().players()[1].superpower, Superpower::Eu);
+    }
+
+    #[test]
+    fn a_save_from_another_rules_version_is_refused() {
+        let text = played()
+            .save()
+            .replacen("ad2028-save 2", "ad2028-save 1", 1);
+        assert_eq!(Game::load(&text).err(), Some(SaveError::VersionMismatch(1)));
+        assert_eq!(
+            SaveError::VersionMismatch(1).code(),
+            "save.version_mismatch"
+        );
+    }
+
+    #[test]
+    fn tampering_is_detected_by_the_state_hash() {
+        let text = played().save();
+        let tampered = text.replacen("setup 77", "setup 78", 1);
+        assert!(matches!(
+            Game::load(&tampered),
+            Err(SaveError::HashMismatch | SaveError::Setup(_) | SaveError::Replay(_))
+        ));
+    }
+
+    #[test]
+    fn malformed_input_returns_an_error_and_never_panics() {
+        let good = played().save();
+        let mut cases: Vec<String> = vec![
+            String::new(),
+            "garbage".into(),
+            "ad2028-save".into(),
+            "ad2028-save x".into(),
+            "ad2028-save 2\n".into(),
+            "ad2028-save 2\nsetup 1 2".into(),
+            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\ns 0 C\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 Zzz\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 B99,1,1\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 L1\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\nweird\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 9 C\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 C\nhash x".into(),
+            "ad2028-save 2\nsetup 1 24 2 9 0 0 0 0 0 0 0\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0\nhash 1".into(),
+            "ad2028-save 2\nsetup 1 24 200 0 0 0 0 0 0 0 0\nhash 1".into(),
+            "\u{1F680}ünï".into(),
+        ];
+        // Every prefix and a few single-byte corruptions of a real save.
+        for i in (0..good.len()).step_by(7) {
+            if good.is_char_boundary(i) {
+                cases.push(good[..i].to_string());
+            }
+        }
+        for i in (0..good.len()).step_by(31) {
+            let mut b = good.clone().into_bytes();
+            if let Some(x) = b.get_mut(i) {
+                *x = b'#';
+            }
+            cases.push(String::from_utf8_lossy(&b).into_owned());
+        }
+        for c in cases {
+            if let Ok(g) = Game::load(&c) {
+                assert_eq!(g.save().lines().next(), Some("ad2028-save 2"));
+            }
+        }
+    }
+
+    #[test]
+    fn a_rejected_submission_set_is_not_recorded() {
+        let mut g = Game::new(GameSetup::standard(3, 2)).expect("game");
+        let bad = Submission {
+            player: PlayerId(9),
+            orders: vec![],
+        };
+        assert!(g.resolve(&[bad]).is_err());
+        assert_eq!(g.save().matches("t\n").count(), 0);
+    }
+}

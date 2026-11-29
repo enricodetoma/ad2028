@@ -29,8 +29,10 @@ pub mod mapgen;
 pub mod orders;
 pub mod resources;
 pub mod rng;
+pub mod save;
 pub mod state;
 pub mod turn;
+pub mod view;
 
 #[cfg(test)]
 mod tests;
@@ -47,7 +49,9 @@ pub use mapgen::{generate, MapGenError, MapParams};
 pub use orders::{Order, OrderPhase, RejectReason, Submission};
 pub use resources::{ResourceKind, Stock};
 pub use rng::Pcg32;
+pub use save::{Game, SaveError};
 pub use state::{
     GameSetup, GameState, PlayerState, Satellite, SetupError, Structure, StructureKind,
 };
 pub use turn::{resolve_turn, Event, TurnError, TurnReport};
+pub use view::{visible_events, OwnView, PlayerView, RivalView, VisibleEvent};

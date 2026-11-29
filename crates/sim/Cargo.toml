@@ -18,6 +18,8 @@ path = "src/main.rs"
 [dependencies]
 ad2028-core = { path = "../core" }
 ad2028-ai = { path = "../ai" }
+# JSON only for the balance baseline file (the core stays dependency-free).
+serde_json = "1"
 
 [lints]
 workspace = true

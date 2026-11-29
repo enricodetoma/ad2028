@@ -1703,3 +1703,191 @@ fn diplomacy_events_are_filtered_per_viewer() {
     assert_eq!(v.relations.len(), 1);
     assert!(v.proposals.is_empty());
 }
+
+// ---------- hardening: randomised invariants (Stage 4 step 4.13) ----------
+
+mod hardening {
+    use super::*;
+    use crate::rng::Pcg32;
+    use crate::save::Game;
+    use crate::{OrbitalNode, SatelliteKind};
+
+    fn random_order(rng: &mut Pcg32, g: &GameState, me: u8, players: u8) -> Order {
+        let coords = g.map().coords();
+        let c = coords[rng.pick_index(coords.len()).unwrap_or(0)];
+        let near = g
+            .structures()
+            .values()
+            .filter(|s| s.owner == PlayerId(me))
+            .nth(rng.pick_index(3).unwrap_or(0))
+            .map_or(c, |s| s.coord);
+        let target = if rng.chance(2, 3) {
+            near.neighbors()[rng.pick_index(6).unwrap_or(0)]
+        } else {
+            c
+        };
+        let other = PlayerId(
+            u8::try_from(rng.below(std::num::NonZeroU32::new(u32::from(players)).unwrap()))
+                .unwrap_or(0),
+        );
+        match rng.below(std::num::NonZeroU32::new(14).unwrap()) {
+            0..=4 => Order::Build {
+                kind: buildings::BUILDABLE[rng.pick_index(buildings::BUILDABLE.len()).unwrap_or(0)],
+                coord: target,
+            },
+            5 => Order::Demolish { coord: target },
+            6 => Order::RequestCargo,
+            7 | 8 => Order::Launch {
+                kind: SatelliteKind::ALL[rng.pick_index(3).unwrap_or(0)],
+                to: OrbitalNode::ALL[rng.pick_index(6).unwrap_or(0)],
+            },
+            9 => Order::ProposeTreaty {
+                to: other,
+                kind: if rng.chance(1, 2) {
+                    TreatyKind::Peace
+                } else {
+                    TreatyKind::Alliance
+                },
+            },
+            10 => Order::AcceptTreaty { from: other },
+            11 => Order::DeclareWar { on: other },
+            12 => Order::Sabotage {
+                satellite: rng.below(std::num::NonZeroU32::new(12).unwrap()),
+            },
+            _ => Order::GiftCredits {
+                to: other,
+                amount: i64::from(rng.range_i32(-5, 400)),
+            },
+        }
+    }
+
+    /// Random garbage orders from every seat for many turns: no panic, and the invariants always hold.
+    #[test]
+    fn random_play_keeps_the_invariants_and_is_arrival_order_independent() {
+        for seed in 0..12u64 {
+            let players = 2 + (seed % 3) as u8;
+            let mut setup = GameSetup::standard(seed, players);
+            if seed % 4 == 0 {
+                setup.teams[0] = Some(1);
+                setup.teams[1] = Some(1);
+            }
+            let Ok(mut a) = GameState::new(&setup) else {
+                continue;
+            };
+            let mut b = a.clone();
+            let mut rng = Pcg32::new(seed, 99);
+            for _ in 0..60 {
+                let subs: Vec<Submission> = (0..players)
+                    .map(|p| {
+                        let n = rng.below(std::num::NonZeroU32::new(6).unwrap()) as usize;
+                        sub(
+                            p,
+                            (0..n)
+                                .map(|_| random_order(&mut rng, &a, p, players))
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                let mut rev = subs.clone();
+                rev.reverse();
+                let ra = resolve_turn(&mut a, &subs).expect("a");
+                let rb = resolve_turn(&mut b, &rev).expect("b");
+                assert_eq!(
+                    ra, rb,
+                    "seed {seed}: submission arrival order must not matter"
+                );
+                assert_eq!(a.state_hash(), b.state_hash());
+
+                for p in a.players() {
+                    for (k, v) in p.stock.iter() {
+                        assert!(v <= rules::STOCK_CAP, "seed {seed}: {k:?} over the cap");
+                        assert!(v >= 0, "seed {seed}: {k:?} negative: {v}");
+                    }
+                    assert!(p.cargo_due.len() <= rules::MAX_CARGO_PENDING);
+                }
+                for node in OrbitalNode::ALL {
+                    let used = a.satellites().values().filter(|s| s.node == node).count();
+                    assert!(
+                        used as u32 <= node.slots(),
+                        "seed {seed}: {node:?} over capacity"
+                    );
+                }
+                assert!(a.anomaly() >= 0 && a.anomaly() <= ct::ANOMALY_MAX);
+                assert!(a.climate_level() <= 3);
+                for s in a.structures().values() {
+                    assert!(a.map().get(s.coord).is_some(), "structure off the map");
+                    assert!(a.player(s.owner).is_some());
+                }
+                // Teams never change and teammates are always allied.
+                for x in a.players() {
+                    for y in a.players() {
+                        if x.team == y.team {
+                            assert_eq!(a.relation(x.team, y.team), Relation::Alliance);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A save made from random play reloads to the identical state.
+    #[test]
+    fn random_games_survive_a_save_round_trip() {
+        for seed in 0..6u64 {
+            let setup = GameSetup::standard(seed + 100, 3);
+            let Ok(mut game) = Game::new(setup) else {
+                continue;
+            };
+            let mut rng = Pcg32::new(seed, 7);
+            for _ in 0..25 {
+                let subs: Vec<Submission> = (0..3u8)
+                    .map(|p| {
+                        sub(
+                            p,
+                            (0..4)
+                                .map(|_| random_order(&mut rng, game.state(), p, 3))
+                                .collect(),
+                        )
+                    })
+                    .collect();
+                game.resolve(&subs).expect("turn");
+            }
+            let loaded = Game::load(&game.save()).expect("load");
+            assert_eq!(loaded.state(), game.state());
+        }
+    }
+
+    /// Random bytes, truncations and mutations of real saves never panic the loader.
+    #[test]
+    fn the_save_loader_never_panics_on_garbage() {
+        let mut game = Game::new(GameSetup::standard(5, 2)).expect("game");
+        for _ in 0..6 {
+            game.resolve(&[sub(0, vec![Order::RequestCargo])])
+                .expect("turn");
+        }
+        let good = game.save();
+        let mut rng = Pcg32::new(1, 2);
+        for _ in 0..400 {
+            let mut bytes = good.clone().into_bytes();
+            for _ in 0..(1 + rng.below(std::num::NonZeroU32::new(6).unwrap())) {
+                let i = rng.pick_index(bytes.len()).unwrap_or(0);
+                if let Some(b) = bytes.get_mut(i) {
+                    *b = (rng.next_u32() & 0x7f) as u8;
+                }
+            }
+            if rng.chance(1, 3) {
+                let cut = rng.pick_index(bytes.len()).unwrap_or(0);
+                bytes.truncate(cut);
+            }
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            let _ = Game::load(&text); // Ok or a keyed error, never a panic
+        }
+        for _ in 0..200 {
+            let len = rng.below(std::num::NonZeroU32::new(200).unwrap()) as usize;
+            let junk: String = (0..len)
+                .map(|_| char::from((rng.next_u32() % 95 + 32) as u8))
+                .collect();
+            assert!(Game::load(&junk).is_err());
+        }
+    }
+}

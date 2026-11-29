@@ -230,7 +230,61 @@ fn opt(v: Option<u32>) -> String {
     v.map_or_else(|| "null".to_string(), |x| x.to_string())
 }
 
+/// Key numbers of a report, as integers, for baseline comparison.
+pub type Metrics = std::collections::BTreeMap<String, i64>;
+
 impl Report {
+    /// The numbers the nightly balance check watches.
+    pub fn metrics(&self) -> Metrics {
+        let mut m = Metrics::new();
+        let permille =
+            |a: usize, b: usize| i64::try_from((a * 1000).checked_div(b).unwrap_or(0)).unwrap_or(0);
+        let mut put = |k: &str, v: i64| {
+            m.insert(k.to_string(), v);
+        };
+        put(
+            "finished_seats_permille",
+            permille(self.finished_seats, self.seats),
+        );
+        put(
+            "games_with_winner_permille",
+            permille(self.games_with_winner, self.played),
+        );
+        put(
+            "finish_p50",
+            percentile(&self.finish_turns, 50).map_or(-1, i64::from),
+        );
+        put(
+            "finish_p90",
+            percentile(&self.finish_turns, 90).map_or(-1, i64::from),
+        );
+        for (g, v) in GoalId::ALL.iter().zip(&self.goal_turns) {
+            put(
+                &format!("goal{}_p50", g.code()),
+                percentile(v, 50).map_or(-1, i64::from),
+            );
+        }
+        put("anomaly_peak_mean", self.anomaly_peak_mean);
+        put(
+            "shortages",
+            i64::try_from(self.shortages).unwrap_or(i64::MAX),
+        );
+        put(
+            "rejected_permille",
+            permille(
+                usize::try_from(self.rejected).unwrap_or(0),
+                usize::try_from(self.orders).unwrap_or(0),
+            ),
+        );
+        for (sp, (sum, n)) in Superpower::ALL.iter().zip(&self.finish_by_superpower) {
+            put(
+                &format!("superpower{}_finish_mean", sp.code()),
+                i64::try_from(sum.checked_div(*n as u64).unwrap_or(0)).unwrap_or(0),
+            );
+        }
+        m
+    }
+
     /// Machine-readable JSON (integers only).
     pub fn to_json(&self) -> String {
         let goals: Vec<String> = self
@@ -434,9 +488,121 @@ mod tests {
     }
 
     #[test]
+    fn baseline_round_trips_and_drift_is_detected() {
+        let c = cfg(2);
+        let report = summarize(&c, &run_batch(&c));
+        let base = Baseline {
+            config: c,
+            tolerance_permille: 60,
+            metrics: report.metrics(),
+        };
+        let parsed = Baseline::parse(&base.to_json()).expect("parse");
+        assert_eq!(parsed.metrics, base.metrics);
+        assert_eq!(parsed.config.games, c.games);
+        assert!(drift(&base.metrics, &report.metrics(), 60).is_empty());
+        let mut worse = report.metrics();
+        if let Some(v) = worse.get_mut("finish_p50") {
+            *v += 40;
+        }
+        let d = drift(&base.metrics, &worse, 60);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].starts_with("finish_p50"));
+        assert!(Baseline::parse("nope").is_none());
+    }
+
+    #[test]
     fn percentiles_handle_edges() {
         assert_eq!(percentile(&[], 50), None);
         assert_eq!(percentile(&[7], 90), Some(7));
         assert_eq!(percentile(&[1, 2, 3, 4], 100), Some(4));
     }
+}
+
+/// A committed baseline: the batch to run, the metrics it produced and how much drift is tolerated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Baseline {
+    /// What to simulate.
+    pub config: BatchConfig,
+    /// Allowed relative drift in permille (e.g. 60 = 6 %).
+    pub tolerance_permille: i64,
+    /// Expected metrics.
+    pub metrics: Metrics,
+}
+
+impl Baseline {
+    /// JSON text of the baseline.
+    pub fn to_json(&self) -> String {
+        let c = &self.config;
+        let metrics: Vec<String> = self
+            .metrics
+            .iter()
+            .map(|(k, v)| format!("    \"{k}\": {v}"))
+            .collect();
+        format!(
+            "{{\n  \"config\": {{\"games\": {}, \"players\": {}, \"seed\": {}, \"radius\": {}, \"max_turns\": {}, \"difficulty\": \"{}\"}},\n  \"tolerance_permille\": {},\n  \"metrics\": {{\n{}\n  }}\n}}\n",
+            c.games,
+            c.players,
+            c.base_seed,
+            c.radius,
+            c.max_turns,
+            match c.difficulty {
+                Difficulty::Easy => "easy",
+                Difficulty::Normal => "normal",
+                Difficulty::Hard => "hard",
+            },
+            self.tolerance_permille,
+            metrics.join(",\n")
+        )
+    }
+
+    /// Parses a baseline file; `None` if malformed.
+    pub fn parse(text: &str) -> Option<Baseline> {
+        let v: serde_json::Value = serde_json::from_str(text).ok()?;
+        let c = v.get("config")?;
+        let config = BatchConfig {
+            games: usize::try_from(c.get("games")?.as_u64()?).ok()?,
+            players: u8::try_from(c.get("players")?.as_u64()?).ok()?,
+            base_seed: c.get("seed")?.as_u64()?,
+            radius: u32::try_from(c.get("radius")?.as_u64()?).ok()?,
+            max_turns: u32::try_from(c.get("max_turns")?.as_u64()?).ok()?,
+            difficulty: Difficulty::parse(c.get("difficulty")?.as_str()?)?,
+            jobs: 1,
+        };
+        let metrics = v
+            .get("metrics")?
+            .as_object()?
+            .iter()
+            .map(|(k, x)| Some((k.clone(), x.as_i64()?)))
+            .collect::<Option<Metrics>>()?;
+        Some(Baseline {
+            config,
+            tolerance_permille: v.get("tolerance_permille")?.as_i64()?,
+            metrics,
+        })
+    }
+}
+
+/// Human-readable descriptions of every metric that drifted beyond the tolerance (empty = fine).
+/// Small values get an absolute slack of 2 so noise on counts like shortages does not alarm.
+pub fn drift(baseline: &Metrics, now: &Metrics, tolerance_permille: i64) -> Vec<String> {
+    let mut out = Vec::new();
+    for (k, base) in baseline {
+        match now.get(k) {
+            None => out.push(format!("{k}: missing from the new run")),
+            Some(v) => {
+                let allowed = (base.abs() * tolerance_permille / 1000).max(2);
+                if (v - base).abs() > allowed {
+                    out.push(format!(
+                        "{k}: baseline {base}, now {v} (allowed ±{allowed})"
+                    ));
+                }
+            }
+        }
+    }
+    for k in now.keys() {
+        if !baseline.contains_key(k) {
+            out.push(format!("{k}: not in the baseline (update it deliberately)"));
+        }
+    }
+    out
 }

@@ -47,3 +47,9 @@ the mean anomaly peak is ~1100, almost all games reach level 1 and a few reach l
   poor mineral access for the AI). A human may play very differently.
 * Pioneer shares at 5 players range 15–26 %: acceptable for a placeholder, not for release.
 * Satellites, relays and He-3 are barely used by the AI economy; He-3 has no sink yet.
+
+## Regression check (Stage 4 step 4.4)
+`docs/balance/baseline.json` records the metrics of a fixed 300-game batch (4 players, seed 7000, normal AI) with a 6 % tolerance
+(absolute slack of 2 for small counts). `cargo run -p ad2028-sim --release -- --check docs/balance/baseline.json` fails with the drifted
+metrics; the nightly workflow `.github/workflows/balance.yml` runs it. Any intentional rule or table change must refresh the baseline in
+the same commit (`--write-baseline`) and say why.

@@ -13,9 +13,10 @@ a TypeScript client with a 2D renderer, and a thin Cloudflare relay.
 
 ## Status
 
-**Pre-alpha — Stage 1 in progress.** Today the repository contains the deterministic Rust core
-(`crates/core`): seeded lunar map generator, resources, and a simultaneous-turn resolver, with tests and CI.
-There is no playable UI yet.
+**Pre-alpha — Stage 1.** Today the repository contains the deterministic Rust core
+(`crates/core`): seeded lunar map generator, resources, and a simultaneous-turn resolver, plus a WebAssembly build
+(`crates/wasm`) and a small web client (`web/`, English and Italian) that generates and displays lunar maps.
+The site is meant to be served at <https://ad2028.com>. The game itself is not playable yet.
 
 ## Build and test
 
@@ -28,10 +29,21 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The web client also needs Node 22, the `wasm32-unknown-unknown` target and `wasm-bindgen-cli`:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.100 --locked
+cd web && npm ci && npm run build:wasm
+npm run dev          # local dev server
+npm run lint && npm run typecheck && npm test && npm run check:locales
+```
+
 ## Documentation
 
 - [`AGENTS.md`](AGENTS.md) — project guide: design, architecture, hard rules, conventions, roadmap, decisions log, and a
   **session handoff** section (start here, whether you are a human or an AI agent).
+- [`docs/deploy.md`](docs/deploy.md) — how the site is deployed to Cloudflare (ad2028.com).
 - [`docs/stage-2-plan.md`](docs/stage-2-plan.md) — concrete steps for Stage 2 (single-player Phase 1 loop vs AI).
 
 ## License

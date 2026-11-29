@@ -1,0 +1,27 @@
+[package]
+name = "ad2028-wasm"
+description = "wasm-bindgen glue exposing a thin, text-free API of the A.D. 2028 core to the web client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ad2028-core = { path = "../core" }
+# Pinned exactly: `scripts/build-wasm.sh` and CI install the matching wasm-bindgen CLI.
+wasm-bindgen = "=0.2.100"
+
+# This crate does not inherit the workspace lints: the wasm-bindgen macros expand to code that
+# would trip `unsafe_code = "forbid"`. The deterministic rules live in `ad2028-core`, which keeps them.
+[lints.rust]
+missing_docs = "warn"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

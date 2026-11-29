@@ -12,9 +12,9 @@
 Done in Stage 1 (see `AGENTS.md` §7 and the handoff section): deterministic primitives, seeded lunar map generator,
 `GameState` + resources + `resolve_turn` with canonical ordering, one order (`BuildOutpost`), golden hashes, CI.
 
-Still open from Stage 1 (needed before the **client** steps 2.12–2.16 but **not** before the core steps 2.1–2.11):
-`crates/wasm` + minimal Vite client (1.4), i18n skeleton with `check:locales` (1.5), Pages deploy (1.6).
-So the core work below can start immediately, in parallel with Stage 1 steps 4–6.
+Stage 1 steps 4–6 are also in place (`crates/wasm` + Vite client showing generated maps, minimal i18n with `check:locales`,
+Workers Static Assets deploy config for ad2028.com; the first live deploy still needs the owner's Cloudflare secrets, see `docs/deploy.md`).
+The core steps 2.1–2.11 need no UI and can start immediately; the client steps 2.12–2.16 build on `web/` and `crates/wasm`.
 
 ## 1. Tracks and ordering
 

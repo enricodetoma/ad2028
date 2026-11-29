@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#07090f" />
+    <meta
+      name="description"
+      content="A.D. 2028 is an open source, browser-based, turn-based 4X strategy game about the conquest of space."
+    />
+    <link rel="canonical" href="https://ad2028.com/" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>A.D. 2028</title>
+  </head>
+  <body>
+    <div class="app">
+      <header class="top">
+        <div class="brand">
+          <h1 data-i18n="app.title"></h1>
+          <p class="tagline" data-i18n="app.tagline"></p>
+        </div>
+        <label class="lang">
+          <span data-i18n="lang.label"></span>
+          <select id="lang"></select>
+        </label>
+      </header>
+
+      <p class="status" data-i18n="app.status"></p>
+
+      <main class="layout">
+        <div id="map" class="map" role="img" data-i18n-aria-label="map.canvas_label"></div>
+
+        <aside class="side">
+          <section class="panel">
+            <h2 data-i18n="controls.title"></h2>
+            <form id="controls" novalidate>
+              <label>
+                <span data-i18n="controls.seed"></span>
+                <input id="seed" inputmode="numeric" autocomplete="off" />
+              </label>
+              <label>
+                <span data-i18n="controls.players"></span>
+                <input id="players" type="number" min="1" max="8" />
+              </label>
+              <label>
+                <span data-i18n="controls.radius"></span>
+                <input id="radius" type="number" min="10" max="60" />
+              </label>
+              <div class="buttons">
+                <button type="submit" data-i18n="controls.generate"></button>
+                <button
+                  type="button"
+                  id="random"
+                  class="secondary"
+                  data-i18n="controls.random_seed"
+                ></button>
+              </div>
+            </form>
+            <p id="error" class="error" role="alert" hidden></p>
+            <p class="muted" data-i18n="controls.hint"></p>
+            <p class="muted" id="summary"></p>
+            <p class="muted mono" id="hash"></p>
+          </section>
+
+          <section class="panel" aria-live="polite">
+            <h2 data-i18n="info.title"></h2>
+            <div id="info"></div>
+          </section>
+
+          <section class="panel">
+            <h2 data-i18n="legend.title"></h2>
+            <ul id="legend" class="legend"></ul>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="foot">
+        <a href="https://github.com/enricodetoma/ad2028" data-i18n="footer.source"></a>
+        <span data-i18n="footer.license"></span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

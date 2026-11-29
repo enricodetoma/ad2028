@@ -3,27 +3,35 @@
 Guidance for AI coding agents (and human contributors) working on **A.D. 2028**.
 Read this file before making changes. Keep it up to date when decisions change.
 
-> Status: **pre-alpha, Stage 1 in progress.** Exists today: Cargo workspace with `crates/core`
+> Status: **pre-alpha, Stage 1 done except the first live deploy.** Exists today: Cargo workspace with `crates/core`
 > (fixed-point `Permille`, in-repo PCG32, FNV-1a state hash, axial `HexCoord`, ids), the seeded lunar map generator
 > (`map.rs`, `mapgen.rs`, tunables in `data/mapgen.rs`), the game state, resource model and turn skeleton
-> (`state.rs`, `resources.rs`, `orders.rs`, `turn.rs`, rules in `data/rules.rs`), CI, `scripts/check-no-float.sh`.
+> (`state.rs`, `resources.rs`, `orders.rs`, `turn.rs`, rules in `data/rules.rs`), `crates/wasm` (thin wasm-bindgen API),
+> the Vite/TypeScript client in `web/` (Canvas 2D map viewer behind `MapRenderer`, minimal i18n `en`/`it`),
+> `locales/`, the Cloudflare Workers Static Assets config for **ad2028.com**, CI, `scripts/`.
 > Everything marked ⏳ in "Repository layout" (§3) and under "Commands" (§6) is still the target, not the current state.
 > When you create a piece of the structure, update the relevant section here.
 
 ## 0. Session handoff (read this first in a new session)
 
-**Where we are (2026-11-29):** Stage 1 steps 1–3 are done (see §7); the Rust core is a deterministic library with a seeded lunar map
-generator and a simultaneous-turn skeleton. There is **no UI, no WASM crate, no i18n files, no AI, no server yet**.
+**Where we are (2026-11-29):** Stage 1 steps 1–6 are done in the repo (see §7). The Rust core is a deterministic library with a seeded lunar
+map generator and a simultaneous-turn skeleton; `web/` is a map-viewer page (generate a map from seed/players/radius, pan/zoom/hover,
+`en`/`it`) that calls the core through WASM. The domain **ad2028.com** is bought on Cloudflare; the deploy pipeline is written
+([`docs/deploy.md`](docs/deploy.md)) but **has never run against the real account**: it needs the owner to add the GitHub secrets
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (without them the `deploy` CI job is skipped). There is **no AI, no relay server,
+and the game itself (buildings, economy, orbit) does not exist in the UI yet**.
 Stage 2 is planned step by step in [`docs/stage-2-plan.md`](docs/stage-2-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits, PRs) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 44 tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 44 core + 3 wasm Rust tests and 11 web tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
   && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
+# client (needs: rustup target add wasm32-unknown-unknown; cargo install wasm-bindgen-cli --version 0.2.100 --locked)
+cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint && npm run typecheck && npm test && npm run build
 ```
 
 **Code map (`crates/core/src/`):**
@@ -41,6 +49,19 @@ scripts/check-no-float.sh && cargo fmt --all --check \
 | `state.rs` | `GameSetup`, `GameState` (map, players, structures in a `BTreeMap`, PRNG, `state_hash`) |
 | `data/mapgen.rs`, `data/rules.rs` | All tunables as consts (placeholder balance) and `RULES_VERSION` |
 
+**Other code (outside `crates/core`):**
+
+| Path | What it holds |
+|------|---------------|
+| `crates/wasm/src/lib.rs` | `MapView` (generate a map, read it back as flat typed arrays), `code_table()`; errors are stable `map_gen.*` codes. Opts out of workspace lints (wasm-bindgen macros need `unsafe`); the pinned `wasm-bindgen = "=0.2.100"` must match the CLI version |
+| `scripts/build-wasm.sh` | `cargo build` for `wasm32-unknown-unknown` + `wasm-bindgen --target web` into `web/src/wasm` (gitignored) |
+| `scripts/check-locales.mjs` | Key and `{placeholder}` parity of every `locales/*.json` against `en.json` |
+| `web/src/core.ts` | The only module that touches the WASM glue: typed `generateMap`, code enums asserted against the core at load |
+| `web/src/renderer.ts`, `canvas-renderer.ts`, `map-view.ts` | `MapRenderer` interface, its Canvas 2D implementation, and the pan/zoom/hover controller |
+| `web/src/i18n.ts`, `locales/{en,it}.json` | Flat `domain.thing.aspect` keys, `{name}` placeholders, `Intl` numbers; `MessageKey` type derives from `en.json` |
+| `web/src/main.ts`, `index.html`, `style.css` | The page (controls, hex details, legend, language switch, URL hash `#seed=&players=&radius=`) |
+| `web/wrangler.jsonc`, `web/public/_headers` | Workers Static Assets config (custom domains `ad2028.com`, `www.ad2028.com`), CSP and cache headers |
+
 **Things a new session must know (caveats, not bugs we hid):**
 - **Golden hashes were recorded from our own output** (`GOLDEN_SPIRAL_5` in `hex.rs`, `GOLDEN_MAP_2028_4P` in `mapgen.rs`,
   `GOLDEN_SCRIPTED_GAME` in `turn.rs`). They catch accidental change; they do not prove the rules are right. Update them deliberately and say so in the PR.
@@ -48,14 +69,21 @@ scripts/check-no-float.sh && cargo fmt --all --check \
 - **Conflict rule is a placeholder:** several players on one hex in one turn ⇒ everyone bounces, nobody pays.
 - **`generate` can return `MapGenError::NoValidStarts`** on tiny maps with many players (e.g. radius 10 with 8 players fails on some seeds). Callers must handle it.
 - `rust-version = "1.80"` in `Cargo.toml` was **not verified**; development used Rust 1.97. The CI workflow (`.github/workflows/ci.yml`) uses stable.
-- Not implemented yet: serialization/saves, `PlayerView`/`VisibleEvent`, climate, goals, AI, WASM, client, relay, locales.
+- **The client is a preview, not the game:** it only shows generated maps. The WASM API exposes map generation only; `GameState`/`resolve_turn` are not exposed yet (Stage 2 step 2.12).
+- **i18n is minimal:** no ICU plural/select yet (add it with the first string that needs a plural), no per-locale number/unit helpers beyond `Intl.NumberFormat`.
+  Canvas text is limited to player numbers (bare digits). New UI text must go through `MessageKey`.
+- **Deploy is untested against Cloudflare:** `wrangler deploy --dry-run` and `wrangler dev` (headers/CSP served correctly) were run locally,
+  and the page was checked in Chromium under the production CSP, but no real deploy happened. The CI `deploy` job and the exact API-token permissions
+  for Custom Domains in `docs/deploy.md` are unverified until the first run.
+- Web dependencies are pinned to majors that pass `npm audit` (vitest 5, vite 7, TypeScript 5.9, ESLint 9); newer majors exist (Vite 8, TypeScript 7, ESLint 10) and were deliberately not adopted.
+- Not implemented yet: serialization/saves, `PlayerView`/`VisibleEvent`, climate, goals, AI, relay.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL; repo-settings writes are refused). The repo was renamed
   `ad2027` → `ad2028` on 2026-11-29 (old URL redirects); pushing requires the repo to be attached to the session (`add_repo`).
   Develop on the branch the session names; never push to `main` directly; don't open a PR unless asked.
 
 **Recommended next actions (pick with the owner):**
-1. Stage 1 steps 4–6 (WASM crate + minimal Vite client, i18n skeleton with `check:locales`, Pages deploy) — gives visual feedback and unblocks all UI work.
-2. In parallel or instead, Stage 2 core steps 2.1–2.7 (`docs/stage-2-plan.md`) — they need no UI.
+1. **Owner:** add the Cloudflare secrets (see `docs/deploy.md`), merge to `main`, confirm https://ad2028.com serves the page; fix the deploy job if the first run reveals problems.
+2. Stage 2 core steps 2.1–2.7 (`docs/stage-2-plan.md`) — they need no UI. Step 2.12 then exposes the real game loop through `crates/wasm`.
 3. Resolve the open questions in `docs/stage-2-plan.md` §"Open design questions" and the `_open_` rows in §8.
 
 ## 1. Project summary
@@ -125,7 +153,7 @@ All thresholds live in the central rules tables (`crates/core/src/data/`), never
 └──────────────┬────────────────────────────────────────────────────┘
                │ WebSocket (host ↔ relay ↔ guests)
 ┌──────────────▼─────────────┐
-│ Cloudflare Worker +        │   Cloudflare Pages hosts the static
+│ Cloudflare Worker +        │   Workers Static Assets host the static
 │ Durable Objects (relay)    │   client + .wasm
 └────────────────────────────┘
 ```
@@ -153,21 +181,24 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 ```
 /AGENTS.md                         ✅ this file
 /LICENSE, /README.md               ✅ MIT, overview
-/Cargo.toml, /Cargo.lock           ✅ Rust workspace (members: crates/core)
-/.github/workflows/ci.yml          ✅ fmt, clippy, tests, no-float check
+/Cargo.toml, /Cargo.lock           ✅ Rust workspace (members: crates/core, crates/wasm)
+/.github/workflows/ci.yml          ✅ rust job (fmt, clippy, tests, no-float), web job (wasm build, locales, lint, typecheck, tests, build), deploy job (main only)
 /scripts/check-no-float.sh         ✅ fails on f32/f64/decimal literals in crates/core
+/scripts/build-wasm.sh             ✅ core → WASM → web/src/wasm
+/scripts/check-locales.mjs         ✅ locale key/placeholder parity
 /crates/
   core/                            ✅ game rules (no text, no float, no I/O); src/data/ holds the rules tables
-  wasm/                            ⏳ [1.4] wasm-bindgen glue, thin API for the client
+  wasm/                            ✅ [1.4] wasm-bindgen glue, thin API for the client (map generation only so far)
   ai/                              ⏳ [2.9] AI that plays from PlayerView only
   sim/                             ⏳ [2.10] headless balance/simulation CLI
 /data/                             ⏳ scenarios and AI tunables (JSON); rules tables are Rust consts in crates/core/src/data/
-/locales/en.json, it.json          ⏳ [1.5] en is the source of truth
-/web/                              ⏳ [1.4] TypeScript client (Vite)
+/locales/en.json, it.json          ✅ [1.5] en is the source of truth
+/web/                              ✅ [1.4] TypeScript client (Vite); wrangler.jsonc + public/_headers = production hosting config [1.6]
 /server/                           ⏳ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler)
 /tests/e2e/                        ⏳ [2.13] Playwright
 /docs/
   stage-2-plan.md                  ✅ concrete Stage 2 steps, acceptance criteria, open questions
+  deploy.md                        ✅ how ad2028.com is deployed (Cloudflare Workers Static Assets), secrets, manual deploy
   adr/                             ⏳ architecture decision records (first: serialization, step 2.1)
   balance/                         ⏳ [2.11] tuning notes and sim summaries
 ```
@@ -235,15 +266,18 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
-# --- Below: not created yet ---
-# WASM build (core → web)
-wasm-pack build crates/wasm --target web --out-dir ../../web/src/wasm
+# WASM build (core → web/src/wasm). Needs the wasm32 target and wasm-bindgen-cli at the pinned version
+scripts/build-wasm.sh          # or: cd web && npm run build:wasm
 
-# Client
-cd web && npm install
+# Client (these work today; run build:wasm first, tests and typecheck import the generated glue)
+cd web && npm ci
 npm run dev            # local dev server
 npm run lint && npm run typecheck && npm test
 npm run check:locales  # en/it key + placeholder parity
+npm run build          # production bundle in web/dist
+npm run deploy         # build + wrangler deploy (needs `wrangler login`); see docs/deploy.md
+
+# --- Below: not created yet ---
 
 # Relay (local)
 cd server && npx wrangler dev
@@ -269,7 +303,7 @@ Estimated durations are for a small team; treat as ordering, not promises.
 | 4 | Polish & balance | 7–8 | UX and tuned simulations | AI-vs-AI headless balancing, bilingual interactive tutorial, final art and audio |
 | 5 | Open source launch & Mars bridge | 9+ | Public v1.0 | Public repo and deploy, extension points for the Mars phase |
 
-### Stage 1 steps (1–3 done)
+### Stage 1 steps (1–6 done in the repo; first live deploy pending)
 
 1. ✅ Cargo workspace with `crates/core` (deterministic types: fixed-point, PRNG, `HexCoord`, ids) and CI running fmt/clippy/test.
 2. ✅ Lunar map generator (seeded; South Pole region; ice craters, eternal-light peaks, He-3) + tests for determinism and invariants.
@@ -283,9 +317,13 @@ Estimated durations are for a small team; treat as ordering, not promises.
    (nobody builds, nobody pays). Affordability is judged in canonical order `(phase, player id, command index)` against the
    turn-start stock. Bad orders become `Event::OrderRejected`; only unknown/duplicate submitters are a `TurnError`.
    Not done yet: serialization (saves, `save_version` round-trip tests), `PlayerView`/`VisibleEvent` filtering, climate meter, goals.
-4. ⏳ `crates/wasm` glue and a minimal Vite client rendering the hex map (Canvas 2D behind `MapRenderer`).
-5. ⏳ i18n: `locales/en.json` + `it.json`, loader, language switcher, `check:locales` script wired into CI.
-6. ⏳ Cloudflare Pages deploy of the static client (relay comes in Stage 3).
+4. ✅ `crates/wasm` glue and a minimal Vite client rendering the hex map (Canvas 2D behind `MapRenderer`).
+   Notes: built with `cargo build --target wasm32-unknown-unknown` + `wasm-bindgen` CLI (not wasm-pack) so the CLI version is pinned
+   and checked; the map crosses the boundary as flat typed arrays; the client redraws every frame with culling (chunk caching is a later optimisation).
+5. ✅ i18n: `locales/en.json` + `it.json`, typed loader, language switcher (stored in `localStorage`, falls back to `navigator.languages`),
+   `check:locales` wired into CI. Minimal on purpose (no plurals yet).
+6. ⚙ Deploy: Cloudflare **Workers Static Assets** (not Pages) serving `web/dist` on `ad2028.com` and `www.ad2028.com`, via the CI `deploy` job.
+   Written and checked locally, **not yet run on the real account** (needs the two GitHub secrets, see `docs/deploy.md`). Relay comes in Stage 3.
 
 ### Stage 2 steps (detail, acceptance criteria and open questions: [`docs/stage-2-plan.md`](docs/stage-2-plan.md))
 
@@ -317,10 +355,13 @@ Record decisions here (or link an ADR). Add the date.
 |------|----------|
 | 2026-11-28 | Name: **A.D. 2027**. License: MIT. |
 | 2026-11-29 | Renamed to **A.D. 2028**; GitHub repo `ad2028`, crate `ad2028-core`. The in-fiction start year moved from 2027 to 2028 to match. |
-| 2026-11-28 | Stack: Rust→WASM core, TypeScript client with 2D renderer, Cloudflare Pages + Workers/Durable Objects relay. |
+| 2026-11-28 | Stack: Rust→WASM core, TypeScript client with 2D renderer, Cloudflare (Workers Static Assets for the site, since 2026-11-29 instead of Pages) + Workers/Durable Objects relay. |
 | 2026-11-28 | Multiplayer model: host-authoritative, simultaneous turn resolution, relay with no game logic. |
 | 2026-11-28 | Languages at launch: `en` (source of truth), `it`. Core emits keys only. |
 | 2026-11-28 | Renderer: Canvas 2D for the lunar hex map (as in Legatum), Three.js for the 3D orbital view, both behind a `MapRenderer` interface. PixiJS rejected for now: it is 2D-only (Three.js would still be needed for orbit) and adds a dependency without a proven need. |
+| 2026-11-29 | Hosting: the domain **ad2028.com** is registered on Cloudflare. The site is served by Workers Static Assets (the owner enabled Workers; Pages is not used), deployed from GitHub Actions on push to `main`. Cloudflare tokens/IDs only as GitHub secrets. |
+| 2026-11-29 | WASM toolchain: plain `cargo` + pinned `wasm-bindgen-cli` (0.2.100) instead of wasm-pack; the generated glue in `web/src/wasm` is never committed. `crates/wasm` is exempt from the workspace `unsafe_code = "forbid"` lint (macro expansion); all rules stay in `crates/core`. |
+| 2026-11-29 | Client stack: vanilla TypeScript + Vite, no UI framework for now. i18n is a small in-repo module (flat keys, `{name}` placeholders) rather than a library; revisit when plural/select formatting is needed. |
 | _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js), or (b) profiling shows Canvas 2D is a bottleneck on large maps. |
 | 2026-11-29 | Content data: Rust `const` tables in `crates/core` (as Legatum does), not RON/JSON/TOML files. JSON only for scenarios and AI params. Revisit only if community modding becomes a goal. |
 | 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |

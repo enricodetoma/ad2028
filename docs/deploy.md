@@ -1,0 +1,47 @@
+# Deploying the site (ad2028.com)
+
+The client in `web/` is a static site (Vite build + the core as `.wasm`). It is served by
+**Cloudflare Workers Static Assets**: `web/wrangler.jsonc` points at `web/dist` and binds the custom
+domains `ad2028.com` and `www.ad2028.com` (there is no Worker script yet; the multiplayer relay with
+Durable Objects arrives in Stage 3 under `server/`).
+
+Security headers (CSP with `wasm-unsafe-eval`, `nosniff`, ...) and cache rules live in `web/public/_headers`.
+If you add anything the page loads from another origin (analytics, fonts, a relay on another host),
+widen the CSP there on purpose, not by accident.
+
+## One-time setup
+
+1. The domain must be an **active zone** in the same Cloudflare account that will own the Worker.
+2. The apex `ad2028.com` and `www` must **not** already have DNS records of their own: a Custom Domain
+   creates them, and refuses if the hostname has externally managed records. Delete old A/AAAA/CNAME
+   records for those two names first.
+3. Create an API token (Cloudflare dashboard → My Profile → API Tokens) from the template
+   **Edit Cloudflare Workers**, limited to this account and the zone `ad2028.com`. If the first deploy fails on
+   the custom domain, also give it **Zone → DNS → Edit** on that zone.
+4. In GitHub → Settings → Secrets and variables → Actions, add the repository secrets
+   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (the account id is on the Workers & Pages overview page).
+   Optionally create the GitHub environment `production` and add required reviewers there.
+   Never put these values in the repository.
+
+## Automatic deploys
+
+`.github/workflows/ci.yml` builds the core to WASM, lints, tests and builds the client on every PR.
+On a push to `main`, once the `rust` and `web` jobs pass, the `deploy` job runs `wrangler deploy`.
+Without the two secrets it is skipped with a notice.
+
+## Manual deploy (from a machine with the toolchain)
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.100 --locked
+cd web && npm ci && npm run build:wasm
+npx wrangler@4 login          # once
+npm run deploy                # npm run build, then wrangler deploy
+```
+
+## Local preview
+
+```bash
+cd web && npm run build:wasm && npm run dev     # Vite dev server
+npm run build && npx wrangler@4 dev             # same assets/headers handling as production
+```

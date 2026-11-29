@@ -6,7 +6,7 @@ Steps 3.1–3.16 are implemented and 3.17 is verified against a real workerd rel
 need a real Cloudflare account are **not** verified. Deviations and gaps:
 
 - the relay has a Node-independent `RoomCore` (unit tested) plus the Worker/Durable Object adapter; no Node dev server was needed because `wrangler dev` runs in CI;
-- 3.5: a separate Worker, a `staging` environment and a `deploy-relay` CI job are configured but were never deployed from here;
+- 3.5: a separate Worker, a `staging` environment and a `deploy-relay` CI job are configured; the relay was deployed by CI on 2026-11-29 (health check answers `ok`, no game played through it yet);
 - 3.12/3.13: diplomacy (treaties, war, sabotage) and teams (shared vision, Credits gifts, shared Mars unlock) are in the core, wasm API and UI
   (diplomacy panel), the host assigns teams in the lobby and teammates can ping hexes for each other (host-relayed, one per second per seat);
 - 3.15: the cloud save is an encrypted blob stored by the relay (key derived from the host token); there is no manual hand-off of a save to another host;

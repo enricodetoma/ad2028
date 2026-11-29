@@ -15,8 +15,7 @@ Read this file before making changes. Keep it up to date when decisions change.
 **Where we are (2026-11-29):** Stages 1–3 are implemented and Stages 4–5 partly (see §7 and the *Status* block at the top of each `docs/stage-N-plan.md` for exactly what
 is done, partial and not done). A human can play the whole Phase 1 loop against AI opponents in the browser, or online with friends (host a room, share the invite link,
 simultaneous turns, reconnection, turn timers, diplomacy and teams in the engine). The site is deployed by the CI `deploy` job on every push to `main`
-([`docs/deploy.md`](docs/deploy.md)); the relay is configured to deploy from CI too but **has never been deployed**, and nothing here has been verified against the real
-Cloudflare account. There is **no illustrated art** (original vector icons and procedural shapes; sound and music are synthesised) and **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; a Mars-specific surface pass (`martianize`) but no dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
+([`docs/deploy.md`](docs/deploy.md)); the relay deploys from CI too and **was deployed on 2026-11-29** after PR #6 merged (`relay.ad2028.com/api/health` answers `ok`); a full online game against the real relay has **not** been played or verified. There is **no illustrated art** (original vector icons and procedural shapes; sound and music are synthesised) and **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; a Mars-specific surface pass (`martianize`) but no dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
 Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
@@ -387,7 +386,7 @@ Status: ✅ steps 2.1–2.16 are implemented. 2.11 is only partly met (see `docs
 
 ### Stage 3 steps (detail: [`docs/stage-3-plan.md`](docs/stage-3-plan.md))
 
-Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and two-browser Playwright tests; 3.17 acceptance holds locally only. Gaps: no map pings, relay never deployed, Cloudflare cost/CPU unmeasured.
+Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and two-browser Playwright tests; 3.17 acceptance holds locally only. Gaps: the relay is deployed (2026-11-29) but no full game has been played through it; Cloudflare cost/CPU unmeasured.
 
 | Step | Deliverable | Needs |
 |------|-------------|-------|

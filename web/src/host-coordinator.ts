@@ -27,6 +27,9 @@ export interface Clock {
   setTimeout(cb: () => void, ms: number): () => void;
 }
 
+/** Guests receive status updates at most this often. */
+export const STATUS_COALESCE_MS = 250;
+
 export const systemClock: Clock = {
   now: () => Date.now(),
   setTimeout: (cb, ms) => {
@@ -77,6 +80,7 @@ export class HostCoordinator {
   private readonly aiTaken = new Set<number>();
   private cancelTimer: (() => void) | undefined;
   private resolving = false;
+  private statusPending = false;
   private readonly listeners: ((r: Resolution) => void)[] = [];
   private readonly statusListeners: (() => void)[] = [];
 
@@ -153,19 +157,28 @@ export class HostCoordinator {
     for (const cb of this.statusListeners) cb();
   }
 
+  /**
+   * Tells guests who is still being waited for. Local listeners hear it at once; guests get at most one
+   * update per `STATUS_COALESCE_MS` so a turn costs O(players) messages, not O(players²).
+   */
   private broadcastStatus(): void {
-    const waiting = this.waiting;
-    for (const seat of this.online) {
-      if (seat === 0) continue;
-      this.o.send(seat, {
-        type: 'status',
-        protocol_version: PROTOCOL_VERSION,
-        turn: this.turn,
-        waiting,
-        deadline: this.deadline,
-      });
-    }
     this.notify();
+    if (this.statusPending) return;
+    this.statusPending = true;
+    this.o.clock.setTimeout(() => {
+      this.statusPending = false;
+      const waiting = this.waiting;
+      for (const seat of this.online) {
+        if (seat === 0) continue;
+        this.o.send(seat, {
+          type: 'status',
+          protocol_version: PROTOCOL_VERSION,
+          turn: this.turn,
+          waiting,
+          deadline: this.deadline,
+        });
+      }
+    }, STATUS_COALESCE_MS);
   }
 
   private err(seat: number, code: ErrorCode): void {

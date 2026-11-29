@@ -17,10 +17,19 @@ export default defineConfig({
     viewport: { width: 1400, height: 900 },
     launchOptions: executablePath ? { executablePath } : {},
   },
-  webServer: {
-    command: 'npm --prefix ../../web run preview -- --port 4173 --strictPort',
-    url: 'http://localhost:4173',
-    reuseExistingServer: true,
-    timeout: 30_000,
-  },
+  webServer: [
+    {
+      command: 'npm --prefix ../../web run preview -- --port 4173 --strictPort',
+      url: 'http://localhost:4173',
+      reuseExistingServer: true,
+      timeout: 30_000,
+    },
+    {
+      // The real relay (Worker + Durable Objects on workerd); ALLOW_LOCALHOST comes from .dev.vars.
+      command: 'npm --prefix ../../server run dev -- --port 8787 --local',
+      url: 'http://localhost:8787/api/health',
+      reuseExistingServer: true,
+      timeout: 60_000,
+    },
+  ],
 });

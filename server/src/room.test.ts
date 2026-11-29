@@ -256,6 +256,19 @@ describe('caps and rate limits', () => {
     ]);
   });
 
+  it('gives the host a larger bucket than guests (it fans out to everyone)', async () => {
+    const s = setup();
+    const { core, hostToken } = await s.room();
+    const host = s.conn('h');
+    await core.handle(host, hostHello(hostToken));
+    let limited = 0;
+    for (let i = 0; i < LIMITS.burst * 3; i++) {
+      const e = await core.handle(host, JSON.stringify({ type: 'ping' }));
+      if (msgsFor(e, 'h').some((m) => m.type === 'error')) limited++;
+    }
+    expect(limited).toBe(0);
+  });
+
   it('treats malformed frames as keyed errors', async () => {
     const s = setup();
     const { core } = await s.room();

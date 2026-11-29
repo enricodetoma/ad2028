@@ -38,6 +38,7 @@ export class RoomDO extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(Date.now() + LIMITS.roomTtlMs);
       return Response.json({ host_token: created.hostToken });
     }
+    if (url.pathname === '/save') return this.saveEndpoint(request);
     if (request.headers.get('upgrade') !== 'websocket') {
       return new Response('expected websocket', { status: 426 });
     }
@@ -47,6 +48,30 @@ export class RoomDO extends DurableObject<Env> {
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment(newConn(crypto.randomUUID(), Date.now()));
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  /**
+   * Cloud save: an opaque blob (the client encrypts it with a key derived from the host token, which
+   * never leaves the browser). Only the host token opens it; the blob dies with the room.
+   */
+  private async saveEndpoint(request: Request): Promise<Response> {
+    const core = await this.ensureCore();
+    if (!core) return new Response('no such room', { status: 404 });
+    const token = request.headers.get('x-host-token') ?? '';
+    if ((await deps.hash(token)) !== core.state.hostTokenHash) {
+      return new Response('forbidden', { status: 403 });
+    }
+    if (request.method === 'GET') {
+      const blob = await this.ctx.storage.get<string>('save');
+      return blob === undefined ? new Response('none', { status: 404 }) : new Response(blob);
+    }
+    if (request.method === 'PUT') {
+      const body = await request.text();
+      if (body.length > LIMITS.saveBytes) return new Response('too large', { status: 413 });
+      await this.ctx.storage.put('save', body);
+      return new Response(null, { status: 204 });
+    }
+    return new Response('method not allowed', { status: 405 });
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {

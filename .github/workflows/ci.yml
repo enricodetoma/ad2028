@@ -75,6 +75,9 @@ jobs:
       - name: Build
         working-directory: web
         run: npm run build
+      - name: Install the relay (the e2e suite starts it with wrangler dev)
+        working-directory: server
+        run: npm ci && cp .dev.vars.example .dev.vars
       - name: Install e2e dependencies
         working-directory: tests/e2e
         run: npm ci && npx playwright install --with-deps chromium
@@ -87,12 +90,35 @@ jobs:
           path: web/dist
           retention-days: 7
 
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Install
+        working-directory: server
+        run: npm ci
+      - name: Typecheck, lint, unit tests
+        working-directory: server
+        run: npm run typecheck && npm run lint && npm test
+      - name: Integration tests against a real workerd relay
+        working-directory: server
+        run: |
+          cp .dev.vars.example .dev.vars
+          npx wrangler dev --port 8787 --local > wrangler.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:8787/api/health && break; sleep 1; done
+          RELAY_URL=http://localhost:8787 npx vitest run src/relay.integration.test.ts
+
   # Publishes https://ad2028.com on every push to main once both jobs above pass.
   # Needs the repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID (see docs/deploy.md);
   # without them the job is skipped with a notice instead of failing.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [rust, web]
+    needs: [rust, web, relay]
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -120,5 +146,34 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: web
+          wranglerVersion: "4"
+          command: deploy
+
+  # Publishes the multiplayer relay (separate Worker). Same secrets as the site; skipped without them.
+  deploy-relay:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, web, relay]
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Cloudflare credentials
+        id: creds
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Cloudflare secrets not set: skipping relay deploy (see docs/deploy.md)"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: cloudflare/wrangler-action@v3
+        if: steps.creds.outputs.present == 'true'
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: server
           wranglerVersion: "4"
           command: deploy

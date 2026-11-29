@@ -141,6 +141,24 @@ describe.skipIf(base === undefined)('relay (running server)', () => {
     for (const c of [host, back, g2, g3]) c.close();
   });
 
+  it('stores an opaque cloud save for the host token only, with a size cap', async () => {
+    const { room, host_token } = await createRoom();
+    const url = `${base}/api/rooms/${room}/save`;
+    const auth = { origin: ORIGIN, 'x-host-token': host_token };
+    expect((await fetch(url, { headers: auth })).status).toBe(404);
+    const put = await fetch(url, { method: 'PUT', headers: auth, body: 'v1.opaque.blob' });
+    expect(put.status).toBe(204);
+    const got = await fetch(url, { headers: auth });
+    expect(await got.text()).toBe('v1.opaque.blob');
+    expect(got.headers.get('access-control-allow-origin')).toBe(ORIGIN);
+    const bad = await fetch(url, { headers: { origin: ORIGIN, 'x-host-token': '0'.repeat(32) } });
+    expect(bad.status).toBe(403);
+    const evil = await fetch(url, { headers: { ...auth, origin: 'https://evil.example' } });
+    expect(evil.status).toBe(403);
+    const big = await fetch(url, { method: 'PUT', headers: auth, body: 'x'.repeat(200 * 1024) });
+    expect(big.status).toBe(413);
+  });
+
   it('rejects a wrong host token', async () => {
     const { room } = await createRoom();
     const c = await Client.open(room);

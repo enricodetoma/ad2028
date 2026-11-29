@@ -6,7 +6,6 @@
   "license": "MIT",
   "scripts": {
     "dev": "wrangler dev",
-    "dev:node": "node --experimental-strip-types src/dev-server.ts",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "lint": "eslint . && prettier --check .",

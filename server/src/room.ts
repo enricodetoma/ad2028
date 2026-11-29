@@ -166,7 +166,11 @@ export class RoomCore {
   private consume(conn: Conn): boolean {
     const now = this.deps.now();
     const b = conn.bucket;
-    b.tokens = Math.min(LIMITS.burst, b.tokens + ((now - b.ts) / 1000) * LIMITS.perSecond);
+    const [burst, rate] =
+      conn.role === 'host'
+        ? [LIMITS.hostBurst, LIMITS.hostPerSecond]
+        : [LIMITS.burst, LIMITS.perSecond];
+    b.tokens = Math.min(burst, b.tokens + ((now - b.ts) / 1000) * rate);
     b.ts = now;
     if (b.tokens < 1) return false;
     b.tokens -= 1;
@@ -245,6 +249,7 @@ export class RoomCore {
       effects.push({ conn: previous, close: true });
     conn.role = msg.role;
     conn.seat = seat;
+    if (msg.role === 'host') conn.bucket.tokens = LIMITS.hostBurst;
     this.holders.set(seat, conn.id);
 
     effects.push({

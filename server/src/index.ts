@@ -60,6 +60,35 @@ export default {
       return json({ code: 'relay.bad_message' }, 500, origin);
     }
 
+    const sv = /^\/api\/rooms\/([A-Z0-9]{6})\/save$/.exec(url.pathname);
+    if (sv) {
+      const code = sv[1] ?? '';
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: originAllowed(origin, env) ? 204 : 403,
+          headers: {
+            ...corsHeaders(originAllowed(origin, env) ? origin : null),
+            'access-control-allow-methods': 'GET, PUT, OPTIONS',
+            'access-control-allow-headers': 'content-type, x-host-token',
+          },
+        });
+      }
+      if (!isRoomCode(code) || !originAllowed(origin, env)) {
+        return new Response('forbidden', { status: 403 });
+      }
+      const res = await env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(
+        new Request('https://room/save', request),
+      );
+      return new Response(res.body, {
+        status: res.status,
+        headers: {
+          ...corsHeaders(origin),
+          'access-control-allow-methods': 'GET, PUT, OPTIONS',
+          'access-control-allow-headers': 'content-type, x-host-token',
+        },
+      });
+    }
+
     const m = /^\/api\/rooms\/([A-Z0-9]{6})\/ws$/.exec(url.pathname);
     if (m) {
       const code = m[1] ?? '';

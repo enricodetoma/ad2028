@@ -24,6 +24,8 @@ export interface RelayClientOptions {
   WebSocketImpl?: typeof WebSocket;
   random?: () => number;
   maxBackoffMs?: number;
+  /** Consecutive failed connections after which the link gives up (status `closed`). */
+  maxAttempts?: number;
 }
 
 export function backoffDelay(attempt: number, random: number, max = 10_000): number {
@@ -77,6 +79,11 @@ export class RelayClient implements RelayLink {
     });
     ws.addEventListener('close', () => {
       if (this.closed || this.ws !== ws) return;
+      if (this.attempt + 1 >= (this.o.maxAttempts ?? 8)) {
+        this.closed = true;
+        this.emit('closed');
+        return;
+      }
       this.emit('reconnecting');
       const delay = backoffDelay(
         this.attempt++,

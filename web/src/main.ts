@@ -16,6 +16,7 @@ import { SUPERPOWER_KEYS } from './protocol';
 import basics from '../../data/scenarios/basics.json';
 import { TutorialRunner, parseScenario, type Step } from './tutorial';
 import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
+import { initOnline } from './online';
 import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
 
 const U64_MAX = 2n ** 64n - 1n;
@@ -131,6 +132,8 @@ async function main(): Promise<void> {
   const screen = new GameScreen(tr, {
     onUpdate: (view, draft, kindSelected) => tutorial?.update({ view, draft, kindSelected }),
     onTurnResolved: async (session) => {
+      // Only single-player games autosave here; an online host autosaves from its own session.
+      if (!(session instanceof LocalSession)) return;
       try {
         await putSave(AUTOSAVE_SLOT, await session.save());
       } catch {
@@ -155,6 +158,7 @@ async function main(): Promise<void> {
       ),
     );
     fillNewGameSelects();
+    online.fillSelects();
     screen.setTranslator(tr);
     renderTutorial();
   }
@@ -222,6 +226,7 @@ async function main(): Promise<void> {
   let lastSession: LocalSession | undefined;
 
   async function begin(make: (t: Transport) => Promise<LocalSession>): Promise<boolean> {
+    online.leave();
     const transport = makeTransport();
     try {
       const session = await make(transport);
@@ -254,7 +259,11 @@ async function main(): Promise<void> {
   }
 
   async function currentSave(): Promise<string> {
-    if (!lastSession) throw new StorageError();
+    if (!lastSession) {
+      // An online game: only the host saves, and it does so automatically after every turn.
+      screen.showBanner('net.host_saves');
+      throw new StorageError();
+    }
     return lastSession.save();
   }
 
@@ -284,6 +293,18 @@ async function main(): Promise<void> {
     orbit = undefined;
   });
   byId('orbit-close').addEventListener('click', () => orbitDialog.close());
+
+  const online = initOnline({
+    tr: () => tr,
+    makeTransport,
+    begin: async (session) => {
+      lastSession = undefined;
+      await screen.start(session);
+      screen.showBanner(undefined);
+    },
+    banner: (key) => screen.showBanner(key, 'ok'),
+  });
+  online.fillSelects();
 
   // ---- menu -----------------------------------------------------------------
   const initial = readHash();
@@ -374,6 +395,10 @@ async function main(): Promise<void> {
   });
 
   applyTranslations();
+
+  // Online first: an invite link, or a host returning to its room.
+  if (online.joinFromHash()) return;
+  if (await online.resume()) return;
 
   // Resume the autosave if there is one, otherwise start a default game right away.
   let resumed = false;

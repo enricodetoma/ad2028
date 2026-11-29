@@ -25,9 +25,10 @@ import {
   type RulesMsg,
   type SatelliteKey,
   type Stock,
+  type TurnResolvedMsg,
 } from './protocol';
 import { EngineError } from './core-game';
-import type { GameSession } from './session';
+import type { GameSession, SessionStatus } from './session';
 import {
   budgetAfter,
   buildTurns,
@@ -87,6 +88,8 @@ export class GameScreen {
   private selected: { q: number; r: number } | null = null;
   private log: LogTurn[] = [];
   private busy = false;
+  private net: SessionStatus | undefined;
+  private netTimer: ReturnType<typeof setInterval> | undefined;
   private launchNode: NodeKey = 'l1';
   private launchKind: SatelliteKey = 'solar_shade';
   private readonly mapView: MapViewController;
@@ -119,7 +122,15 @@ export class GameScreen {
   /** Attaches a session (new or loaded) and shows its current state. */
   async start(session: GameSession, restoredLog?: LogTurn[]): Promise<void> {
     this.session?.close();
+    clearInterval(this.netTimer);
+    this.net = undefined;
     this.session = session;
+    session.onPush?.((res) => void this.onPushed(res));
+    session.onStatus?.((st) => {
+      this.net = st;
+      this.renderNet();
+    });
+    this.netTimer = setInterval(() => this.renderNet(), 1000);
     this.rules = await session.rules();
     this.draft = [];
     this.kind = null;
@@ -135,6 +146,44 @@ export class GameScreen {
       this.selected = { q: base.q, r: base.r };
       this.renderAll();
     }
+  }
+
+  /** A turn resolved without this player pressing End turn (timer, or caught up after a reconnect). */
+  private async onPushed(res: TurnResolvedMsg): Promise<void> {
+    if (!this.session) return;
+    const mine = (res.events[String(this.session.seat)] ?? []).filter(isLogged);
+    this.log.unshift({ turn: res.resolved, events: mine });
+    this.log = this.log.slice(0, LOG_TURNS);
+    this.draft = [];
+    try {
+      await this.refresh(false);
+      await this.hooks.onTurnResolved(this.session);
+    } catch (e) {
+      this.showEngineError(e);
+    }
+  }
+
+  private renderNet(): void {
+    const box = byId('net-status');
+    const st = this.net;
+    if (!st) {
+      box.textContent = '';
+      return;
+    }
+    const parts: string[] = [];
+    if (st.connection !== 'open') parts.push(this.tr.t('net.reconnecting'));
+    else if (!st.hostOnline) parts.push(this.tr.t('net.host_offline'));
+    else if (st.waiting !== null && st.waiting > 0)
+      parts.push(this.tr.t('net.waiting', { count: st.waiting }));
+    if (st.deadline !== null) {
+      const left = Math.max(0, Math.round((st.deadline - Date.now()) / 1000));
+      const time =
+        left >= 3600
+          ? `${Math.floor(left / 3600)}h ${Math.floor((left % 3600) / 60)}m`
+          : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+      parts.push(this.tr.t('net.deadline', { time }));
+    }
+    box.textContent = parts.join(' · ');
   }
 
   showBanner(key: MessageKey | undefined, tone: 'error' | 'ok' = 'error'): void {
@@ -326,7 +375,11 @@ export class GameScreen {
     byId('turn-label').textContent = v ? this.tr.t('turn.label', { turn: v.turn }) : '';
     const end = byId<HTMLButtonElement>('end-turn');
     end.disabled = this.busy || !v;
-    end.textContent = this.busy ? this.tr.t('turn.working') : this.tr.t('turn.end');
+    end.textContent = this.busy
+      ? this.net
+        ? this.tr.t('net.waiting_resolve')
+        : this.tr.t('turn.working')
+      : this.tr.t('turn.end');
     byId('pending').textContent = this.tr.t('turn.pending', { count: this.draft.length });
     byId<HTMLButtonElement>('clear-orders').disabled = this.draft.length === 0 || this.busy;
     byId('clear-orders').textContent = this.tr.t('turn.clear');

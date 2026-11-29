@@ -10,11 +10,16 @@ export const RELAY_PROTOCOL_VERSION = 1;
 export const LIMITS = {
   guestMessageBytes: 64 * 1024,
   hostMessageBytes: 1024 * 1024,
+  /** Largest cloud save (the encrypted replay text, base64). */
+  saveBytes: 100 * 1024,
   maxSeats: 8,
   minSeats: 2,
-  /** Token bucket per connection. */
+  /** Token bucket per connection (guests). */
   burst: 60,
   perSecond: 30,
+  /** The host fans out to every guest, so it gets a larger bucket. */
+  hostBurst: 600,
+  hostPerSecond: 300,
   /** A room without its host for this long is closed. */
   roomTtlMs: 7 * 24 * 60 * 60 * 1000,
 } as const;

@@ -1,0 +1,17 @@
+[package]
+name = "ad2028-core"
+description = "Deterministic, integer-only, text-free simulation core of A.D. 2028"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "ad2028_core"
+
+[dependencies]
+# Intentionally empty. Every dependency of this crate must be justified (see AGENTS.md §5).
+
+[lints]
+workspace = true

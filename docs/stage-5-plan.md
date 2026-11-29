@@ -7,7 +7,7 @@
 because there are no third-party assets), 5.4 versioning ADR 0003, 5.5 partial (changelog, tag-triggered `release.yml`; no staging site, production still deploys
 from `main`), 5.6 partial (`docs/ops/runbook.md`; no analytics, alerting or cost limits), 5.7 partial (static privacy and credits pages in en/it and footer links;
 no landing page beyond the game itself), 5.9/5.11 as documents (`docs/extending.md`, `docs/phase-2-design.md`).
-**Update:** 5.9/5.10 are done as a preview layer (`LayerId`, a deterministic Mars surface and colony in state, view and UI, `PlayerPhase::Phase2`, `Order::LaunchColonyShip`, `MarsArrived`); building on Mars (`Order::BuildMars`, six building kinds at ×1.5 cost, `MarsFootholdEstablished` goal, `RULES_VERSION` 6) is done too; a Mars-specific generator, dust storms, Mars resources and AI support are not.
+**Update:** 5.9/5.10 are done as a preview layer (`LayerId`, a deterministic Mars surface and colony in state, view and UI, `PlayerPhase::Phase2`, `Order::LaunchColonyShip`, `MarsArrived`); building on Mars (`Order::BuildMars`, six building kinds at ×1.5 cost, `MarsFootholdEstablished` goal, `RULES_VERSION` 6) is done too; a Mars-specific surface pass (`martianize`) and AI support exist; dust storms, a Mars climate and Mars-only resources are not.
 **Not done:** 5.2 (the contribution workflow after going public is an owner decision; `CONTRIBUTING.md` documents the proposal and `AGENTS.md` §10 is unchanged),
 5.8 launch (repository visibility, announcements, press kit are the owner's), 5.9 the actual layer/phase abstraction, 5.10 the Mars stub, 5.12 acceptance
 (no `v1.0.0` tag, no verified production deploy, no relay load test on Cloudflare).

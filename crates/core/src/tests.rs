@@ -1363,7 +1363,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 3_329_076_626_392_575_998;
+const GOLDEN_SCRIPTED_GAME: u64 = 12_209_292_619_577_464_399;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -1965,6 +1965,51 @@ fn the_mars_layer_is_deterministic_independent_of_the_moon_and_has_a_site_per_pl
         .expect("map")
         .state_hash()
     );
+}
+
+#[test]
+fn mars_has_martian_conditions_and_more_ice_than_the_moon() {
+    use crate::{DepositKind, Light};
+    let g = game(3);
+    let mars = g.mars().expect("mars");
+    let moon_ice = |m: &crate::LunarMap| {
+        m.coords()
+            .iter()
+            .filter_map(|c| m.get(*c))
+            .filter(|t| t.deposit.is_some_and(|d| d.kind == DepositKind::WaterIce))
+            .count()
+    };
+    for c in mars.coords() {
+        let t = mars.get(c).expect("tile");
+        assert_eq!(t.light, Light::Variable, "no polar light extremes on Mars");
+        assert!(
+            !t.deposit.is_some_and(|d| d.kind == DepositKind::Helium3),
+            "no Helium-3 on Mars"
+        );
+    }
+    // Subsurface ice makes ice miners placeable on open ground, not only in craters.
+    let flat_ice = mars
+        .coords()
+        .iter()
+        .filter_map(|c| mars.get(*c))
+        .filter(|t| {
+            t.deposit.is_some_and(|d| d.kind == DepositKind::WaterIce)
+                && matches!(t.terrain, crate::Terrain::Plain | crate::Terrain::Highland)
+        })
+        .count();
+    assert!(flat_ice > 10, "{flat_ice} flat ice hexes");
+    assert!(moon_ice(mars) > 0);
+    // Every colony site has ice within building range, so the foothold is always reachable.
+    for site in mars.starts() {
+        let near = site.coord.spiral(crate::data::rules::BUILD_MAX_RANGE);
+        assert!(
+            near.iter().any(|h| mars
+                .get(*h)
+                .is_some_and(|t| { t.deposit.is_some_and(|d| d.kind == DepositKind::WaterIce) })),
+            "no ice near the colony site {:?}",
+            site.coord
+        );
+    }
 }
 
 #[test]

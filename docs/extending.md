@@ -15,17 +15,17 @@
 ## Not ready (honest list)
 
 - **A first playable Mars slice exists.** `LayerId { Moon, Orbit, Mars }` (`crates/core/src/layer.rs`). The Mars surface is generated deterministically from the game seed
-  (independent stream, the Moon's golden map hash is unchanged) with the _lunar_ generator, so it still looks lunar; each player gets a colony site. `GameState` keeps
+  (independent stream, the Moon's golden map hash is unchanged) with the lunar generator plus `martianize` (`layer.rs`): no eternal light or permanent shadow, no Helium-3 (it becomes minerals), subsurface ice on about one plain or highland hex in six, so ice miners work on open ground; each player gets a colony site with ice in building range. `GameState` keeps
   `mars_structures` beside the lunar `structures`; `PlayerView.mars` carries tiles, colonies and structures once the player's ship has arrived.
 - **Phase 2 rules (`RULES_VERSION` 6).** `Order::LaunchColonyShip` (Phase 1 complete, Martian Pioneer flag, operational Shipyard, `MARS_SHIP_COST`) starts a six-turn transit ending in
   `MarsArrived`, which founds the colony. `Order::BuildMars { kind, coord }` builds one of `MARS_BUILDABLE` (Outpost, Habitat, Solar Array, Ice Miner, Greenhouse, Regolith Mine) within 3 hexes of
   the colony or an own Mars structure, at `MARS_COST_PERMILLE` (×1.5) and one extra construction turn; contests are resolved per layer. The Phase 2 goal is a foothold: a solar array, an ice miner
   and a greenhouse operational, with no life-support shortage, for `MARS_FOOTHOLD_TURNS` turns (`MarsFootholdEstablished`). Saves use tokens `M` and `X<kind>,<q>,<r>`.
-- **Still missing:** a Mars-specific generator (dust storms, subsurface ice, CO₂), Mars-only resources and goals beyond the foothold, Mars scenarios and balance. The AI does play Phase 2 (launches the ship once a pioneer, then builds the foothold set), but it is not tuned.
+- **Still missing:** dust storms and CO₂ (a per-turn Mars climate), Mars-only resources and goals beyond the foothold, Mars scenarios and balance. The AI does play Phase 2 (launches the ship once a pioneer, then builds the foothold set), but it is not tuned.
 - Resources and buildings are global enums; per-layer availability is not modelled.
 
 ## Suggested first steps for Phase 2
 
-1. Write a Mars-specific generator and climate (dust storms, ice, CO₂) in place of the lunar generator reuse.
+1. Add a Mars climate (dust storms, CO₂) on top of `martianize`.
 2. Add Mars goals beyond the foothold and tune the AI's Phase 2 play (`docs/phase-2-design.md`).
 3. Write `docs/phase-2-design.md` decisions into tables and a second scenario, then reuse the simulator to balance the transit.

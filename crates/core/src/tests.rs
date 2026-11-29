@@ -559,13 +559,13 @@ fn cargo_costs_credits_arrives_after_the_delay_and_is_recorded() {
 }
 
 #[test]
-fn india_builds_five_percent_cheaper() {
+fn india_builds_two_and_a_half_percent_cheaper() {
     let mut g = game(4);
     assert_eq!(g.players()[3].superpower, crate::Superpower::India);
     let t = site(&g, 3, K::SolarArray, &[]);
     let m0 = stock(&g, 3, R::Minerals);
     run(&mut g, &[sub(3, vec![build(K::SolarArray, t)])]);
-    assert_eq!(stock(&g, 3, R::Minerals), m0 - 38 + 4);
+    assert_eq!(stock(&g, 3, R::Minerals), m0 - 39 + 4);
 }
 
 #[test]
@@ -1363,7 +1363,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 12_209_292_619_577_464_399;
+const GOLDEN_SCRIPTED_GAME: u64 = 16_278_529_435_694_849_974;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 

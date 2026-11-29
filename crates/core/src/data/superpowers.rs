@@ -83,7 +83,7 @@ impl Superpower {
     /// Structure construction cost multiplier (permille); India pays 95 %.
     pub const fn build_cost_permille(self) -> i64 {
         match self {
-            Superpower::India => 950,
+            Superpower::India => 975,
             _ => 1000,
         }
     }

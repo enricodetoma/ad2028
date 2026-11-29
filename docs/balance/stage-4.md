@@ -19,18 +19,24 @@ Mean finish turn per superpower at 4 players: 128 / 128 / 129 / 130 (the spread 
 
 ## Against the exit numbers
 
-| Exit number (`docs/stage-4-plan.md` 4.3)                     | Measured                                                                                           | Met?   |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------ |
-| Every superpower within ±5 % of its fair share               | superpower 3 wins the pioneer race in 32 % of 4-player games (+7 points); the others are within 1  | **no** |
-| ≥ 95 % of default games have a finisher between turn 100–150 | first finisher of each game, 400 games: 91 % (2 players), 89 % (4), 35 % (8; p50 is 97, too early) | **no** |
-| Ignoring L1 is punished but not hopeless                     | climate level ≥ 1 in every game; level 2–3 only at 2 players; nobody is eliminated                 | yes    |
-| Phase 1 length in the target window                          | 2 players run long (p50 139, p90 159); 4 and 8 players fit                                         | partly |
+| Exit number (`docs/stage-4-plan.md` 4.3)                     | Measured                                                                                           | Met?                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Every superpower within ±5 % of its fair share               | before: superpower 3 (India) 32 %; after the India change below: 22–29 % on two seeds              | yes, within the noise of 600 games |
+| ≥ 95 % of default games have a finisher between turn 100–150 | first finisher of each game, 400 games: 91 % (2 players), 89 % (4), 35 % (8; p50 is 97, too early) | **no**                             |
+| Ignoring L1 is punished but not hopeless                     | climate level ≥ 1 in every game; level 2–3 only at 2 players; nobody is eliminated                 | yes                                |
+| Phase 1 length in the target window                          | 2 players run long (p50 139, p90 159); 4 and 8 players fit                                         | partly                             |
 
 ## What to do next
 
 1. The sim now prints the first finisher's turn and the share of games inside turn 100–150 (`first finisher:` line). Still to add: the pioneer share with a confidence interval.
 2. Games with many players finish too early (8 players: p50 97) and two-player games run long; look at that together with superpower 3's perk table (`data/superpowers.rs`) before changing anything else; one small step, then re-run this table.
 3. Re-measure after human playtests: the AI does not use diplomacy proposals, sabotage or Mars well, so none of this covers those systems.
+
+## Change made: India's construction discount 5 % → 2.5 % (`RULES_VERSION` 8)
+
+India won the pioneer race in 31–32 % of 4-player games (fair share 25 %), on two seeds with 600 games each. With a 2.5 % discount the share is 24–25 % (the other three seats
+between 22 % and 29 %); with no discount it falls to 15–18 %. The cargo discount (−30 %) is unchanged. The nightly baseline still passes. Golden hash
+`GOLDEN_SCRIPTED_GAME` updated to `16_278_529_435_694_849_974`; old saves are refused by design. Still open: the finish-window numbers above.
 
 ## Experiment: flattening the per-player shade quota (reverted)
 

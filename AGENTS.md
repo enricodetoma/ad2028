@@ -50,7 +50,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `superpowers`, `mapgen` (`RULES_VERSION` = 7) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `superpowers`, `mapgen` (`RULES_VERSION` = 8) |
 | `tests.rs` | rule tests and the golden scripted game |
 
 **Other code:**

@@ -1,5 +1,17 @@
 # Stage 3 plan — Multiplayer & lobby
 
+## Status (2026-11-29)
+
+Steps 3.1–3.16 are implemented and 3.17 is verified against a real workerd relay by the integration and Playwright suites; the pieces that
+need a real Cloudflare account are **not** verified. Deviations and gaps:
+* the relay has a Node-independent `RoomCore` (unit tested) plus the Worker/Durable Object adapter; no Node dev server was needed because `wrangler dev` runs in CI;
+* 3.5: a separate Worker, a `staging` environment and a `deploy-relay` CI job are configured but were never deployed from here;
+* 3.12/3.13: diplomacy (treaties, war, sabotage) and teams (shared vision, Credits gifts, shared Mars unlock) are in the core, wasm API and UI
+  (diplomacy panel), but there is **no lobby UI to assign teams** (teams exist only through the config/API) and **map pings are not implemented**;
+* 3.15: the cloud save is an encrypted blob stored by the relay (key derived from the host token); there is no manual hand-off of a save to another host;
+* 3.16: soak numbers in `docs/ops/soak.md` are local; Cloudflare CPU/cost not measured;
+* AI diplomacy is limited to accepting proposals (`AiParams::accepts_treaties`); the AI never proposes or declares war.
+
 > Goal (from `AGENTS.md` §7): people play the Phase 1 loop **online with simultaneous turns**: a host opens a room,
 > shares an invite link, guests join from their browsers, and every turn is resolved by the host's core and delivered
 > to each seat as its own filtered `PlayerView` + `VisibleEvent`s. Games survive disconnects and can be saved and resumed.

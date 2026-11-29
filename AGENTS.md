@@ -5,7 +5,8 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 > Status: **pre-alpha, Stage 1 in progress.** Exists today: Cargo workspace with `crates/core`
 > (fixed-point `Permille`, in-repo PCG32, FNV-1a state hash, axial `HexCoord`, ids), the seeded lunar map generator
-> (`map.rs`, `mapgen.rs`, tunables in `data/mapgen.rs`), CI, `scripts/check-no-float.sh`.
+> (`map.rs`, `mapgen.rs`, tunables in `data/mapgen.rs`), the game state, resource model and turn skeleton
+> (`state.rs`, `resources.rs`, `orders.rs`, `turn.rs`, rules in `data/rules.rs`), CI, `scripts/check-no-float.sh`.
 > Everything else under "Planned layout" and "Commands" is still the target, not the current state.
 > When you create a piece of the structure, update the relevant section here.
 
@@ -223,7 +224,12 @@ Estimated durations are for a small team; treat as ordering, not promises.
    if an attempt cannot satisfy that it retries with an independent sub-stream (`LunarMap::attempt`), and `generate` returns
    `MapGenError::NoValidStarts` if all 16 fail (seen on tiny maps with many players, e.g. radius 10 with 8 players).
    Constants in `data/mapgen.rs` are placeholders to be tuned with the sim CLI.
-3. Game state, resource model and turn skeleton with canonical command ordering + golden hash test.
+3. ✅ Game state, resource model and turn skeleton with canonical command ordering + golden hash test.
+   Only one order exists so far (`BuildOutpost`); more orders plug into the same pipeline (`turn.rs` module docs describe it).
+   **Conflict rule (placeholder):** if different players target the same hex in the same turn, *all* of those orders bounce
+   (nobody builds, nobody pays). Affordability is judged in canonical order `(phase, player id, command index)` against the
+   turn-start stock. Bad orders become `Event::OrderRejected`; only unknown/duplicate submitters are a `TurnError`.
+   Not done yet: serialization (saves, `save_version` round-trip tests), `PlayerView`/`VisibleEvent` filtering, climate meter, goals.
 4. `crates/wasm` glue and a minimal Vite client rendering the hex map.
 5. i18n: `locales/en.json` + `it.json`, loader, language switcher, `check:locales` script wired into CI.
 6. Cloudflare Pages deploy of the static client (relay comes in Stage 3).

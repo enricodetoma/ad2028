@@ -24,6 +24,12 @@ impl Pcg32 {
         rng
     }
 
+    /// Mixes the exact generator position into a state hash.
+    pub fn hash_into(&self, h: &mut crate::hash::Fnv1a64) {
+        h.write_u64(self.state);
+        h.write_u64(self.inc);
+    }
+
     /// Next uniformly distributed `u32`.
     pub fn next_u32(&mut self) -> u32 {
         let old = self.state;

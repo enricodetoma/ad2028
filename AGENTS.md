@@ -3,8 +3,9 @@
 Guidance for AI coding agents (and human contributors) working on **A.D. 2027**.
 Read this file before making changes. Keep it up to date when decisions change.
 
-> Status: **pre-alpha, repository bootstrapped.** Only `LICENSE`, `README.md` and this file exist.
-> Everything under "Planned layout" and "Commands" is the target, not the current state.
+> Status: **pre-alpha, Stage 1 in progress.** Exists today: Cargo workspace with `crates/core`
+> (fixed-point `Permille`, in-repo PCG32, FNV-1a state hash, axial `HexCoord`, ids), CI, `scripts/check-no-float.sh`.
+> Everything else under "Planned layout" and "Commands" is still the target, not the current state.
 > When you create a piece of the structure, update the relevant section here.
 
 ## 1. Project summary
@@ -166,17 +167,20 @@ All thresholds live in the central rules tables (`crates/core/src/data/`), never
 - **Branches/PRs:** small PRs, each with tests; don't mix refactors with behavior changes. Don't open a PR unless asked.
 - **Tests required for:** every rule in the core, every completion goal, command conflict resolution, serialization round-trips, determinism golden hash, locale key parity.
 - **Docs:** significant decisions go in `docs/adr/NNNN-title.md`.
+- Core lints (workspace `Cargo.toml`): `unsafe_code` forbidden; `float_arithmetic`, `unwrap_used`, `expect_used`, `panic` denied (relaxed only under `cfg(test)`). Release builds keep `overflow-checks = true`.
 - Don't add dependencies casually, especially to `crates/core` (it must stay small, `no_std`-friendly if feasible, and WASM-compatible). Justify new deps in the PR.
 - Accessibility: keyboard-navigable UI, sufficient contrast, no color-only signalling (the climate meter and shadow share must also be readable as numbers/patterns).
 
 ## 6. Commands (target; create them as the workspace appears)
 
 ```bash
-# Rust
+# Rust (these work today)
+scripts/check-no-float.sh                  # no f32/f64 in crates/core
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
+# --- Below: not created yet ---
 # WASM build (core → web)
 wasm-pack build crates/wasm --target web --out-dir ../../web/src/wasm
 
@@ -212,7 +216,7 @@ Estimated durations are for a small team; treat as ordering, not promises.
 
 ### Suggested first implementation steps (Stage 1)
 
-1. Cargo workspace with `crates/core` (deterministic types: fixed-point, PRNG, `HexCoord`, ids) and CI running fmt/clippy/test.
+1. ✅ Cargo workspace with `crates/core` (deterministic types: fixed-point, PRNG, `HexCoord`, ids) and CI running fmt/clippy/test.
 2. Lunar map generator (seeded; South Pole region; ice craters, eternal-light peaks, He-3) + tests for determinism and invariants.
 3. Game state, resource model and turn skeleton with canonical command ordering + golden hash test.
 4. `crates/wasm` glue and a minimal Vite client rendering the hex map.

@@ -37,6 +37,7 @@ import {
   goalStatuses,
   launchCapacity,
   mapFromView,
+  marsMapFromView,
   nodeUsage,
   orderCost,
   overlayFromView,
@@ -95,6 +96,7 @@ export class GameScreen {
   private pings: { q: number; r: number; owner: number; until: number }[] = [];
   private net: SessionStatus | undefined;
   private netTimer: ReturnType<typeof setInterval> | undefined;
+  private layer: 'moon' | 'mars' = 'moon';
   private launchNode: NodeKey = 'l1';
   private launchKind: SatelliteKey = 'solar_shade';
   private readonly mapView: MapViewController;
@@ -109,6 +111,15 @@ export class GameScreen {
     });
     byId('map').addEventListener('keydown', this.onKey);
     byId('end-turn').addEventListener('click', () => void this.endTurn());
+    byId('layer-toggle').addEventListener('click', () => {
+      this.layer = this.layer === 'moon' ? 'mars' : 'moon';
+      this.selected = null;
+      void this.selectKind(null).then(() => {
+        if (this.view) this.map = this.currentMap(this.view);
+        if (this.map) this.mapView.setMap(this.map);
+        this.renderAll();
+      });
+    });
     byId('clear-orders').addEventListener('click', () => {
       this.draft = [];
       this.redoStack = [];
@@ -158,6 +169,7 @@ export class GameScreen {
     this.kind = null;
     this.sites = [];
     this.selected = null;
+    this.layer = 'moon';
     this.log = restoredLog ?? [];
     await this.refresh(true);
     // Start the keyboard cursor on the player's own base.
@@ -228,10 +240,20 @@ export class GameScreen {
 
   // ---- data flow -------------------------------------------------------
 
+  /** The map of the layer on screen (falls back to the Moon if Mars is not available). */
+  private currentMap(v: PlayerViewMsg): MapData {
+    if (this.layer === 'mars') {
+      const mars = marsMapFromView(v);
+      if (mars) return mars;
+      this.layer = 'moon';
+    }
+    return mapFromView(v);
+  }
+
   private async refresh(refit: boolean): Promise<void> {
     if (!this.session) return;
     this.view = await this.session.view();
-    this.map = mapFromView(this.view);
+    this.map = this.currentMap(this.view);
     if (refit) {
       this.mapView.setMap(this.map);
       const base = this.view.structures.find(
@@ -325,6 +347,7 @@ export class GameScreen {
   }
 
   private async selectKind(kind: BuildingKey | null): Promise<void> {
+    if (this.layer === 'mars') kind = null; // nothing can be built on the Mars preview layer
     this.kind = kind;
     this.sites = kind && this.session ? await this.session.validSites(kind) : [];
     this.sites = this.sites.filter(
@@ -410,14 +433,30 @@ export class GameScreen {
     const v = this.view;
     const rules = this.rules;
     if (!v || !rules || !this.map) return;
+    const onMars = this.layer === 'mars' && v.mars !== null;
+    this.renderLayerBar(v);
     this.mapView.updateMap(
       this.map,
-      overlayFromView(v, this.map, {
-        orders: this.draft,
-        selected: this.selected,
-        highlights: this.sites,
-        pings: this.pings.filter((p) => p.until > Date.now()),
-      }),
+      onMars && v.mars
+        ? {
+            structures: v.mars.colonies.map((c) => ({
+              q: c.q,
+              r: c.r,
+              kind: 'base' as const,
+              owner: c.owner,
+              building: false,
+              ghost: false,
+            })),
+            visible: this.map.tiles.map(() => true),
+            highlights: new Set<number>(),
+            selected: this.selected,
+          }
+        : overlayFromView(v, this.map, {
+            orders: this.draft,
+            selected: this.selected,
+            highlights: this.sites,
+            pings: this.pings.filter((p) => p.until > Date.now()),
+          }),
     );
     this.renderTurnBar();
     this.renderBanners(v);
@@ -450,6 +489,15 @@ export class GameScreen {
 
   private signed(n: number): string {
     return n > 0 ? `+${this.tr.number(n)}` : this.tr.number(n);
+  }
+
+  private renderLayerBar(v: PlayerViewMsg): void {
+    const bar = byId('layer-bar');
+    bar.hidden = v.mars === null;
+    if (v.mars === null) return;
+    const to = this.layer === 'moon' ? 'mars' : 'moon';
+    byId('layer-toggle').textContent = this.tr.t('layer.show', { layer: this.tr.t(`layer.${to}`) });
+    byId('layer-hint').textContent = this.layer === 'mars' ? this.tr.t('layer.mars_hint') : '';
   }
 
   private renderTurnBar(): void {
@@ -841,7 +889,14 @@ export class GameScreen {
             : this.tr.t('info.none'),
         ],
       ];
-      const st = v.structures.find((s) => s.q === sel.q && s.r === sel.r);
+      const onMars = this.layer === 'mars';
+      const colony = onMars
+        ? v.mars?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
+        : undefined;
+      const st = onMars ? undefined : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
+      if (colony) {
+        rows.push(['info.structure', this.tr.t('info.colony', { owner: this.name(colony.owner) })]);
+      }
       if (st) {
         rows.push([
           'info.structure',

@@ -533,3 +533,8 @@ dialog::backdrop {
     animation: none;
   }
 }
+
+/* Author styles such as `display: flex` must not undo the `hidden` attribute. */
+[hidden] {
+  display: none !important;
+}

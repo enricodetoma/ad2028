@@ -21,30 +21,40 @@ export const UNKNOWN_TERRAIN = 255;
 
 /** The explored part of the map as `MapData` (unknown hexes have `known: false`). */
 export function mapFromView(v: PlayerViewMsg): MapData {
+  return mapFromTiles(v.radius, v.tiles);
+}
+
+/** The Mars layer as `MapData` (every hex known), or `undefined` before the colony ship arrived. */
+export function marsMapFromView(v: PlayerViewMsg): MapData | undefined {
+  return v.mars ? mapFromTiles(v.mars.radius, v.mars.tiles) : undefined;
+}
+
+/** Five numbers per tile (terrain, light, deposit kind + 1, deposit amount, elevation), row-major. */
+export function mapFromTiles(radius: number, flat: readonly number[]): MapData {
   const tiles: Tile[] = [];
   let i = 0;
-  const r = v.radius;
+  const r = radius;
   for (let row = -r; row <= r; row++) {
     for (let q = Math.max(-r, -r - row); q <= Math.min(r, r - row); q++) {
       const b = i * 5;
-      const terrain = v.tiles[b] ?? UNKNOWN_TERRAIN;
-      const depositCode = v.tiles[b + 2] ?? 0;
+      const terrain = flat[b] ?? UNKNOWN_TERRAIN;
+      const depositCode = flat[b + 2] ?? 0;
       tiles.push({
         q,
         r: row,
         known: terrain !== UNKNOWN_TERRAIN,
         terrain: (terrain === UNKNOWN_TERRAIN ? 0 : terrain) as Terrain,
-        light: (v.tiles[b + 1] ?? 0) as Light,
-        elevation: v.tiles[b + 4] ?? 0,
+        light: (flat[b + 1] ?? 0) as Light,
+        elevation: flat[b + 4] ?? 0,
         deposit:
           depositCode === 0
             ? null
-            : { kind: (depositCode - 1) as DepositKind, amount: v.tiles[b + 3] ?? 0 },
+            : { kind: (depositCode - 1) as DepositKind, amount: flat[b + 3] ?? 0 },
       });
       i++;
     }
   }
-  return { radius: r, tiles, starts: [], hash: '' };
+  return { radius, tiles, starts: [], hash: '' };
 }
 
 export function zeroStock(): Stock {

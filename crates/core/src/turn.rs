@@ -550,10 +550,22 @@ pub fn resolve_turn(
     crate::economy::run(state, &mut tail);
     crate::climate::run(state, &mut tail);
     crate::goals::evaluate(state, &mut tail);
-    for pl in &state.players {
-        if pl.mars_arrival == Some(state.turn) {
-            tail.push(Event::MarsArrived { player: pl.id });
+    let arrived: Vec<PlayerId> = state
+        .players
+        .iter()
+        .filter(|pl| pl.mars_arrival == Some(state.turn))
+        .map(|pl| pl.id)
+        .collect();
+    for id in arrived {
+        // The colony takes the player's site on the Mars layer (when the layer exists).
+        if let Some(site) = state
+            .mars
+            .as_ref()
+            .and_then(|m| m.starts().iter().find(|s| s.player == id))
+        {
+            state.mars_colonies.insert(id, site.coord);
         }
+        tail.push(Event::MarsArrived { player: id });
     }
     state.update_vision();
 

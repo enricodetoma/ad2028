@@ -12,15 +12,16 @@
 * **The protocol is versioned** (`protocol_version`, `RULES_VERSION`, save format), so new layers can be introduced with a version bump.
 
 ## Not ready (honest list)
-* **No layer abstraction.** There is one `LunarMap` and one orbital layer; `LayerId { Moon, Orbit, Mars }` and a common map trait do **not** exist yet.
-  A Mars surface would need the generator to be parameterised, structures keyed by `(layer, coord)`, `PlayerView` carrying several surfaces,
-  and a second renderer instance in the client.
+* **Only the seams exist, not the content.** `LayerId { Moon, Orbit, Mars }` exists (`crates/core/src/layer.rs`). The Mars surface is generated deterministically from the game seed
+  (independent stream, the Moon's golden map hash is unchanged) with the *lunar* generator, so it looks lunar; each player gets a colony site; `PlayerView.mars` carries it after the
+  player's ship arrives and the UI can switch the map to it. Structures are still keyed by lunar coordinates only: building on Mars needs structures keyed by `(layer, coord)`, a Mars-specific
+  generator (dust storms, subsurface ice, CO₂) and rules.
 * **A Phase 2 entry stub exists, nothing more.** `PlayerPhase::Phase2` and `Order::LaunchColonyShip` (needs Phase 1 complete, the Martian Pioneer flag, an operational
   Shipyard and `MARS_SHIP_COST`) put the player on a six-turn transit that ends in a `MarsArrived` event. It proves that a phase transition is just an order plus a table; there is no Mars map,
-  no Mars goals and the AI never uses it. The UI offers a preview button only to pioneers.
+  no Mars goals and the AI never uses it. The UI offers a preview button only to pioneers, and once the ship arrives a layer switch shows the Mars surface with colonies (nothing can be built there).
 * Resources and buildings are global enums; per-layer availability is not modelled.
 
 ## Suggested first steps for Phase 2
-1. Introduce `LayerId` and make `structures` and the map layer-aware behind the existing API, keeping every golden hash unchanged for the Moon.
-2. Replace the transit stub with the real Mars arrival (a surface generated for the layer) once step 1 exists.
+1. Key `structures` by `(layer, coord)` behind the existing API, keeping every golden hash unchanged for the Moon.
+2. Write a Mars generator and the first Mars rules and goals (`docs/phase-2-design.md`).
 3. Write `docs/phase-2-design.md` decisions into tables and a second scenario, then reuse the simulator to balance the transit.

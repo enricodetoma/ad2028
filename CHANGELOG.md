@@ -12,7 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow `docs/a
   diplomacy, teams, encrypted cloud saves.
 - Accessibility audit (axe), bundle-size budgets, pseudo-locale, randomised hardening tests, a CSP test that plays under the production policy.
 - Undo/redo, keyboard shortcuts, turn summary, settings, synthesised sound effects, map pings for teammates, simulator matrices.
-- Phase 2 entry stub: the colony ship can leave for Mars (no Mars map yet). `RULES_VERSION` 4.
+- Mars preview: the colony ship can leave for Mars and, six turns later, a colony appears on a deterministic Mars surface that the UI can show (`LayerId`); nothing can be built there yet. `RULES_VERSION` 5.
 ### Changed
 - Conflict rules: contested hexes and slots now have a winner instead of everyone bouncing (ADR 0002). `RULES_VERSION` 3.
 ### Known gaps

@@ -4,6 +4,8 @@ import { indexOf } from './core';
 import type { Order } from './protocol';
 import { LocalSession, loopbackTransport } from './session';
 import {
+  mapFromTiles,
+  marsMapFromView,
   budgetAfter,
   goalStatuses,
   launchCapacity,
@@ -92,5 +94,30 @@ describe('view model', () => {
     expect(overlay.highlights.size).toBe(sites.length);
     expect(overlay.visible.length).toBe(map.tiles.length);
     expect(overlay.visible.some(Boolean)).toBe(true);
+  });
+
+  it('builds the Mars layer map from its tiles and only when the view has one', async () => {
+    const s = await session();
+    const v = await s.view();
+    expect(v.mars).toBeNull();
+    expect(marsMapFromView(v)).toBeUndefined();
+    const radius = 3;
+    const n = 3 * radius * (radius + 1) + 1;
+    const flat = Array.from({ length: n }, (_, i) => [
+      i % 5,
+      1,
+      i === 4 ? 2 : 0,
+      i === 4 ? 9 : 0,
+      i,
+    ]).flat();
+    const map = mapFromTiles(radius, flat);
+    expect(map.tiles).toHaveLength(n);
+    expect(map.tiles.every((t) => t.known)).toBe(true);
+    expect(map.tiles[4]?.deposit).toEqual({ kind: 1, amount: 9 });
+    const withMars = {
+      ...v,
+      mars: { layer: 'mars' as const, radius, tiles: flat, colonies: [{ owner: 0, q: 0, r: 0 }] },
+    };
+    expect(marsMapFromView(withMars)?.radius).toBe(3);
   });
 });

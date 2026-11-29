@@ -387,5 +387,10 @@
   "help.escape": "Cancel the selected building",
   "help.arrows": "Move the cursor on the map (with the map focused; Shift for diagonals)",
   "help.enter": "Select the hex or place the building",
-  "help.help": "Show this help"
+  "help.help": "Show this help",
+  "layer.moon": "the Moon",
+  "layer.mars": "Mars",
+  "layer.show": "Show {layer}",
+  "layer.mars_hint": "Mars is a preview: the surface and your colony exist, but nothing can be built there yet.",
+  "info.colony": "Colony of {owner}"
 }

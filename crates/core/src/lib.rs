@@ -25,6 +25,7 @@ pub mod goals;
 pub mod hash;
 pub mod hex;
 pub mod ids;
+pub mod layer;
 pub mod map;
 pub mod mapgen;
 pub mod orders;
@@ -46,6 +47,7 @@ pub use goals::{GoalId, GoalProgress, PlayerPhase};
 pub use hash::Fnv1a64;
 pub use hex::{HexCoord, HexDir};
 pub use ids::{PlayerId, TeamId};
+pub use layer::LayerId;
 pub use map::{Crater, Deposit, DepositKind, Light, LunarMap, StartSite, Terrain, Tile};
 pub use mapgen::{generate, MapGenError, MapParams};
 pub use orders::{Order, OrderPhase, RejectReason, Submission};
@@ -56,4 +58,4 @@ pub use state::{
     GameSetup, GameState, PlayerState, Satellite, SetupError, Structure, StructureKind,
 };
 pub use turn::{resolve_turn, Event, TurnError, TurnReport};
-pub use view::{visible_events, OwnView, PlayerView, RivalView, VisibleEvent};
+pub use view::{visible_events, MarsView, OwnView, PlayerView, RivalView, VisibleEvent};

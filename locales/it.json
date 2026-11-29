@@ -387,5 +387,10 @@
   "help.escape": "Annulla l'edificio selezionato",
   "help.arrows": "Sposta il cursore sulla mappa (con la mappa selezionata; Maiusc per le diagonali)",
   "help.enter": "Seleziona l'esagono o piazza l'edificio",
-  "help.help": "Mostra questo aiuto"
+  "help.help": "Mostra questo aiuto",
+  "layer.moon": "la Luna",
+  "layer.mars": "Marte",
+  "layer.show": "Mostra {layer}",
+  "layer.mars_hint": "Marte è un'anteprima: la superficie e la tua colonia esistono, ma per ora non si può costruire.",
+  "info.colony": "Colonia di {owner}"
 }

@@ -1363,7 +1363,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 7_764_707_038_859_273_924;
+const GOLDEN_SCRIPTED_GAME: u64 = 16_191_222_153_223_728_819;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -1933,4 +1933,77 @@ fn the_colony_ship_needs_the_unlock_a_shipyard_and_resources_then_starts_phase_t
     // Phase 2 players no longer progress Phase 1 goals and cannot launch again.
     let again = run(&mut g, &[launch()]);
     assert!(rejects(&again).contains(&(0, RejectReason::NotReady)));
+}
+
+// ---------- the Mars layer (stub) ----------
+
+#[test]
+fn the_mars_layer_is_deterministic_independent_of_the_moon_and_has_a_site_per_player() {
+    let a = game(3);
+    let b = game(3);
+    let m = a.mars().expect("a mars surface exists");
+    assert_eq!(m.state_hash(), b.mars().expect("mars").state_hash());
+    assert_ne!(
+        m.state_hash(),
+        a.map().state_hash(),
+        "another surface than the Moon"
+    );
+    assert_eq!(m.starts().len(), 3);
+    assert_eq!(crate::LayerId::Mars.key(), "mars");
+    assert!(crate::LayerId::Mars.is_surface() && !crate::LayerId::Orbit.is_surface());
+    // Another seed, another Mars.
+    let other = GameState::new(&GameSetup::standard(7, 3)).expect("game");
+    assert_ne!(m.state_hash(), other.mars().expect("mars").state_hash());
+    // The Mars layer does not disturb the Moon: the lunar map is exactly what it was before layers existed.
+    assert_eq!(
+        a.map().state_hash(),
+        crate::generate(&crate::MapParams {
+            seed: 2028,
+            radius: 24,
+            players: 3
+        })
+        .expect("map")
+        .state_hash()
+    );
+}
+
+#[test]
+fn arrival_founds_a_colony_on_the_players_mars_site_and_the_view_shows_it_only_then() {
+    let mut g = game(2);
+    assert!(crate::PlayerView::of(&g, PlayerId(0))
+        .expect("view")
+        .mars
+        .is_none());
+    g.players[0].phase = PlayerPhase::Phase1Complete;
+    g.pioneers.push(PlayerId(0));
+    let t = site(&g, 0, K::Outpost, &[]);
+    place(&mut g, 0, K::Shipyard, t);
+    give(
+        &mut g,
+        0,
+        Stock::ZERO.with(R::Propellant, 500).with(R::Minerals, 500),
+    );
+    run(&mut g, &[sub(0, vec![Order::LaunchColonyShip])]);
+    assert!(
+        g.mars_colonies().is_empty(),
+        "nothing before the ship arrives"
+    );
+    assert!(crate::PlayerView::of(&g, PlayerId(0))
+        .expect("view")
+        .mars
+        .is_none());
+    idle(&mut g, rules::MARS_TRANSIT_TURNS + 1);
+    let site0 = g.mars().expect("mars").starts()[0].coord;
+    assert_eq!(g.mars_colonies().get(&PlayerId(0)), Some(&site0));
+    let mine = crate::PlayerView::of(&g, PlayerId(0))
+        .expect("view")
+        .mars
+        .expect("mars view");
+    assert_eq!(mine.colonies, vec![(PlayerId(0), site0)]);
+    assert_eq!(mine.tiles.len(), g.mars().expect("mars").len());
+    // The other player has not arrived: no Mars view for them, but they cannot see the layer's tiles either.
+    assert!(crate::PlayerView::of(&g, PlayerId(1))
+        .expect("view")
+        .mars
+        .is_none());
 }

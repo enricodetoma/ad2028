@@ -73,6 +73,17 @@ pub struct RelationView {
     pub relation: Relation,
 }
 
+/// The Mars layer as seen by a player whose colony ship has arrived (nothing before that).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MarsView {
+    /// Radius of the Mars surface.
+    pub radius: u32,
+    /// All tiles, row-major (the stub layer has no fog of war).
+    pub tiles: Vec<Tile>,
+    /// Every colony founded so far (public).
+    pub colonies: Vec<(PlayerId, HexCoord)>,
+}
+
 /// One seat's filtered view of the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerView {
@@ -110,6 +121,8 @@ pub struct PlayerView {
     pub relations: Vec<RelationView>,
     /// Open treaty proposals made by or to the viewer's team.
     pub proposals: Vec<Proposal>,
+    /// The Mars layer, once the viewer's colony ship arrived.
+    pub mars: Option<MarsView>,
 }
 
 fn visible_set(state: &GameState, viewer: PlayerId) -> Vec<bool> {
@@ -210,6 +223,15 @@ impl PlayerView {
                 .filter(|p| p.from == me.team || p.to == me.team)
                 .copied()
                 .collect(),
+            mars: state
+                .mars
+                .as_ref()
+                .filter(|_| state.mars_colonies.contains_key(&viewer))
+                .map(|m| MarsView {
+                    radius: m.radius(),
+                    tiles: m.tiles().to_vec(),
+                    colonies: state.mars_colonies.iter().map(|(p, c)| (*p, *c)).collect(),
+                }),
         })
     }
 

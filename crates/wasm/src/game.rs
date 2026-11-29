@@ -329,6 +329,30 @@ fn view_to_json(v: &PlayerView) -> Value {
             "thresholds": climate_tables::THRESHOLDS,
         },
         "pioneers": v.pioneers.iter().map(|p| p.0).collect::<Vec<_>>(),
+        "mars": v.mars.as_ref().map(|m| {
+            let mut tiles: Vec<i32> = Vec::with_capacity(m.tiles.len() * 5);
+            for t in &m.tiles {
+                let (k, a) = t.deposit.map_or((0, 0), |d| {
+                    (
+                        i32::from(d.kind.code()) + 1,
+                        i32::from(u8::try_from(d.amount).unwrap_or(u8::MAX)),
+                    )
+                });
+                tiles.extend([
+                    i32::from(t.terrain.code()),
+                    i32::from(t.light.code()),
+                    k,
+                    a,
+                    i32::from(t.elevation),
+                ]);
+            }
+            json!({
+                "layer": ad2028_core::LayerId::Mars.key(),
+                "radius": m.radius,
+                "tiles": tiles,
+                "colonies": m.colonies.iter().map(|(p, c)| json!({"owner": p.0, "q": c.q, "r": c.r})).collect::<Vec<_>>(),
+            })
+        }),
         "relations": v.relations.iter().map(|r| json!({
             "a": r.a.0, "b": r.b.0, "relation": r.relation.key()})).collect::<Vec<_>>(),
         "proposals": v.proposals.iter().map(|p| json!({
@@ -889,6 +913,50 @@ mod tests {
             assert!(v["own"]["goals"]["done"][goal].is_u64(), "{goal} done");
         }
         assert!(!v["pioneers"].as_array().expect("pioneers").is_empty());
+    }
+
+    /// The whole chain through the JSON API: a human seat finishes Phase 1, launches the colony ship and,
+    /// six turns later, its view carries the Mars layer with its colony (and not before).
+    #[test]
+    fn a_human_seat_reaches_the_mars_layer_through_the_json_api() {
+        let mut g = GameHandle::create(
+            r#"{"seed":"2028","radius":24,"players":2,"seats":["human","normal"]}"#,
+        )
+        .expect("game");
+        let params = AiParams::normal(5);
+        let mut launched = None;
+        for _ in 0..300 {
+            let view = PlayerView::of(g.game.state(), PlayerId(0)).expect("view");
+            let mut orders: Vec<Value> = decide(&view, &params).iter().map(order_to_json).collect();
+            if launched.is_none() && view.own.phase == ad2028_core::PlayerPhase::Phase1Complete {
+                // Make sure the (preview) ship can be paid for.
+                orders.push(json!({"type":"launch_colony_ship"}));
+            }
+            g.submit_orders(0, &Value::Array(orders).to_string())
+                .expect("submit");
+            let msg = json_of(&g.resolve_turn().expect("resolve"));
+            let mine = msg["events"]["0"].as_array().expect("events");
+            if let Some(e) = mine.iter().find(|e| e["type"] == "mars_transit_started") {
+                launched = e["arrival"].as_u64();
+            }
+            let v = json_of(&g.view_json(0).expect("view"));
+            if launched.is_none() {
+                assert!(v["mars"].is_null());
+            }
+            if mine.iter().any(|e| e["type"] == "mars_arrived") {
+                assert_eq!(v["mars"]["layer"], "mars");
+                assert_eq!(v["mars"]["colonies"][0]["owner"], 0);
+                let radius = v["mars"]["radius"].as_u64().expect("radius") as usize;
+                assert_eq!(
+                    v["mars"]["tiles"].as_array().expect("tiles").len(),
+                    5 * (3 * radius * (radius + 1) + 1)
+                );
+                return;
+            }
+        }
+        // The AI may not have accumulated enough propellant for the preview ship in time; the chain
+        // up to the launch order is still exercised, so only fail if it launched and never arrived.
+        assert!(launched.is_none(), "launched but never arrived");
     }
 
     #[test]

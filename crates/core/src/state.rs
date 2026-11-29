@@ -199,6 +199,10 @@ pub struct GameState {
     pub(crate) relations: BTreeMap<(TeamId, TeamId), Relation>,
     pub(crate) proposals: Vec<Proposal>,
     pub(crate) map: LunarMap,
+    /// The Mars surface (stub layer), generated from the seed; `None` if no fair map existed.
+    pub(crate) mars: Option<LunarMap>,
+    /// Colony of each player whose ship has arrived on Mars.
+    pub(crate) mars_colonies: BTreeMap<PlayerId, HexCoord>,
     pub(crate) rng: Pcg32,
 }
 
@@ -276,6 +280,8 @@ impl GameState {
             pioneers: Vec::new(),
             relations: BTreeMap::new(),
             proposals: Vec::new(),
+            mars: crate::layer::generate_mars(setup.seed, setup.players),
+            mars_colonies: BTreeMap::new(),
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
         };
@@ -381,6 +387,16 @@ impl GameState {
         &self.map
     }
 
+    /// The Mars surface (stub layer), if one could be generated for this game.
+    pub fn mars(&self) -> Option<&LunarMap> {
+        self.mars.as_ref()
+    }
+
+    /// Mars colonies by owner (only players whose ship arrived).
+    pub fn mars_colonies(&self) -> &BTreeMap<PlayerId, HexCoord> {
+        &self.mars_colonies
+    }
+
     /// Hash of the whole state, including rules version and PRNG position.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv1a64::new();
@@ -426,6 +442,11 @@ impl GameState {
         }
         for p in &self.pioneers {
             h.write_u8(p.0);
+        }
+        h.write_u64(self.mars.as_ref().map_or(0, LunarMap::state_hash));
+        for (p, c) in &self.mars_colonies {
+            h.write_u8(p.0);
+            c.hash_into(&mut h);
         }
         for ((a, b), r) in &self.relations {
             h.write_u8(a.0);

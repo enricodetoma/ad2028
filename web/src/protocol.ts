@@ -200,6 +200,16 @@ export interface PlayerViewMsg {
   pioneers: number[];
   relations: { a: number; b: number; relation: RelationKey }[];
   proposals: { from: number; to: number; kind: TreatyKey; turn: number }[];
+  /** The Mars layer (a preview): present once this player's colony ship has arrived. */
+  mars: MarsLayerMsg | null;
+}
+
+export interface MarsLayerMsg {
+  layer: 'mars';
+  radius: number;
+  /** Five numbers per tile, like `PlayerViewMsg.tiles` (the stub layer has no fog). */
+  tiles: number[];
+  colonies: { owner: number; q: number; r: number }[];
 }
 
 export type GameEvent =

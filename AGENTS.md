@@ -4,7 +4,8 @@ Guidance for AI coding agents (and human contributors) working on **A.D. 2028**.
 Read this file before making changes. Keep it up to date when decisions change.
 
 > Status: **pre-alpha, Stage 1 in progress.** Exists today: Cargo workspace with `crates/core`
-> (fixed-point `Permille`, in-repo PCG32, FNV-1a state hash, axial `HexCoord`, ids), CI, `scripts/check-no-float.sh`.
+> (fixed-point `Permille`, in-repo PCG32, FNV-1a state hash, axial `HexCoord`, ids), the seeded lunar map generator
+> (`map.rs`, `mapgen.rs`, tunables in `data/mapgen.rs`), CI, `scripts/check-no-float.sh`.
 > Everything else under "Planned layout" and "Commands" is still the target, not the current state.
 > When you create a piece of the structure, update the relevant section here.
 
@@ -217,7 +218,11 @@ Estimated durations are for a small team; treat as ordering, not promises.
 ### Suggested first implementation steps (Stage 1)
 
 1. ✅ Cargo workspace with `crates/core` (deterministic types: fixed-point, PRNG, `HexCoord`, ids) and CI running fmt/clippy/test.
-2. Lunar map generator (seeded; South Pole region; ice craters, eternal-light peaks, He-3) + tests for determinism and invariants.
+2. ✅ Lunar map generator (seeded; South Pole region; ice craters, eternal-light peaks, He-3) + tests for determinism and invariants.
+   Notes: each phase uses its own forked PRNG stream; start sites must be *fair* (ice, He-3, minerals and eternal light nearby);
+   if an attempt cannot satisfy that it retries with an independent sub-stream (`LunarMap::attempt`), and `generate` returns
+   `MapGenError::NoValidStarts` if all 16 fail (seen on tiny maps with many players, e.g. radius 10 with 8 players).
+   Constants in `data/mapgen.rs` are placeholders to be tuned with the sim CLI.
 3. Game state, resource model and turn skeleton with canonical command ordering + golden hash test.
 4. `crates/wasm` glue and a minimal Vite client rendering the hex map.
 5. i18n: `locales/en.json` + `it.json`, loader, language switcher, `check:locales` script wired into CI.

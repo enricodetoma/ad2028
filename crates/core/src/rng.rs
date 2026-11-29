@@ -52,6 +52,12 @@ impl Pcg32 {
         }
     }
 
+    /// Uniform index in `0..len`, or `None` if `len` is zero or does not fit in `u32`.
+    pub fn pick_index(&mut self, len: usize) -> Option<usize> {
+        let bound = NonZeroU32::new(u32::try_from(len).ok()?)?;
+        Some(self.below(bound) as usize)
+    }
+
     /// Uniform value in the inclusive range `lo..=hi`. If `hi < lo` the bounds are swapped.
     pub fn range_i32(&mut self, lo: i32, hi: i32) -> i32 {
         let (lo, hi) = if hi < lo { (hi, lo) } else { (lo, hi) };

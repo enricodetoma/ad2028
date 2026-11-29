@@ -95,7 +95,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 - Web dependencies are pinned to majors that pass `npm audit` (vitest 5, vite 7, TypeScript 5.9, ESLint 9, three 0.181, @playwright/test 1.63).
 - **Online play was verified against `wrangler dev` (workerd) and an in-memory relay, never against real Cloudflare.** Not verified: the deployed relay and custom domains, Durable Object cost/CPU,
   the production CSP with the relay origin and a module worker, and play across real networks. There is a soak test (`docs/ops/soak.md`) with local numbers only.
-- **Online gaps:** no lobby UI to assign teams (teams exist via the config/API), no map pings, no manual save hand-off, the AI never proposes treaties or declares war, and
+- **Online gaps:** no map pings (teams are assigned in the host's lobby), no manual save hand-off, the AI never proposes treaties or declares war, and
   `AGENTS.md` §4.3's "never replay previously sent orders" is honoured (a returning guest only gets a fresh view).
 - **Not implemented:** He-3 sink, final art and audio, Mars (no layer abstraction, no `Phase2`; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). **Workflow (owner's rule, 2026-11-29): commit and push directly to `main`; no feature branches,
@@ -383,7 +383,7 @@ Status: ✅ steps 2.1–2.16 are implemented. 2.11 is only partly met (see `docs
 
 ### Stage 3 steps (detail: [`docs/stage-3-plan.md`](docs/stage-3-plan.md))
 
-Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and two-browser Playwright tests; 3.17 acceptance holds locally only. Gaps: no team-assignment lobby UI, no map pings, relay never deployed, Cloudflare cost/CPU unmeasured.
+Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and two-browser Playwright tests; 3.17 acceptance holds locally only. Gaps: no map pings, relay never deployed, Cloudflare cost/CPU unmeasured.
 
 | Step | Deliverable | Needs |
 |------|-------------|-------|

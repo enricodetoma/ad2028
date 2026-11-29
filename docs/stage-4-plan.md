@@ -7,7 +7,7 @@ Done: 4.4 balance regression (baseline + nightly workflow), 4.6 accessibility (a
 (ICU plurals, `?pseudo=1`, translator guide `docs/translating.md`), 4.13 partial (randomised invariant, arrival-order and save-loader tests in the core;
 no `cargo-fuzz`/`proptest`, no `cargo deny`), 4.2 partial (the AI accepts treaties; no new difficulty ladder beyond the Stage 2 presets).
 **Since then:** 4.1 sim matrices (`--players 2,4,8 --difficulty easy,hard`), most of 4.5 (undo/redo, keyboard shortcuts with a help dialog, a turn summary, a settings dialog with interface scale),
-4.10 as synthesised Web Audio sound effects and generative ambient music (`audio.ts`, `music.ts`), with volume and mute, no assets, off by default. **Not done:** 4.3 further balance passes (needs human playtests), 4.8–4.9 final art
+4.10 as synthesised Web Audio sound effects and generative ambient music (`audio.ts`, `music.ts`), with volume and mute, no assets, off by default. **Measured, not tuned:** 4.3 has an AI-only measurement in `docs/balance/stage-4.md` (one superpower is outside the ±5 % exit number). **Not done:** 4.3 balance passes with human playtests, 4.8–4.9 final art
 (commissioned or illustrated art is an owner decision; the original vector set in `web/src/art.ts` and the style guide `docs/art/style.md` cover 4.8 and a minimal 4.9), 4.14 external playtests, and the rest of the UX pass (mobile layout work, onboarding polish).
 Accessibility checks do not cover the lobby, orbit dialog, or a game in progress beyond turn 1.
 

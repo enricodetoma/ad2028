@@ -4,7 +4,7 @@
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 3;
+pub const RULES_VERSION: u32 = 4;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -74,3 +74,11 @@ pub const MAX_GIFT: i64 = 100_000;
 
 /// Team id given to a player without a lobby team (`200 + seat`): never collides with lobby teams.
 pub const SOLO_TEAM_BASE: u8 = 200;
+
+/// What launching the colony ship to Mars costs (Phase 2 entry stub).
+pub const MARS_SHIP_COST: Stock = Stock::ZERO
+    .with(ResourceKind::Propellant, 200)
+    .with(ResourceKind::Minerals, 200);
+
+/// Turns of flight from the cislunar shipyard to Mars.
+pub const MARS_TRANSIT_TURNS: u32 = 6;

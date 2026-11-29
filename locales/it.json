@@ -362,5 +362,11 @@
   "footer.privacy": "Privacy",
   "footer.credits": "Crediti",
   "lobby.team": "Squadra",
-  "lobby.team_none": "Da solo"
+  "lobby.team_none": "Da solo",
+  "phase.phase2": "Fase 2: in viaggio verso Marte",
+  "reject.not_ready": "non hai ancora raggiunto la fase richiesta",
+  "event.mars_transit_started": "{player} ha lanciato la nave coloniale verso Marte, arrivo al turno {arrival}!",
+  "event.mars_arrived": "La nave coloniale di {player} è arrivata su Marte! (Marte non è ancora giocabile.)",
+  "draft.colony_ship": "Lancia la nave coloniale verso Marte",
+  "orbit.colony_ship": "Lancia la nave coloniale verso Marte (anteprima: servono un cantiere, propellente e minerali)"
 }

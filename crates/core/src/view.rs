@@ -297,6 +297,8 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::GoalCompleted { .. }
             | Event::Phase1Completed { .. }
             | Event::MartianPioneer { .. }
+            | Event::MarsTransitStarted { .. }
+            | Event::MarsArrived { .. }
             | Event::TurnAdvanced { .. } => true,
         })
         .cloned()

@@ -9,7 +9,7 @@
 //! ad2028-save 2          <- format = RULES_VERSION
 //! setup <seed> <radius> <players> <sp0> ... <sp7> <team0> ... <team7>   (255 = automatic / no team)
 //! t                      <- starts a turn
-//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> D<q>,<r> C L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
+//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> D<q>,<r> C M L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
 //! hash <u64>
 //! ```
 
@@ -177,6 +177,7 @@ fn encode_order(o: &Order) -> String {
         Order::Build { kind, coord } => format!("B{},{},{}", kind.code(), coord.q, coord.r),
         Order::Demolish { coord } => format!("D{},{}", coord.q, coord.r),
         Order::RequestCargo => "C".to_string(),
+        Order::LaunchColonyShip => "M".to_string(),
         Order::Launch { kind, to } => format!("L{},{}", kind.code(), to.code()),
         Order::ProposeTreaty { to, kind } => format!("P{},{}", to.0, kind.code()),
         Order::AcceptTreaty { from } => format!("A{}", from.0),
@@ -205,6 +206,7 @@ fn parse_order(tok: &str) -> Option<Order> {
             coord: HexCoord::new(i32::try_from(n(0)?).ok()?, i32::try_from(n(1)?).ok()?),
         }),
         ("C", 0) => Some(Order::RequestCargo),
+        ("M", 0) => Some(Order::LaunchColonyShip),
         ("L", 2) => Some(Order::Launch {
             kind: SatelliteKind::from_code(u8::try_from(n(0)?).ok()?)?,
             to: OrbitalNode::from_code(u8::try_from(n(1)?).ok()?)?,
@@ -365,18 +367,18 @@ mod tests {
             "garbage".into(),
             "ad2028-save".into(),
             "ad2028-save x".into(),
-            "ad2028-save 3\n".into(),
-            "ad2028-save 3\nsetup 1 2".into(),
-            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\ns 0 C\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 Zzz\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 B99,1,1\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 L1\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\nweird\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 9 C\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 C\nhash x".into(),
-            "ad2028-save 3\nsetup 1 24 2 9 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
-            "ad2028-save 3\nsetup 1 24 200 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
+            "ad2028-save 4\n".into(),
+            "ad2028-save 4\nsetup 1 2".into(),
+            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\ns 0 C\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 Zzz\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 B99,1,1\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 L1\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\nweird\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 9 C\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 C\nhash x".into(),
+            "ad2028-save 4\nsetup 1 24 2 9 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
+            "ad2028-save 4\nsetup 1 24 200 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
             "\u{1F680}ünï".into(),
         ];
         // Every prefix and a few single-byte corruptions of a real save.

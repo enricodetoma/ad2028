@@ -141,6 +141,8 @@ pub struct PlayerState {
     pub in_shortage: bool,
     /// Active shade the player contributed on the last resolved turn.
     pub shade: i64,
+    /// Turn on which the colony ship reaches Mars, once launched.
+    pub mars_arrival: Option<u32>,
     /// Hexes ever seen, indexed like the map tiles.
     pub explored: Vec<bool>,
 }
@@ -241,6 +243,7 @@ impl GameState {
                     last_net: Stock::ZERO,
                     in_shortage: false,
                     shade: 0,
+                    mars_arrival: None,
                     explored: vec![false; tiles],
                 }
             })
@@ -403,6 +406,7 @@ impl GameState {
             p.last_net.hash_into(&mut h);
             h.write_u8(u8::from(p.in_shortage));
             h.write_i64(p.shade);
+            h.write_u32(p.mars_arrival.map_or(0, |t| t));
             for e in &p.explored {
                 h.write_u8(u8::from(*e));
             }

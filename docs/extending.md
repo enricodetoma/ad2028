@@ -15,10 +15,12 @@
 * **No layer abstraction.** There is one `LunarMap` and one orbital layer; `LayerId { Moon, Orbit, Mars }` and a common map trait do **not** exist yet.
   A Mars surface would need the generator to be parameterised, structures keyed by `(layer, coord)`, `PlayerView` carrying several surfaces,
   and a second renderer instance in the client.
-* **No `Phase2` state and no stub.** The planned "Mars stub behind a flag that proves the seams" was **not** built.
+* **A Phase 2 entry stub exists, nothing more.** `PlayerPhase::Phase2` and `Order::LaunchColonyShip` (needs Phase 1 complete, the Martian Pioneer flag, an operational
+  Shipyard and `MARS_SHIP_COST`) put the player on a six-turn transit that ends in a `MarsArrived` event. It proves that a phase transition is just an order plus a table; there is no Mars map,
+  no Mars goals and the AI never uses it. The UI offers a preview button only to pioneers.
 * Resources and buildings are global enums; per-layer availability is not modelled.
 
 ## Suggested first steps for Phase 2
 1. Introduce `LayerId` and make `structures` and the map layer-aware behind the existing API, keeping every golden hash unchanged for the Moon.
-2. Add `PlayerPhase::Phase2` entered through an explicit order that requires the team's `MartianPioneer` flag and a completed shipyard.
+2. Replace the transit stub with the real Mars arrival (a surface generated for the layer) once step 1 exists.
 3. Write `docs/phase-2-design.md` decisions into tables and a second scenario, then reuse the simulator to balance the transit.

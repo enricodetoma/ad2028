@@ -1363,7 +1363,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 8_070_101_597_377_066_879;
+const GOLDEN_SCRIPTED_GAME: u64 = 7_764_707_038_859_273_924;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -1890,4 +1890,47 @@ mod hardening {
             assert!(Game::load(&junk).is_err());
         }
     }
+}
+
+// ---------- Phase 2 entry stub (Mars seam) ----------
+
+#[test]
+fn the_colony_ship_needs_the_unlock_a_shipyard_and_resources_then_starts_phase_two() {
+    let mut g = game(2);
+    let launch = || sub(0, vec![Order::LaunchColonyShip]);
+    assert!(rejects(&run(&mut g, &[launch()])).contains(&(0, RejectReason::NotReady)));
+    // Unlocked (Phase 1 complete and the pioneer flag), but no shipyard yet.
+    g.players[0].phase = PlayerPhase::Phase1Complete;
+    g.pioneers.push(PlayerId(0));
+    assert!(rejects(&run(&mut g, &[launch()])).contains(&(0, RejectReason::NoShipyard)));
+    let t = site(&g, 0, K::Outpost, &[]);
+    place(&mut g, 0, K::Shipyard, t);
+    g.players[0].stock = g.players[0].stock.with(R::Propellant, 10);
+    assert!(rejects(&run(&mut g, &[launch()])).contains(&(0, RejectReason::CannotAfford)));
+    give(
+        &mut g,
+        0,
+        Stock::ZERO.with(R::Propellant, 500).with(R::Minerals, 500),
+    );
+    let turn = g.turn();
+    let e = run(&mut g, &[launch()]);
+    let arrival = turn + rules::MARS_TRANSIT_TURNS;
+    assert!(e.contains(&Event::MarsTransitStarted {
+        player: PlayerId(0),
+        arrival
+    }));
+    assert_eq!(g.players()[0].phase, PlayerPhase::Phase2);
+    assert_eq!(g.players()[0].mars_arrival, Some(arrival));
+    // The ship arrives exactly once.
+    let mut arrivals = 0;
+    for _ in 0..(rules::MARS_TRANSIT_TURNS + 3) {
+        arrivals += run(&mut g, &[])
+            .iter()
+            .filter(|x| matches!(x, Event::MarsArrived { .. }))
+            .count();
+    }
+    assert_eq!(arrivals, 1);
+    // Phase 2 players no longer progress Phase 1 goals and cannot launch again.
+    let again = run(&mut g, &[launch()]);
+    assert!(rejects(&again).contains(&(0, RejectReason::NotReady)));
 }

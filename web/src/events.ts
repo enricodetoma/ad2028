@@ -95,6 +95,10 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
         to: who(ctx, e.to),
         amount: e.amount,
       });
+    case 'mars_transit_started':
+      return tr.t('event.mars_transit_started', { player: who(ctx, e.player), arrival: e.arrival });
+    case 'mars_arrived':
+      return tr.t('event.mars_arrived', { player: who(ctx, e.player) });
     case 'turn_advanced':
       return tr.t('event.turn_advanced', { turn: e.turn });
   }
@@ -121,6 +125,7 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'martian_pioneer':
     case 'climate_eased':
     case 'treaty_concluded':
+    case 'mars_arrived':
       return 'good';
     default:
       return 'info';

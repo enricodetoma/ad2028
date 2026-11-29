@@ -207,6 +207,18 @@ pub enum Event {
         /// Amount.
         amount: i64,
     },
+    /// A colony ship left for Mars.
+    MarsTransitStarted {
+        /// Who.
+        player: PlayerId,
+        /// Arrival turn.
+        arrival: u32,
+    },
+    /// A colony ship reached Mars.
+    MarsArrived {
+        /// Who.
+        player: PlayerId,
+    },
     /// The turn counter advanced to this value.
     TurnAdvanced {
         /// The new current turn.
@@ -255,6 +267,9 @@ enum Accepted {
     Launch {
         kind: SatelliteKind,
         node: OrbitalNode,
+        cost: Stock,
+    },
+    ColonyShip {
         cost: Stock,
     },
     Propose {
@@ -535,6 +550,11 @@ pub fn resolve_turn(
     crate::economy::run(state, &mut tail);
     crate::climate::run(state, &mut tail);
     crate::goals::evaluate(state, &mut tail);
+    for pl in &state.players {
+        if pl.mars_arrival == Some(state.turn) {
+            tail.push(Event::MarsArrived { player: pl.id });
+        }
+    }
     state.update_vision();
 
     let resolved = state.turn;
@@ -673,6 +693,24 @@ fn validate(
                 node: to,
                 cost,
             })
+        }
+        Order::LaunchColonyShip => {
+            let me = state.player(player).ok_or(RejectReason::NotYours)?;
+            if me.phase != crate::goals::PlayerPhase::Phase1Complete
+                || !state.pioneers.contains(&player)
+            {
+                return Err(RejectReason::NotReady);
+            }
+            let has_shipyard = state
+                .structures
+                .values()
+                .any(|s| s.owner == player && s.kind == StructureKind::Shipyard && s.operational());
+            if !has_shipyard {
+                return Err(RejectReason::NoShipyard);
+            }
+            let cost = rules::MARS_SHIP_COST;
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::ColonyShip { cost })
         }
         Order::ProposeTreaty { to, kind } => {
             let (me, other) = teams(state, player, to)?;
@@ -816,6 +854,7 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
         | Accepted::Cargo { cost }
         | Accepted::Launch { cost, .. }
         | Accepted::Sabotage { cost, .. }
+        | Accepted::ColonyShip { cost }
         | Accepted::Gift { cost, .. } => charge(&cost),
         Accepted::Demolish { .. }
         | Accepted::Propose { .. }
@@ -894,6 +933,17 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 id,
                 kind,
                 node,
+                arrival,
+            });
+        }
+        Accepted::ColonyShip { .. } => {
+            let arrival = turn.saturating_add(rules::MARS_TRANSIT_TURNS);
+            if let Some(pl) = state.players.get_mut(pi) {
+                pl.phase = crate::goals::PlayerPhase::Phase2;
+                pl.mars_arrival = Some(arrival);
+            }
+            applied.push(Event::MarsTransitStarted {
+                player: p.player,
                 arrival,
             });
         }

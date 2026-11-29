@@ -64,6 +64,9 @@ pub enum Order {
         /// Satellite id.
         satellite: u32,
     },
+    /// Launch the colony ship to Mars (Phase 2 entry stub): needs Phase 1 complete, the Martian Pioneer
+    /// flag and an operational Shipyard.
+    LaunchColonyShip,
     /// Give Credits to a teammate.
     GiftCredits {
         /// Receiving teammate.
@@ -78,7 +81,9 @@ impl Order {
     pub const fn phase(&self) -> OrderPhase {
         match self {
             Order::Build { .. } | Order::Demolish { .. } => OrderPhase::Construction,
-            Order::RequestCargo | Order::Launch { .. } => OrderPhase::Logistics,
+            Order::RequestCargo | Order::Launch { .. } | Order::LaunchColonyShip => {
+                OrderPhase::Logistics
+            }
             Order::ProposeTreaty { .. }
             | Order::AcceptTreaty { .. }
             | Order::DeclareWar { .. }
@@ -143,6 +148,8 @@ pub enum RejectReason {
     NotAtWar = 19,
     /// No open proposal from that team.
     NoProposal = 20,
+    /// Not allowed yet: the order needs a phase or unlock the player has not reached.
+    NotReady = 21,
 }
 
 impl RejectReason {
@@ -170,6 +177,7 @@ impl RejectReason {
             RejectReason::BadTarget => "bad_target",
             RejectReason::NotAtWar => "not_at_war",
             RejectReason::NoProposal => "no_proposal",
+            RejectReason::NotReady => "not_ready",
         }
     }
 

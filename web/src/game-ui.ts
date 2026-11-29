@@ -893,6 +893,8 @@ export class GameScreen {
         return this.tr.t('draft.demolish', { q: o.q, r: o.r });
       case 'request_cargo':
         return this.tr.t('draft.cargo');
+      case 'launch_colony_ship':
+        return this.tr.t('draft.colony_ship');
       case 'propose_treaty':
         return this.tr.t('draft.propose', {
           kind: this.tr.t(`treaty.${o.kind}`),

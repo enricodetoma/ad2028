@@ -98,6 +98,8 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
     }
     case 'sabotage':
       return rules.sabotage_cost;
+    case 'launch_colony_ship':
+      return zeroStock();
     case 'gift_credits': {
       const c = zeroStock();
       c.credits = order.amount;

@@ -52,6 +52,8 @@ pub enum PlayerPhase {
     Phase1 = 0,
     /// All four goals done; Mars content unlocks later.
     Phase1Complete = 1,
+    /// The colony ship has left for Mars (stub: no Mars map yet, see `docs/extending.md`).
+    Phase2 = 2,
 }
 
 impl PlayerPhase {
@@ -60,6 +62,7 @@ impl PlayerPhase {
         match self {
             PlayerPhase::Phase1 => "phase1",
             PlayerPhase::Phase1Complete => "phase1_complete",
+            PlayerPhase::Phase2 => "phase2",
         }
     }
 

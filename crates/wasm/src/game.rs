@@ -92,6 +92,7 @@ fn order_from_json(v: &Value) -> Option<Order> {
         }),
         "demolish" => Some(Order::Demolish { coord: hex_of(v)? }),
         "request_cargo" => Some(Order::RequestCargo),
+        "launch_colony_ship" => Some(Order::LaunchColonyShip),
         "propose_treaty" => Some(Order::ProposeTreaty {
             to: player_of(v, "to")?,
             kind: match v.get("kind")?.as_str()? {
@@ -134,6 +135,7 @@ fn order_to_json(o: &Order) -> Value {
         }
         Order::Demolish { coord } => json!({"type":"demolish","q":coord.q,"r":coord.r}),
         Order::RequestCargo => json!({"type":"request_cargo"}),
+        Order::LaunchColonyShip => json!({"type":"launch_colony_ship"}),
         Order::Launch { kind, to } => json!({"type":"launch","kind":kind.key(),"to":to.key()}),
         Order::ProposeTreaty { to, kind } => {
             json!({"type":"propose_treaty","to":to.0,"kind":kind.key()})
@@ -234,6 +236,10 @@ fn event_to_json(e: &Event) -> Value {
         Event::GiftSent { from, to, amount } => {
             json!({"type":"gift_sent","from":from.0,"to":to.0,"amount":amount})
         }
+        Event::MarsTransitStarted { player, arrival } => {
+            json!({"type":"mars_transit_started","player":player.0,"arrival":arrival})
+        }
+        Event::MarsArrived { player } => json!({"type":"mars_arrived","player":player.0}),
         Event::TurnAdvanced { turn } => json!({"type":"turn_advanced","turn":turn}),
     }
 }
@@ -770,6 +776,7 @@ mod tests {
                 to: PlayerId(1),
                 amount: 250,
             },
+            Order::LaunchColonyShip,
         ];
         let text = Value::Array(orders.iter().map(order_to_json).collect()).to_string();
         assert_eq!(orders_from_json(&text), Some(orders));

@@ -362,5 +362,11 @@
   "footer.privacy": "Privacy",
   "footer.credits": "Credits",
   "lobby.team": "Team",
-  "lobby.team_none": "Alone"
+  "lobby.team_none": "Alone",
+  "phase.phase2": "Phase 2: on the way to Mars",
+  "reject.not_ready": "you have not reached the phase this needs",
+  "event.mars_transit_started": "{player} launched the colony ship to Mars, arriving on turn {arrival}!",
+  "event.mars_arrived": "{player}'s colony ship reached Mars! (Mars itself is not playable yet.)",
+  "draft.colony_ship": "Launch the colony ship to Mars",
+  "orbit.colony_ship": "Launch the colony ship to Mars (preview: needs a shipyard, propellant and minerals)"
 }

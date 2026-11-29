@@ -57,7 +57,7 @@ export type SatelliteKey = (typeof SATELLITE_KEYS)[number];
 export const SUPERPOWER_KEYS = ['usa', 'china', 'eu', 'india', 'private_consortium'] as const;
 export type SuperpowerKey = (typeof SUPERPOWER_KEYS)[number];
 
-export type PhaseKey = 'phase1' | 'phase1_complete';
+export type PhaseKey = 'phase1' | 'phase1_complete' | 'phase2';
 
 export type RelationKey = 'peace' | 'war' | 'alliance';
 export type TreatyKey = 'peace' | 'alliance';
@@ -84,6 +84,7 @@ export const REJECT_KEYS = [
   'bad_target',
   'not_at_war',
   'no_proposal',
+  'not_ready',
 ] as const;
 export type RejectKey = (typeof REJECT_KEYS)[number];
 
@@ -111,6 +112,7 @@ export type Order =
   | { type: 'build'; kind: BuildingKey; q: number; r: number }
   | { type: 'demolish'; q: number; r: number }
   | { type: 'request_cargo' }
+  | { type: 'launch_colony_ship' }
   | { type: 'launch'; kind: SatelliteKey; to: NodeKey }
   | { type: 'propose_treaty'; to: number; kind: TreatyKey }
   | { type: 'accept_treaty'; from: number }
@@ -229,6 +231,8 @@ export type GameEvent =
   | { type: 'war_declared'; by: number; on: number }
   | { type: 'satellite_destroyed'; by: number; owner: number; id: number; node: NodeKey }
   | { type: 'gift_sent'; from: number; to: number; amount: number }
+  | { type: 'mars_transit_started'; player: number; arrival: number }
+  | { type: 'mars_arrived'; player: number }
   | { type: 'turn_advanced'; turn: number };
 
 export interface TurnResolvedMsg {

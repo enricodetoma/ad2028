@@ -31,3 +31,19 @@ Mean finish turn per superpower at 4 players: 128 / 128 / 129 / 130 (the spread 
 1. The sim now prints the first finisher's turn and the share of games inside turn 100–150 (`first finisher:` line). Still to add: the pioneer share with a confidence interval.
 2. Games with many players finish too early (8 players: p50 97) and two-player games run long; look at that together with superpower 3's perk table (`data/superpowers.rs`) before changing anything else; one small step, then re-run this table.
 3. Re-measure after human playtests: the AI does not use diplomacy proposals, sabotage or Mars well, so none of this covers those systems.
+
+## Experiment: flattening the per-player shade quota (reverted)
+
+Hypothesis: the window fails because the quota `ceil(warming / players)` makes small games slow and large games fast. Tried
+`quota = ceil(warming * scale / (base + players))` (normal AI, 200 games per cell, `--seed 42`; share of games whose first finisher lands in turns 100–150):
+
+| scale / base | 2 players      | 4 players      | 8 players                                |
+| ------------ | -------------- | -------------- | ---------------------------------------- |
+| 1 / 0 (now)  | 91 % (p50 133) | 91 % (p50 110) | 32 % (p50 96)                            |
+| 1 / 2        | 95 % (p50 119) | 78 % (p50 105) | 27 % (p50 95)                            |
+| 2 / 3        | 98 % (p50 127) | 92 % (p50 111) | 35 % (p50 97), only 84 % of seats finish |
+
+Result: a base of 2–3 fixes the two-player case but does nothing for eight players, and it makes the eight-player quota heavy enough that seats stop finishing.
+The eight-player problem is mostly an order statistic: the first of eight finishers is earlier than the first of two even when each seat's own mean finish turn is
+similar (4 players 128, 8 players about 115). It needs a lever that slows _every_ seat as the table fills (for example a larger map for more players, or slot scarcity),
+which is a design decision for the owner, not a number to nudge. The experiment was reverted; rules and `RULES_VERSION` are unchanged.

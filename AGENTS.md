@@ -20,7 +20,8 @@ map generator and a simultaneous-turn skeleton; `web/` is a map-viewer page (gen
 ([`docs/deploy.md`](docs/deploy.md)); the first run (2026-11-29, after PR #3) succeeded and created the custom domains `ad2028.com` and
 `www.ad2028.com`. The GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set (without them the job is skipped). There is **no AI, no relay server,
 and the game itself (buildings, economy, orbit) does not exist in the UI yet**.
-Stage 2 is planned step by step in [`docs/stage-2-plan.md`](docs/stage-2-plan.md).
+Stages 2–5 are planned step by step in [`docs/stage-2-plan.md`](docs/stage-2-plan.md), [`docs/stage-3-plan.md`](docs/stage-3-plan.md),
+[`docs/stage-4-plan.md`](docs/stage-4-plan.md) and [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
@@ -87,6 +88,7 @@ cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint 
 1. **Owner:** confirm in a browser that https://ad2028.com shows the map, that language switching works, and that the CSP headers are present (see the deploy caveat above).
 2. Stage 2 core steps 2.1–2.7 (`docs/stage-2-plan.md`) — they need no UI. Step 2.12 then exposes the real game loop through `crates/wasm`.
 3. Resolve the open questions in `docs/stage-2-plan.md` §"Open design questions" and the `_open_` rows in §8.
+   Stages 3–5 have their own open-question tables (`docs/stage-{3,4,5}-plan.md`); they can wait until their stage starts.
 
 ## 1. Project summary
 
@@ -200,6 +202,7 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 /tests/e2e/                        ⏳ [2.13] Playwright
 /docs/
   stage-2-plan.md                  ✅ concrete Stage 2 steps, acceptance criteria, open questions
+  stage-3-plan.md … stage-5-plan.md ✅ same for multiplayer, polish & balance, open source launch & Mars bridge
   deploy.md                        ✅ how ad2028.com is deployed (Cloudflare Workers Static Assets), secrets, manual deploy
   adr/                             ⏳ architecture decision records (first: serialization, step 2.1)
   balance/                         ⏳ [2.11] tuning notes and sim summaries
@@ -350,6 +353,65 @@ Estimated durations are for a small team; treat as ordering, not promises.
 | 2.16 | Tutorial hooks (scenario loader, highlight API) | 2.13 |
 | 2.17 | Acceptance: a human completes all 4 goals vs AI in the browser | all |
 
+### Stage 3 steps (detail: [`docs/stage-3-plan.md`](docs/stage-3-plan.md))
+
+| Step | Deliverable | Needs |
+|------|-------------|-------|
+| 3.1 | Wire protocol spec (relay envelope + game messages, versions, keyed errors) | Stage 2 |
+| 3.2 | Relay skeleton in `server/` (Worker + one Durable Object per room, hibernation) | 3.1 |
+| 3.3 | Rooms, seats, host/seat tokens, invite links | 3.2 |
+| 3.4 | Relay hardening (size caps, rate limits, origin check, CSP `connect-src`) | 3.3 |
+| 3.5 | Relay deploy (separate Worker, staging env, CI job) | 3.4 |
+| 3.6 | `GameSession` abstraction in the client (local / host / guest) | 2.13 |
+| 3.7 | Host loop (collect orders, resolve, per-seat views, validation) | 3.3, 3.6 |
+| 3.8 | Guest client (views only, unsent edits per game+turn) | 3.7 |
+| 3.9 | Reconnection (seat token ⇒ fresh view; host resumes from autosave) | 3.8 |
+| 3.10 | Turn timers, dropped seats, AI takeover | 3.9 |
+| 3.11 | Final simultaneous-conflict rules (ADR) | 2.4 |
+| 3.12 | Minimal diplomacy (peace/war/alliance between teams) | 3.11 |
+| 3.13 | Co-op teams as a lobby option | 3.12 |
+| 3.14 | Lobby UI | 3.3, 3.6 |
+| 3.15 | Multiplayer saves (local autosave, hand-off, encrypted cloud blob) | 3.7 |
+| 3.16 | Multi-browser e2e and soak tests with bot guests | 3.5–3.15 |
+| 3.17 | Acceptance: an online game from an invite link finishes on ad2028.com | all |
+
+### Stage 4 steps (detail: [`docs/stage-4-plan.md`](docs/stage-4-plan.md))
+
+| Step | Deliverable | Needs |
+|------|-------------|-------|
+| 4.1 | Sim CLI v1 (scenario matrices, statistics, JSON reports) | 2.10 |
+| 4.2 | AI v2 (difficulties, personalities, diplomacy, time budget) | 3.12, 4.1 |
+| 4.3 | Balance passes (`docs/balance/stage-4.md`) | 4.1, 4.2 |
+| 4.4 | Nightly balance regression against a committed baseline | 4.3 |
+| 4.5 | UX pass (turn summary, notifications, previews, undo, settings) | Stage 3 |
+| 4.6 | Accessibility audit (WCAG 2.2 AA, axe, keyboard-only play) | 4.5 |
+| 4.7 | Bilingual interactive tutorial content | 2.16, 4.5 |
+| 4.8 | Art direction, asset pipeline and license policy | — |
+| 4.9 | Final art (terrain, buildings, emblems, icons, orbital assets) | 4.8 |
+| 4.10 | Audio (music, SFX, settings) | 4.8 |
+| 4.11 | Performance budgets enforced in CI | 4.9 |
+| 4.12 | i18n completeness (ICU plurals, pseudo-locale, translator guide) | — |
+| 4.13 | Hardening (fuzzing, property tests, relay load, dependency audits) | Stage 3 |
+| 4.14 | External playtests | 4.1–4.13 |
+| 4.15 | Acceptance | all |
+
+### Stage 5 steps (detail: [`docs/stage-5-plan.md`](docs/stage-5-plan.md))
+
+| Step | Deliverable | Needs |
+|------|-------------|-------|
+| 5.1 | Contributor docs (CONTRIBUTING, CoC, SECURITY, templates, architecture) | — |
+| 5.2 | Workflow for outside contributions (owner decision; changes §10) | 5.1 |
+| 5.3 | License and dependency audit, credits page | 4.8 |
+| 5.4 | Versioning and compatibility policy (game, rules/save, protocol) | — |
+| 5.5 | Release engineering (changelog, tags, staging vs production, rollback) | 5.4 |
+| 5.6 | Operations (analytics, relay monitoring, cost limits, runbook) | 3.5 |
+| 5.7 | Landing, privacy and credits pages (en + it) | 5.3 |
+| 5.8 | Public launch | 5.1–5.7 |
+| 5.9 | Layer and phase extension points, `docs/extending.md` | Stage 2 |
+| 5.10 | Mars stub behind a flag, proving the seams | 5.9 |
+| 5.11 | Phase 2 design document | 5.10 |
+| 5.12 | v1.0 acceptance | all |
+
 ## 8. Decisions log
 
 Record decisions here (or link an ADR). Add the date.
@@ -371,6 +433,7 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |
 | 2026-11-29 | Teams: `TeamId` exists in the core from the start. Launch = one player per superpower. Permanent lobby-chosen co-op teams (no mid-game changes, shared victory, gold gifts, map pings, no tech/resource trade) added later as a lobby option. Diplomacy limited to peace/war/alliance between teams; alliances share nothing. |
 | 2026-11-29 | Stage 2 planned in `docs/stage-2-plan.md`. AI lives in its own `crates/ai` (plays from `PlayerView` only); a first sim CLI is pulled forward from Stage 4 into Stage 2 (step 2.10) so goal reachability and balance can be checked early. |
+| 2026-11-29 | Stages 3–5 planned in `docs/stage-3-plan.md`, `docs/stage-4-plan.md`, `docs/stage-5-plan.md` (steps, acceptance criteria, open questions). Proposals there are not decisions until the owner confirms them. |
 | _open_ | Stage 2 design questions (serialization, turn length, shade quota, goal-3 hold time, vision, climate randomness): see `docs/stage-2-plan.md` table. |
 | _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
 | _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |

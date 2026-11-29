@@ -19,12 +19,12 @@ Mean finish turn per superpower at 4 players: 128 / 128 / 129 / 130 (the spread 
 
 ## Against the exit numbers
 
-| Exit number (`docs/stage-4-plan.md` 4.3)                       | Measured                                                                                         | Met?   |
-| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------ |
-| Every superpower within ±5 % of its fair share                 | superpower 3 wins the pioneer race in 32 % of 4-player games (+7 points); the others are within 1 | **no** |
-| ≥ 95 % of default games have a finisher between turn 100–150   | p50 is 122 at 4 players but the fastest finisher is below 100 in some games; per-game window not computed by the sim | unknown |
-| Ignoring L1 is punished but not hopeless                       | climate level ≥ 1 in every game; level 2–3 only at 2 players; nobody is eliminated                | yes    |
-| Phase 1 length in the target window                            | 2 players run long (p50 139, p90 159); 4 and 8 players fit                                        | partly |
+| Exit number (`docs/stage-4-plan.md` 4.3)                     | Measured                                                                                                             | Met?    |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ------- |
+| Every superpower within ±5 % of its fair share               | superpower 3 wins the pioneer race in 32 % of 4-player games (+7 points); the others are within 1                    | **no**  |
+| ≥ 95 % of default games have a finisher between turn 100–150 | p50 is 122 at 4 players but the fastest finisher is below 100 in some games; per-game window not computed by the sim | unknown |
+| Ignoring L1 is punished but not hopeless                     | climate level ≥ 1 in every game; level 2–3 only at 2 players; nobody is eliminated                                   | yes     |
+| Phase 1 length in the target window                          | 2 players run long (p50 139, p90 159); 4 and 8 players fit                                                           | partly  |
 
 ## What to do next
 

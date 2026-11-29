@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
+import { PROTOCOL_VERSION } from "../../web/src/protocol";
 
 const START = "/#seed=2028&opponents=2&radius=24";
 const LUNAR_ATLAS = "**/lunar-terrain-*.webp";
@@ -104,6 +105,8 @@ test("the autosave resumes the game after a reload", async ({ page }) => {
   await expect(page.locator("#turn-label")).toHaveText("Turn 2");
   await page.locator("#end-turn").click();
   await expect(page.locator("#turn-label")).toHaveText("Turn 3");
+  // The turn label updates before the autosave transaction finishes.
+  await expect(page.locator("#end-turn")).toBeEnabled();
   await page.reload();
   await ready(page);
   expect(await turn(page)).toBe(3);
@@ -118,27 +121,44 @@ test("save and continue work from the menu", async ({ page }) => {
   await expect(page.locator("#banner")).toHaveText(/saved/i);
   await page.locator("#end-turn").click();
   await expect(page.locator("#turn-label")).toHaveText("Turn 3");
+  await expect(page.locator("#end-turn")).toBeEnabled();
   // Continue restores the autosave, which was refreshed by the last resolved turn.
   await page.locator("#btn-continue").click();
   await expect(page.locator("#banner")).toHaveText(/loaded/i);
   expect(await turn(page)).toBe(3);
 });
 
-test("an incompatible save is refused with a keyed message, not a crash", async ({
-  page,
-}) => {
-  await page.goto(START);
-  await ready(page);
-  await page.setInputFiles("#import-file", {
-    name: "bad.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(
-      '{"protocol_version":1,"game":"ad2028-save 1\\nsetup 1 24 2 0 0 0 0 0 0 0 0\\nhash 1"}',
-    ),
+for (const { incompatibility, protocol, message } of [
+  {
+    incompatibility: "protocol",
+    protocol: PROTOCOL_VERSION - 1,
+    message: /incompatible protocol version/i,
+  },
+  {
+    incompatibility: "rules",
+    protocol: PROTOCOL_VERSION,
+    message: /other rules/i,
+  },
+]) {
+  test(`an incompatible save reports the ${incompatibility} version mismatch`, async ({
+    page,
+  }) => {
+    await page.goto(START);
+    await ready(page);
+    await page.setInputFiles("#import-file", {
+      name: "old-save.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(
+        JSON.stringify({
+          protocol_version: protocol,
+          game: "ad2028-save 1\nsetup 1 24 2 0 0 0 0 0 0 0 0\nhash 1",
+        }),
+      ),
+    });
+    await expect(page.locator("#banner")).toHaveText(message);
+    await expect(page.locator("#turn-label")).toHaveText("Turn 1");
   });
-  await expect(page.locator("#banner")).toHaveText(/other rules/i);
-  await expect(page.locator("#turn-label")).toHaveText("Turn 1");
-});
+}
 
 test("the 3D orbit view opens lazily and closes", async ({ page }) => {
   await page.goto(START);
@@ -175,17 +195,15 @@ test("the new game dialog starts a different game", async ({ page }) => {
   await expect(page.locator("#ng-error")).toBeVisible();
 });
 
-test("the tutorial lists seven lessons in teaching order", async ({ page }) => {
+test("the tutorial lists eight lessons in teaching order", async ({ page }) => {
   await page.goto(START);
   await ready(page);
   await page.locator("#btn-tutorial").click();
-  await expect(page.locator("#tutorial-list button")).toHaveCount(7);
-  await expect(page.locator("#tutorial-list button").first()).toContainText(
-    "1. Reading the screen",
-  );
-  await expect(page.locator("#tutorial-list button").first()).toContainText(
-    "A guided tour",
-  );
+  const lessons = page.locator("#tutorial-list button");
+  await expect(lessons).toHaveCount(8);
+  await expect(lessons.first()).toContainText("1. Reading the screen");
+  await expect(lessons.first()).toContainText("A guided tour");
+  await expect(lessons.last()).toContainText("8. Colonising Mars");
 });
 
 test('the screen tour explains each part, needs only "Got it" and leads to the next lesson', async ({
@@ -255,7 +273,7 @@ test("a first visit offers the tour once, and the tour can be driven from the ke
   // From the help dialog the lessons stay reachable.
   await page.keyboard.press("?");
   await page.locator("#help-tutorial").click();
-  await expect(page.locator("#tutorial-list button")).toHaveCount(7);
+  await expect(page.locator("#tutorial-list button")).toHaveCount(8);
   await page.getByRole("button", { name: /Reading the screen/ }).click();
   const card = page.locator("#tutorial");
   // Keyboard only: the card is rebuilt at every step, so focus must stay on its button.

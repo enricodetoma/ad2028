@@ -44,6 +44,9 @@ Two linked map layers:
 - **Global climate meter** (shared). If players ignore it and fight each other, Earth-side disasters cut *everyone's* budget and resupply. This is the "competition under common threat" lever.
 - **Contested resources:** best lunar hexes (water ice, He-3) and L1 slots.
 - **Asymmetric superpowers:** each has distinct bonuses, units and unique buildings.
+- **Teams:** every player has a `TeamId` from day one. Launch mode is one player per superpower (each on their own team);
+  permanent lobby-chosen co-op teams (e.g. 2 humans vs AI) come later as a lobby option. See §8 for the rules.
+- **Diplomacy (minimal):** peace, war and alliance between teams; no tech or resource trading. Alliances do not share goal progress.
 - **Resources (initial set):** Oxygen, Water, Food, Energy, Credits, Regolith/Minerals, Propellant, Helium-3.
 
 ### Phase 1 completion goals (unlock Mars)
@@ -57,7 +60,7 @@ A player completes Phase 1 only when **all four** structural goals are met:
 
 The **first** player to finish all four unlocks the Mars map with a tech bonus (**"Martian Pioneer"** perk).
 Others keep playing Phase 1 to catch up, or negotiate/sabotage access to the leader's L1 power network.
-All thresholds are tunable data (`data/`), never hardcoded; balance via the headless simulator.
+All thresholds live in the central rules tables (`crates/core/src/data/`), never as magic numbers inline; balance via the headless simulator.
 
 ## 2. Architecture
 
@@ -86,8 +89,9 @@ All thresholds are tunable data (`data/`), never hardcoded; balance via the head
 - **Relay (`server/`)** – Cloudflare Worker + Durable Objects. Lobby list, invite links, room membership,
   turn-command forwarding, reconnection. It holds **no game logic**.
 - **Host-authoritative multiplayer:** the host's browser tab runs the authoritative core, the AI and saves.
-  Guests send *commands*; the host resolves each simultaneous turn and broadcasts the result
-  (state snapshot or turn event log). Treat guests as untrusted: the host validates every command.
+  **Guests do not run the core.** They send *orders* and a `ready` flag; the host resolves each simultaneous turn
+  and sends each seat only **its own filtered `PlayerView` plus the `VisibleEvent`s of that turn** (fog of war is enforced by the host).
+  No full-state snapshots and no command logs go to peers. Treat guests as untrusted: the host validates every order.
 - **Headless CLI (`crates/sim`)** – runs AI-vs-AI games in parallel across cores for balancing.
 - **Tests:** Rust unit/property tests, golden determinism tests, Playwright for UI/e2e.
 
@@ -102,7 +106,7 @@ All thresholds are tunable data (`data/`), never hardcoded; balance via the head
   core/                 game rules → WASM (no text, no float)
   wasm/                 wasm-bindgen glue, thin API surface for the client
   sim/                  headless balance/simulation CLI
-/data/                  tunable game data (units, buildings, goals, superpowers) – ids only, no prose
+/data/                  scenarios and AI tunables (JSON). Rules tables are Rust consts in crates/core/src/data/
 /locales/
   en.json               source-of-truth language
   it.json
@@ -115,7 +119,8 @@ All thresholds are tunable data (`data/`), never hardcoded; balance via the head
 ## 4. Hard rules (do not break)
 
 ### 4.1 Determinism (core)
-- Same seed + same ordered commands ⇒ **bit-identical** state on every platform. Multiplayer and replays depend on it.
+- Same seed + same ordered commands ⇒ **bit-identical** state on every platform. Saves, replays, golden tests and the headless simulator depend on it.
+  (Online sync does *not*: guests never run the core and only receive filtered views. Determinism still matters if the host reloads or moves.)
 - **Integer / fixed-point math only.** No `f32`/`f64` anywhere in `crates/core`. Use fixed-point newtypes for ratios (e.g. per-mille).
 - Use a **single seeded PRNG** owned by the game state (e.g. PCG/xoshiro implemented in-repo). No `rand::thread_rng`, no system time.
 - **No `HashMap`/`HashSet` iteration** where order affects results. Use `BTreeMap`/`Vec` or sort by stable id.
@@ -138,13 +143,19 @@ All thresholds are tunable data (`data/`), never hardcoded; balance via the head
 - The relay is dumb and stateless w.r.t. rules. Never move game logic into the Worker.
 - Host validates all guest commands (ownership, costs, range, phase). Never trust client-supplied state.
 - No secrets in the repo. Cloudflare tokens/IDs come from environment/CI secrets only.
-- Support reconnection: a returning player resyncs from the host's latest snapshot.
+- Support reconnection: each seat has a **seat token**; a returning guest sends `join` with it and receives a fresh `PlayerView`.
+  Never blindly replay previously sent orders; keep unsent edits only for the same game and turn.
+- **Fog of war is a host responsibility:** a seat only ever receives its own view, events are filtered per viewer, and order-validation errors must not reveal hidden entities.
+- Wire messages are JSON tagged by `type` (snake_case); the relay forwards bytes and never parses game messages. Cap guest message size and room size.
 - Define and version the wire protocol (`protocol_version` in handshake); reject incompatible peers with a keyed error code (not text).
 
-### 4.4 Data-driven content
-- Units, buildings, goals, superpower perks, costs and thresholds live in `data/` (RON/JSON/TOML – pick one in the first data PR and record it in §8).
-- Data files reference ids only; names/descriptions come from locales.
-- Balance changes should be data changes, validated by the sim CLI, not code changes.
+### 4.4 Centralized content tables
+- Units, buildings, goals, superpower perks, costs and thresholds live in **Rust `const` tables / `match` functions** in `crates/core/src/data/`
+  (typed id enums such as `UnitKind`, `BuildingKind`, `GoalId`, `Superpower`), compiled into the core. No runtime parsing of rules content.
+- JSON in `data/` is only for scenarios and AI tunables (AI params may tune decisions, never rules, costs or vision).
+- Tables reference ids only. **Unlike Legatum, the core has no name functions**: names/descriptions come from locales (§4.2).
+- Balance changes are edits to these tables, verified with the sim CLI. Keep them in dedicated files so diffs stay reviewable.
+- Saves carry a `save_version` (= `RULES_VERSION`). Mismatched versions are refused; no migrations until after v1.0.
 
 ## 5. Conventions
 
@@ -220,9 +231,11 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-28 | Languages at launch: `en` (source of truth), `it`. Core emits keys only. |
 | 2026-11-28 | Renderer: Canvas 2D for the lunar hex map (as in Legatum), Three.js for the 3D orbital view, both behind a `MapRenderer` interface. PixiJS rejected for now: it is 2D-only (Three.js would still be needed for orbit) and adds a dependency without a proven need. |
 | _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js), or (b) profiling shows Canvas 2D is a bottleneck on large maps. |
-| _open_ | Data format for `data/`: RON vs JSON vs TOML. |
-| _open_ | Snapshot vs event-log sync between host and guests. |
-| _open_ | Team play / alliances in Phase 1 (Legatum has permanent co-op teams). |
+| 2026-11-29 | Content data: Rust `const` tables in `crates/core` (as Legatum does), not RON/JSON/TOML files. JSON only for scenarios and AI params. Revisit only if community modding becomes a goal. |
+| 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |
+| 2026-11-29 | Teams: `TeamId` exists in the core from the start. Launch = one player per superpower. Permanent lobby-chosen co-op teams (no mid-game changes, shared victory, gold gifts, map pings, no tech/resource trade) added later as a lobby option. Diplomacy limited to peace/war/alliance between teams; alliances share nothing. |
+| _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
+| _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |
 
 ## 9. Keeping Phase 2 (Mars) possible
 

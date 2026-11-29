@@ -57,8 +57,8 @@ pub const fn cost(kind: K) -> Stock {
         K::He3Extractor => Stock::ZERO.with(R::Minerals, 70).with(R::Credits, 60),
         K::Factory => Stock::ZERO.with(R::Minerals, 100).with(R::Credits, 80),
         K::Launchpad => Stock::ZERO.with(R::Minerals, 80).with(R::Credits, 100),
-        K::MassDriver => Stock::ZERO.with(R::Minerals, 300).with(R::Credits, 400),
-        K::Shipyard => Stock::ZERO.with(R::Minerals, 250).with(R::Credits, 300),
+        K::MassDriver => Stock::ZERO.with(R::Minerals, 420).with(R::Credits, 560),
+        K::Shipyard => Stock::ZERO.with(R::Minerals, 350).with(R::Credits, 420),
     }
 }
 
@@ -79,14 +79,14 @@ pub const fn output(kind: K) -> Stock {
     match kind {
         K::Base => Stock::ZERO
             .with(R::Credits, 20)
-            .with(R::Minerals, 5)
+            .with(R::Minerals, 4)
             .with(R::Energy, 10),
         K::Outpost => Stock::ZERO.with(R::Minerals, 3),
         K::SolarArray => Stock::ZERO.with(R::Energy, 10),
         K::IceMiner => Stock::ZERO.with(R::Water, 6),
         K::Electrolyzer => Stock::ZERO.with(R::Oxygen, 6).with(R::Propellant, 2),
         K::Greenhouse => Stock::ZERO.with(R::Food, 6),
-        K::RegolithMine => Stock::ZERO.with(R::Minerals, 8),
+        K::RegolithMine => Stock::ZERO.with(R::Minerals, 6),
         K::He3Extractor => Stock::ZERO.with(R::Helium3, 3),
         // Crew work: the reason to house people despite their life-support upkeep.
         K::Habitat => Stock::ZERO.with(R::Credits, 12),

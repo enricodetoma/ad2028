@@ -144,7 +144,7 @@ fn base_economy_pays_income_and_life_support_upkeep() {
     assert_eq!(events, vec![Event::TurnAdvanced { turn: 2 }]);
     assert_eq!(g.turn(), 2);
     let after = g.players()[0].stock;
-    assert_eq!(after.get(R::Minerals), before.get(R::Minerals) + 5);
+    assert_eq!(after.get(R::Minerals), before.get(R::Minerals) + 4);
     assert_eq!(after.get(R::Credits), before.get(R::Credits) + 20);
     assert_eq!(after.get(R::Energy), before.get(R::Energy) + 10);
     assert_eq!(after.get(R::Oxygen), before.get(R::Oxygen) - 2);
@@ -182,7 +182,7 @@ fn building_pays_upfront_takes_turns_then_produces() {
         kind: K::SolarArray,
         coord: t
     }));
-    assert_eq!(stock(&g, 0, R::Minerals), m0 - 40 + 5);
+    assert_eq!(stock(&g, 0, R::Minerals), m0 - 40 + 4);
     assert_eq!(stock(&g, 0, R::Energy), e0 + 10);
     idle(&mut g, 1);
     assert_eq!(stock(&g, 0, R::Energy), e0 + 10 + 10 + 10);
@@ -395,8 +395,8 @@ fn contested_hex_bounces_everyone_and_costs_nothing() {
         contenders: vec![PlayerId(0), PlayerId(1)],
     }));
     assert!(!g.structures().contains_key(&target));
-    assert_eq!(stock(&g, 0, R::Minerals), m0 + 5);
-    assert_eq!(stock(&g, 1, R::Minerals), m1 + 5 + 3);
+    assert_eq!(stock(&g, 0, R::Minerals), m0 + 4);
+    assert_eq!(stock(&g, 1, R::Minerals), m1 + 4 + 3);
 }
 
 #[test]
@@ -421,7 +421,7 @@ fn demolish_refunds_half_and_protects_bases_and_rivals() {
     );
     assert!(!g.structures().contains_key(&t));
     // Refund 20, base income 5 (the outpost no longer produces).
-    assert_eq!(stock(&g, 0, R::Minerals), m0 + 20 + 5);
+    assert_eq!(stock(&g, 0, R::Minerals), m0 + 20 + 4);
     let r = rejects(&events);
     assert!(r.contains(&(1, RejectReason::CannotDemolishBase)));
     assert!(r.contains(&(2, RejectReason::NotYours)));
@@ -445,12 +445,9 @@ fn shortage_is_reported_clamped_and_stops_other_production() {
     let p = &g.players()[0];
     assert!(p.in_shortage);
     assert_eq!(p.stock.get(R::Water), 0);
-    assert_eq!(
-        p.stock.get(R::Credits),
-        0,
-        "no credits while life support is down"
-    );
-    assert_eq!(p.stock.get(R::Minerals), 0);
+    // Only the Base's own goods arrive while life support is down (no death spiral).
+    assert_eq!(p.stock.get(R::Credits), 20);
+    assert_eq!(p.stock.get(R::Minerals), 4);
     // Energy produced by the base is life support and still arrives.
     assert_eq!(p.stock.get(R::Energy), 10);
 }
@@ -488,6 +485,16 @@ fn cargo_costs_credits_arrives_after_the_delay_and_is_recorded() {
     assert_eq!(g.players()[0].last_cargo_turn, Some(3));
     // Two turns of base upkeep, one delivery of 40.
     assert_eq!(stock(&g, 0, R::Oxygen), o - 2 - 2 + 40);
+}
+
+#[test]
+fn india_builds_five_percent_cheaper() {
+    let mut g = game(4);
+    assert_eq!(g.players()[3].superpower, crate::Superpower::India);
+    let t = site(&g, 3, K::SolarArray, &[]);
+    let m0 = stock(&g, 3, R::Minerals);
+    run(&mut g, &[sub(3, vec![build(K::SolarArray, t)])]);
+    assert_eq!(stock(&g, 3, R::Minerals), m0 - 38 + 4);
 }
 
 #[test]
@@ -591,7 +598,7 @@ fn launch_timing_capacity_and_cost() {
     }));
     // USA: launch costs x0.8 (16 propellant), satellite costs 50 minerals.
     assert_eq!(stock(&g, 0, R::Propellant), p0 - 16);
-    assert!(stock(&g, 0, R::Minerals) < m0 - 50 + 100);
+    assert!(stock(&g, 0, R::Minerals) < m0 - 70 + 100);
     assert_eq!(g.satellites().len(), 1);
     let e = run(&mut g, &[]);
     assert!(!e
@@ -824,6 +831,27 @@ fn disaster_levels_cut_credits_income_and_can_ease() {
     let e = run(&mut g, &[]);
     assert!(e.contains(&Event::ClimateEased { level: 0 }));
     assert_eq!(g.climate_penalty(), 0);
+}
+
+/// Balance guard: with no shade at all the disasters arrive on a visible schedule.
+#[test]
+fn ignoring_the_climate_reaches_every_disaster_level() {
+    let mut g = game(1);
+    let mut first = [None; 3];
+    for _ in 0..200 {
+        run(&mut g, &[]);
+        for (i, slot) in first.iter_mut().enumerate() {
+            if slot.is_none() && usize::from(g.climate_level()) > i {
+                *slot = Some(g.turn());
+            }
+        }
+    }
+    let [l1, l2, l3] = first.map(|t| t.expect("level reached"));
+    eprintln!("disaster levels reached at turns {l1} {l2} {l3}");
+    assert!((20..=60).contains(&l1), "level 1 at turn {l1}");
+    assert!(l1 < l2 && l2 < l3);
+    assert!(l3 <= 150, "level 3 at turn {l3}");
+    assert!(g.climate_penalty() >= 3 * ct::PENALTY_PER_LEVEL);
 }
 
 #[test]
@@ -1180,4 +1208,4 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 7_068_606_172_258_621_732;
+const GOLDEN_SCRIPTED_GAME: u64 = 17_454_510_767_988_315_258;

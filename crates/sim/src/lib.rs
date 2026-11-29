@@ -119,6 +119,8 @@ pub struct Report {
     pub goal_turns: [Vec<u32>; GoalId::COUNT],
     /// Per superpower: (seats, times a seat was among the Martian pioneers).
     pub pioneer_by_superpower: [(usize, usize); Superpower::ALL.len()],
+    /// Per superpower: (sum of finish turns, seats that finished).
+    pub finish_by_superpower: [(u64, usize); Superpower::ALL.len()],
     /// Mean of the anomaly peak, in whole units.
     pub anomaly_peak_mean: i64,
     /// Games whose climate reached each disaster level 0..=3.
@@ -148,6 +150,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         games_with_winner: 0,
         goal_turns: Default::default(),
         pioneer_by_superpower: [(0, 0); Superpower::ALL.len()],
+        finish_by_superpower: [(0, 0); Superpower::ALL.len()],
         anomaly_peak_mean: 0,
         climate_level_games: [0; 4],
         hex_contests: 0,
@@ -180,6 +183,13 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
                 r.finished_seats += 1;
                 r.finish_turns.push(t);
                 any = true;
+                if let Some(slot) = r
+                    .finish_by_superpower
+                    .get_mut(usize::from(p.superpower.code()))
+                {
+                    slot.0 += u64::from(t);
+                    slot.1 += 1;
+                }
             }
             for (g, t) in p.goal_turns.iter().enumerate() {
                 if let (Some(t), Some(v)) = (t, r.goal_turns.get_mut(g)) {
@@ -345,10 +355,17 @@ impl Report {
             ));
         }
         for (sp, (seats, wins)) in Superpower::ALL.iter().zip(&self.pioneer_by_superpower) {
+            let (sum, n) = self
+                .finish_by_superpower
+                .get(usize::from(sp.code()))
+                .copied()
+                .unwrap_or((0, 0));
             s.push_str(&format!(
-                "superpower {}: seats {seats}, pioneers {wins} ({}%)\n",
+                "superpower {}: seats {seats}, pioneers {wins} ({}%), mean finish turn {}\n",
                 sp.code(),
-                pct(*wins, *seats)
+                pct(*wins, *seats),
+                sum.checked_div(n as u64)
+                    .map_or_else(|| "-".to_string(), |m| m.to_string())
             ));
         }
         s.push_str(&format!(

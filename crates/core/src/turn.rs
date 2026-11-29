@@ -451,7 +451,8 @@ fn validate(
             if !in_range {
                 return Err(RejectReason::OutOfRange);
             }
-            let cost = buildings::cost(kind);
+            let cost = buildings::cost(kind)
+                .scaled_permille(superpower.map_or(1000, |s| s.build_cost_permille()));
             let left = pay(&run.stock, &cost)?;
             run.stock = left;
             run.targeted.insert(coord);

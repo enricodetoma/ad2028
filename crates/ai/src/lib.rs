@@ -48,7 +48,7 @@ pub struct AiParams {
     /// Turns of foresight when sizing the shade fleet.
     pub shade_lookahead: u32,
     /// Extra regolith mines beyond the standard build order (a stronger economy).
-    pub mine_bonus: usize,
+    pub mine_bonus: i32,
 }
 
 impl AiParams {
@@ -61,7 +61,7 @@ impl AiParams {
             shade_margin: 0,
             emergency_cargo: false,
             shade_lookahead: 0,
-            mine_bonus: 0,
+            mine_bonus: -1,
         }
     }
 
@@ -108,6 +108,11 @@ const BUILD_ORDER: &[(K, usize)] = &[
     (K::Habitat, 4),
 ];
 
+/// Credits kept in hand when founding exploration outposts.
+const EXPLORE_RESERVE: i64 = 80;
+/// Upper bound on outposts (they only extend range and reveal the map).
+const MAX_OUTPOSTS: usize = 10;
+
 /// Minimum projected net per turn the AI wants on each life-support resource.
 const LIFE_MARGIN: i64 = 2;
 
@@ -143,6 +148,11 @@ impl<'a> Plan<'a> {
             orders: Vec::new(),
             builds: 0,
         }
+    }
+
+    /// Construction cost for this player (superpower perks apply).
+    fn cost_of(&self, kind: K) -> Stock {
+        buildings::cost(kind).scaled_permille(self.view.own.superpower.build_cost_permille())
     }
 
     fn count(&self, kind: K) -> usize {
@@ -230,7 +240,7 @@ impl<'a> Plan<'a> {
 
     /// Tries to place `kind`; if no site is in range, extends towards a site with an outpost.
     fn place(&mut self, kind: K) -> Placed {
-        let cost = buildings::cost(kind);
+        let cost = self.cost_of(kind);
         if !self.affordable(&cost) {
             return Placed::Wait;
         }
@@ -252,8 +262,10 @@ impl<'a> Plan<'a> {
 
     /// Outpost on the in-range hex that gets closest to the nearest valid site for `kind`.
     fn extend_towards(&mut self, kind: K) {
-        let cost = buildings::cost(K::Outpost);
-        if !self.affordable(&cost) {
+        let cost = self.cost_of(K::Outpost);
+        // Exploration must never starve the colony: keep a Credits reserve and cap the chain.
+        let reserve = cost.saturating_add(&Stock::ZERO.with(R::Credits, EXPLORE_RESERVE));
+        if !self.affordable(&reserve) || self.count(K::Outpost) >= MAX_OUTPOSTS {
             return;
         }
         // Do not chain outposts while one is still being built: its range is not needed yet.
@@ -462,12 +474,28 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
             return;
         }
         let target = if *kind == K::RegolithMine {
-            target + params.mine_bonus
+            usize::try_from(
+                (i64::try_from(*target).unwrap_or(0) + i64::from(params.mine_bonus)).max(1),
+            )
+            .unwrap_or(1)
         } else {
             *target
         };
         if plan.count(*kind) >= target {
             continue;
+        }
+        // Never add a consumer that would push a life-support balance below zero: build the
+        // missing producer first.
+        let after = plan
+            .projected_net()
+            .saturating_add(&buildings::output(*kind))
+            .saturating_add(&buildings::upkeep(*kind).scaled_permille(-1000));
+        if let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| after.get(*k) < 0)
+        {
+            plan.place(producer_for(worst));
+            return;
         }
         // Spend in order: wait (save up) for the next entry rather than buying later ones.
         // Keep a life-support projection check so expansion never starves the colony.

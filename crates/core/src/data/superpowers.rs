@@ -12,7 +12,7 @@ pub enum Superpower {
     China = 1,
     /// European Union: better solar panels.
     Eu = 2,
-    /// India: cheaper Earth cargo.
+    /// India: cheaper construction and Earth cargo.
     India = 3,
     /// Private consortium: more starting Credits.
     PrivateConsortium = 4,
@@ -69,6 +69,14 @@ impl Superpower {
         }
     }
 
+    /// Structure construction cost multiplier (permille); India pays 95 %.
+    pub const fn build_cost_permille(self) -> i64 {
+        match self {
+            Superpower::India => 950,
+            _ => 1000,
+        }
+    }
+
     /// Earth cargo price multiplier (permille).
     pub const fn cargo_cost_permille(self) -> i64 {
         match self {
@@ -80,7 +88,9 @@ impl Superpower {
     /// Extra starting stock.
     pub const fn starting_bonus(self) -> Stock {
         match self {
-            Superpower::PrivateConsortium => Stock::ZERO.with(R::Credits, 400),
+            Superpower::PrivateConsortium => {
+                Stock::ZERO.with(R::Credits, 400).with(R::Minerals, 40)
+            }
             _ => Stock::ZERO,
         }
     }

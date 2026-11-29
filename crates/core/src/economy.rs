@@ -50,6 +50,8 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
         };
         let mut life_net = Stock::ZERO;
         let mut other_out = Stock::ZERO;
+        // The founding Base's own goods always arrive, so a shortage can never become a death spiral.
+        let mut base_out = Stock::ZERO;
         for s in state
             .structures
             .values()
@@ -67,6 +69,8 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             for (k, v) in out.iter() {
                 if is_life_support(k) {
                     life_net = life_net.saturating_add(&Stock::ZERO.with(k, v));
+                } else if s.kind == StructureKind::Base {
+                    base_out = base_out.saturating_add(&Stock::ZERO.with(k, v));
                 } else {
                     other_out = other_out.saturating_add(&Stock::ZERO.with(k, v));
                 }
@@ -107,8 +111,16 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
         }
         let mut next = p.stock.saturating_add_capped(&life_net, rules::STOCK_CAP);
         let mut net_report = life_net;
-        if !shortage {
-            let mut gain = other_out;
+        if shortage {
+            // Everything but the Base's own goods stops while life support is down.
+            let credits = base_out.get(ResourceKind::Credits);
+            let reduced = credits.saturating_mul(1000 - penalty.clamp(0, 1000)) / 1000;
+            let gain = base_out
+                .saturating_add(&Stock::ZERO.with(ResourceKind::Credits, reduced - credits));
+            next = next.saturating_add_capped(&gain, rules::STOCK_CAP);
+            net_report = net_report.saturating_add(&gain);
+        } else {
+            let mut gain = other_out.saturating_add(&base_out);
             gain = gain.saturating_add(&Stock::ZERO.with(
                 ResourceKind::Credits,
                 relays.saturating_mul(orbit::RELAY_CREDITS),

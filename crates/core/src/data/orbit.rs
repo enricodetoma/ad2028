@@ -53,7 +53,7 @@ impl OrbitalNode {
     pub const fn slots(self) -> u32 {
         match self {
             OrbitalNode::LunarOrbit => 24,
-            OrbitalNode::L1 => 30,
+            OrbitalNode::L1 => 36,
             OrbitalNode::L2 => 12,
             OrbitalNode::L3 | OrbitalNode::L4 | OrbitalNode::L5 => 8,
         }
@@ -108,12 +108,12 @@ impl SatelliteKind {
     /// Manufacturing cost (needs a Factory; modules also need a Shipyard).
     pub const fn cost(self) -> Stock {
         match self {
-            SatelliteKind::SolarShade => Stock::ZERO.with(R::Minerals, 50).with(R::Credits, 40),
+            SatelliteKind::SolarShade => Stock::ZERO.with(R::Minerals, 70).with(R::Credits, 60),
             SatelliteKind::RelayPower => Stock::ZERO.with(R::Minerals, 60).with(R::Credits, 60),
             SatelliteKind::ShipyardModule => Stock::ZERO
-                .with(R::Minerals, 120)
-                .with(R::Propellant, 40)
-                .with(R::Credits, 60),
+                .with(R::Minerals, 170)
+                .with(R::Propellant, 50)
+                .with(R::Credits, 90),
         }
     }
 

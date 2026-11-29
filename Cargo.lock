@@ -14,6 +14,14 @@ name = "ad2028-core"
 version = "0.0.1"
 
 [[package]]
+name = "ad2028-sim"
+version = "0.0.1"
+dependencies = [
+ "ad2028-ai",
+ "ad2028-core",
+]
+
+[[package]]
 name = "ad2028-wasm"
 version = "0.0.1"
 dependencies = [

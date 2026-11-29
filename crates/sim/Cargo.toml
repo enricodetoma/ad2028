@@ -1,0 +1,23 @@
+[package]
+name = "ad2028-sim"
+description = "Headless AI-vs-AI simulation and balance reports for A.D. 2028"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "ad2028_sim"
+
+[[bin]]
+name = "sim"
+path = "src/main.rs"
+
+[dependencies]
+ad2028-core = { path = "../core" }
+ad2028-ai = { path = "../ai" }
+
+[lints]
+workspace = true

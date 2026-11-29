@@ -19,3 +19,20 @@ describe('i18n', () => {
     expect(createTranslator('en').t('info.elevation', { other: 1 })).toBe('{value} m');
   });
 });
+
+describe('plurals', () => {
+  it('picks the right ICU branch per locale', () => {
+    const en = createTranslator('en');
+    expect(en.t('build.turns', { turns: 1 })).toBe('1 turn');
+    expect(en.t('build.turns', { turns: 2 })).toBe('2 turns');
+    expect(en.t('turn.pending', { count: 0 })).toBe('0 orders queued');
+    const it = createTranslator('it');
+    expect(it.t('build.turns', { turns: 1 })).toBe('1 turno');
+    expect(it.t('build.turns', { turns: 3 })).toBe('3 turni');
+    expect(it.t('rival.goals', { count: 1 })).toBe('1 obiettivo su 4');
+  });
+
+  it('formats the number inside the branch with the locale', () => {
+    expect(createTranslator('en').t('build.turns', { turns: 1200 })).toBe('1,200 turns');
+  });
+});

@@ -2,7 +2,8 @@
  * Minimal i18n: flat `domain.thing.aspect` keys, `{name}` placeholders, `Intl` for numbers.
  * `locales/en.json` is the source of truth and defines the key type; the other locales must
  * have exactly the same keys and placeholders (`npm run check:locales`, wired into CI).
- * Plural forms are not needed yet; add ICU plural support when the first string requires it.
+ * Plurals use the ICU subset `{count, plural, one {# turn} other {# turns}}` (`#` is the formatted
+ * number), resolved with `Intl.PluralRules`; every locale must provide the categories it needs.
  */
 import en from '../../locales/en.json';
 import it from '../../locales/it.json';
@@ -39,6 +40,34 @@ export interface Translator {
   number(value: number): string;
 }
 
+const PLURAL = /\{(\w+),\s*plural,\s*((?:\w+\s*\{[^{}]*\}\s*)+)\}/g;
+const BRANCH = /(\w+)\s*\{([^{}]*)\}/g;
+
+/** Resolves `{n, plural, ...}` blocks and then simple `{name}` placeholders. */
+export function formatMessage(
+  template: string,
+  params: Params | undefined,
+  locale: Locale,
+  format: Intl.NumberFormat,
+): string {
+  if (params === undefined) return template;
+  const rules = new Intl.PluralRules(locale);
+  const withPlurals = template.replace(PLURAL, (whole, name: string, branches: string) => {
+    const value = params[name];
+    if (typeof value !== 'number') return whole;
+    const table = new Map<string, string>();
+    for (const m of branches.matchAll(BRANCH)) table.set(m[1] ?? '', m[2] ?? '');
+    const exact = table.get(`=${value}`);
+    const chosen = exact ?? table.get(rules.select(value)) ?? table.get('other') ?? '';
+    return chosen.replace(/#/g, format.format(value));
+  });
+  return withPlurals.replace(/\{(\w+)\}/g, (whole, name: string) => {
+    const value = params[name];
+    if (value === undefined) return whole;
+    return typeof value === 'number' ? format.format(value) : value;
+  });
+}
+
 export function createTranslator(locale: Locale): Translator {
   const messages: Record<string, string> = MESSAGES[locale];
   const fallback: Record<string, string> = MESSAGES[DEFAULT_LOCALE];
@@ -47,12 +76,7 @@ export function createTranslator(locale: Locale): Translator {
     locale,
     t(key, params) {
       const template = messages[key] ?? fallback[key] ?? key;
-      if (params === undefined) return template;
-      return template.replace(/\{(\w+)\}/g, (whole, name: string) => {
-        const value = params[name];
-        if (value === undefined) return whole;
-        return typeof value === 'number' ? format.format(value) : value;
-      });
+      return formatMessage(template, params, locale, format);
     },
     number: (value) => format.format(value),
   };

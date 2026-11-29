@@ -35,6 +35,8 @@ export type DepositKind = (typeof DepositKind)[keyof typeof DepositKind];
 export interface Tile {
   q: number;
   r: number;
+  /** False for hexes a player has never seen (fog of war); always true in the map preview. */
+  known: boolean;
   terrain: Terrain;
   light: Light;
   /** Metres relative to the mean plain. */
@@ -133,6 +135,7 @@ export function generateMap(seed: bigint, radius: number, players: number): MapD
       tiles.push({
         q: coords[2 * i] ?? 0,
         r: coords[2 * i + 1] ?? 0,
+        known: true,
         terrain: (bytes[4 * i] ?? 0) as Terrain,
         light: (bytes[4 * i + 1] ?? 0) as Light,
         elevation: elevations[i] ?? 0,

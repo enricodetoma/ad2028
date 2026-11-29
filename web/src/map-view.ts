@@ -3,10 +3,13 @@
  * canvas. Pointer events cover mouse, touch and pen; wheel and `+`/`-` keys zoom.
  */
 import type { MapData, Tile } from './core';
-import type { MapRenderer, ViewState } from './renderer';
+import { hexToWorld } from './hexmath';
+import type { MapRenderer, Overlay, ViewState } from './renderer';
 
 export interface MapViewOptions {
   onHover: (tile: Tile | null) => void;
+  /** A click or tap that was not a drag. */
+  onSelect?: (tile: Tile | null) => void;
 }
 
 export class MapViewController {
@@ -14,6 +17,7 @@ export class MapViewController {
   private view: ViewState = { cx: 0, cy: 0, scale: 10 };
   private fitScale = 10;
   private hover: Tile | null = null;
+  private overlay: Overlay | undefined;
   private drag: { x: number; y: number; moved: boolean } | undefined;
   private frame = 0;
   private readonly observer: ResizeObserver;
@@ -44,11 +48,36 @@ export class MapViewController {
     this.refit();
   }
 
+  /** Replaces the map data (e.g. a new turn) keeping the camera where it is. */
+  updateMap(map: MapData, overlay: Overlay | undefined): void {
+    this.map = map;
+    this.overlay = overlay;
+    this.schedule();
+  }
+
+  /** Changes only the overlay (selection, highlights, drafted orders). */
+  setOverlay(overlay: Overlay | undefined): void {
+    this.overlay = overlay;
+    this.schedule();
+  }
+
+  /** The hex under a viewport-relative point, e.g. for keyboard navigation hit-testing. */
+  tileAt(q: number, r: number): Tile | null {
+    return this.map?.tiles.find((t) => t.q === q && t.r === r) ?? null;
+  }
+
   /** Re-centres and zooms to show the whole map. */
   refit(): void {
     if (!this.map) return;
     this.view = this.renderer.fit(this.map);
     this.fitScale = this.view.scale;
+    this.schedule();
+  }
+
+  /** Centres the camera on a hex at `zoom` times the whole-map scale. */
+  centerOn(q: number, r: number, zoom: number): void {
+    const w = hexToWorld(q, r);
+    this.view = { cx: w.x, cy: w.y, scale: Math.min(90, this.fitScale * zoom) };
     this.schedule();
   }
 
@@ -101,6 +130,7 @@ export class MapViewController {
       this.renderer.draw({
         map: this.map,
         hover: this.hover ? { q: this.hover.q, r: this.hover.r } : null,
+        ...(this.overlay ? { overlay: this.overlay } : {}),
       });
     });
   }
@@ -142,7 +172,12 @@ export class MapViewController {
 
   private readonly onUp = (e: PointerEvent): void => {
     if (this.canvas.hasPointerCapture(e.pointerId)) this.canvas.releasePointerCapture(e.pointerId);
+    const wasClick = this.drag !== undefined && !this.drag.moved && e.type === 'pointerup';
     this.drag = undefined;
+    if (wasClick && this.map && this.options.onSelect) {
+      const { x, y } = this.local(e);
+      this.options.onSelect(this.renderer.pick(this.map, x, y));
+    }
   };
 
   private readonly onLeave = (): void => {

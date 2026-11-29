@@ -1,0 +1,101 @@
+/**
+ * Maps engine events to locale keys and parameters (`event.<type>` ↔ `EVENT_*` codes of the core,
+ * `reject.<key>` for refusal reasons). Pure so it can be tested without a DOM.
+ */
+import type { MessageKey, Params, Translator } from './i18n';
+import type { GameEvent } from './protocol';
+
+export interface EventContext {
+  tr: Translator;
+  /** The seat the log is shown to. */
+  viewer: number;
+}
+
+function who(ctx: EventContext, id: number): string {
+  return id === ctx.viewer ? ctx.tr.t('player.you') : ctx.tr.t('player.name', { n: id + 1 });
+}
+
+/** The localized one-line description of an event. */
+export function describeEvent(e: GameEvent, ctx: EventContext): string {
+  const { tr } = ctx;
+  switch (e.type) {
+    case 'order_rejected':
+      return tr.t('event.order_rejected', {
+        index: e.index + 1,
+        reason: tr.t(`reject.${e.reason}`),
+      });
+    case 'hex_contested':
+      return tr.t('event.hex_contested', { q: e.q, r: e.r });
+    case 'slot_contested':
+      return tr.t('event.slot_contested', { node: tr.t(`orbit.${e.node}.name`) });
+    case 'construction_started':
+    case 'construction_completed':
+    case 'structure_demolished':
+      return tr.t(`event.${e.type}`, {
+        player: who(ctx, e.player),
+        building: tr.t(`building.${e.kind}.name`),
+        q: e.q,
+        r: e.r,
+      });
+    case 'cargo_requested':
+      return tr.t('event.cargo_requested', { due: e.due });
+    case 'cargo_delivered':
+      return tr.t('event.cargo_delivered', { percent: `${Math.round(e.permille / 10)} %` });
+    case 'satellite_launched':
+      return tr.t('event.satellite_launched', {
+        player: who(ctx, e.player),
+        satellite: tr.t(`satellite.${e.kind}.name`),
+        node: tr.t(`orbit.${e.node}.name`),
+        arrival: e.arrival,
+      });
+    case 'satellite_arrived':
+      return tr.t('event.satellite_arrived', {
+        player: who(ctx, e.player),
+        satellite: tr.t(`satellite.${e.kind}.name`),
+        node: tr.t(`orbit.${e.node}.name`),
+      });
+    case 'life_support_shortage':
+      return tr.t('event.life_support_shortage', { resource: tr.t(`resource.${e.resource}`) });
+    case 'climate_threshold':
+      return tr.t('event.climate_threshold', { level: e.level });
+    case 'climate_eased':
+      return tr.t('event.climate_eased', { level: e.level });
+    case 'goal_completed':
+      return tr.t('event.goal_completed', {
+        player: who(ctx, e.player),
+        goal: tr.t(`goal.${e.goal}.name`),
+      });
+    case 'phase1_completed':
+      return tr.t('event.phase1_completed', { player: who(ctx, e.player) });
+    case 'martian_pioneer':
+      return tr.t('event.martian_pioneer', { player: who(ctx, e.player) });
+    case 'turn_advanced':
+      return tr.t('event.turn_advanced', { turn: e.turn });
+  }
+}
+
+/** Events worth showing in the log (the turn marker is shown as a heading instead). */
+export function isLogged(e: GameEvent): boolean {
+  return e.type !== 'turn_advanced';
+}
+
+/** Severity class for styling; never the only signal (the text always says what happened). */
+export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
+  switch (e.type) {
+    case 'order_rejected':
+    case 'hex_contested':
+    case 'slot_contested':
+    case 'life_support_shortage':
+    case 'climate_threshold':
+      return 'bad';
+    case 'goal_completed':
+    case 'phase1_completed':
+    case 'martian_pioneer':
+    case 'climate_eased':
+      return 'good';
+    default:
+      return 'info';
+  }
+}
+
+export type { MessageKey, Params };

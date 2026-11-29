@@ -29,6 +29,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Simulator smoke run
+        run: cargo run -p ad2028-sim --release -- --games 12 --players 4 --seed 42 --jobs 2 --format json
 
   web:
     runs-on: ubuntu-latest
@@ -73,6 +75,12 @@ jobs:
       - name: Build
         working-directory: web
         run: npm run build
+      - name: Install e2e dependencies
+        working-directory: tests/e2e
+        run: npm ci && npx playwright install --with-deps chromium
+      - name: End-to-end tests (Playwright)
+        working-directory: tests/e2e
+        run: npx playwright test --trace off
       - uses: actions/upload-artifact@v4
         with:
           name: web-dist

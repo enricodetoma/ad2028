@@ -20,54 +20,57 @@
           <h1 data-i18n="app.title"></h1>
           <p class="tagline" data-i18n="app.tagline"></p>
         </div>
-        <label class="lang">
-          <span data-i18n="lang.label"></span>
-          <select id="lang"></select>
-        </label>
+        <div class="toolbar">
+          <button type="button" id="btn-new" data-i18n="menu.new_game"></button>
+          <button
+            type="button"
+            id="btn-continue"
+            class="secondary"
+            data-i18n="menu.continue"
+          ></button>
+          <button type="button" id="btn-save" class="secondary" data-i18n="menu.save"></button>
+          <button type="button" id="btn-export" class="secondary" data-i18n="menu.export"></button>
+          <button type="button" id="btn-import" class="secondary" data-i18n="menu.import"></button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden />
+          <label class="lang">
+            <span data-i18n="lang.label"></span>
+            <select id="lang"></select>
+          </label>
+        </div>
       </header>
 
       <p class="status" data-i18n="app.status"></p>
+      <p id="banner" class="banner" role="alert" hidden></p>
+      <p id="victory" class="banner ok" role="status" hidden></p>
 
       <main class="layout">
-        <div id="map" class="map" role="img" data-i18n-aria-label="map.canvas_label"></div>
+        <div class="map-col">
+          <div
+            id="map"
+            class="map"
+            tabindex="0"
+            role="application"
+            data-i18n-aria-label="map.canvas_label"
+          ></div>
+          <div class="actionbar">
+            <strong id="turn-label"></strong>
+            <span id="pending" class="muted"></span>
+            <span class="spacer"></span>
+            <button type="button" id="clear-orders" class="secondary"></button>
+            <button type="button" id="end-turn"></button>
+          </div>
+        </div>
 
         <aside class="side">
-          <section class="panel">
-            <h2 data-i18n="controls.title"></h2>
-            <form id="controls" novalidate>
-              <label>
-                <span data-i18n="controls.seed"></span>
-                <input id="seed" inputmode="numeric" autocomplete="off" />
-              </label>
-              <label>
-                <span data-i18n="controls.players"></span>
-                <input id="players" type="number" min="1" max="8" />
-              </label>
-              <label>
-                <span data-i18n="controls.radius"></span>
-                <input id="radius" type="number" min="10" max="60" />
-              </label>
-              <div class="buttons">
-                <button type="submit" data-i18n="controls.generate"></button>
-                <button
-                  type="button"
-                  id="random"
-                  class="secondary"
-                  data-i18n="controls.random_seed"
-                ></button>
-              </div>
-            </form>
-            <p id="error" class="error" role="alert" hidden></p>
-            <p class="muted" data-i18n="controls.hint"></p>
-            <p class="muted" id="summary"></p>
-            <p class="muted mono" id="hash"></p>
-          </section>
-
-          <section class="panel" aria-live="polite">
-            <h2 data-i18n="info.title"></h2>
-            <div id="info"></div>
-          </section>
-
+          <section class="panel" id="panel-colony"></section>
+          <section class="panel" id="panel-goals"></section>
+          <section class="panel" id="panel-rivals"></section>
+          <section class="panel" id="panel-climate"></section>
+          <section class="panel" id="panel-build"></section>
+          <section class="panel" id="panel-hex" aria-live="polite"></section>
+          <section class="panel" id="panel-orbit"></section>
+          <section class="panel" id="panel-orders"></section>
+          <section class="panel" id="panel-log"></section>
           <section class="panel">
             <h2 data-i18n="legend.title"></h2>
             <ul id="legend" class="legend"></ul>
@@ -80,6 +83,55 @@
         <span data-i18n="footer.license"></span>
       </footer>
     </div>
+
+    <dialog id="new-game-dialog" aria-labelledby="new-game-title">
+      <form id="new-game-form" method="dialog" novalidate>
+        <h2 id="new-game-title" data-i18n="newgame.title"></h2>
+        <label>
+          <span data-i18n="newgame.seed"></span>
+          <input id="ng-seed" inputmode="numeric" autocomplete="off" />
+        </label>
+        <button
+          type="button"
+          id="ng-random"
+          class="secondary"
+          data-i18n="newgame.random_seed"
+        ></button>
+        <label>
+          <span data-i18n="newgame.opponents"></span>
+          <input id="ng-opponents" type="number" min="1" max="7" />
+        </label>
+        <label>
+          <span data-i18n="newgame.difficulty"></span>
+          <select id="ng-difficulty"></select>
+        </label>
+        <label>
+          <span data-i18n="newgame.superpower"></span>
+          <select id="ng-superpower"></select>
+        </label>
+        <label>
+          <span data-i18n="newgame.radius"></span>
+          <input id="ng-radius" type="number" min="10" max="60" />
+        </label>
+        <p id="ng-error" class="error" role="alert" hidden></p>
+        <div class="buttons">
+          <button type="submit" id="ng-start" data-i18n="newgame.start"></button>
+          <button
+            type="button"
+            id="ng-cancel"
+            class="secondary"
+            data-i18n="newgame.cancel"
+          ></button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="orbit-dialog" aria-labelledby="orbit-title">
+      <h2 id="orbit-title" data-i18n="orbit.view_label"></h2>
+      <div id="orbit-canvas" class="orbit-canvas"></div>
+      <p id="orbit-note" class="muted" role="status"></p>
+      <button type="button" id="orbit-close" data-i18n="orbit.view_close"></button>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

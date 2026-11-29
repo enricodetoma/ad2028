@@ -234,6 +234,13 @@ fn view_to_json(v: &PlayerView) -> Value {
         "visible": visible,
         "own": {
             "superpower": own.superpower.key(),
+            "perks": {
+                "build_cost_permille": own.superpower.build_cost_permille(),
+                "launch_cost_permille": own.superpower.launch_cost_permille(),
+                "cargo_cost_permille": own.superpower.cargo_cost_permille(),
+                "build_turns_bonus": own.superpower.build_turns_bonus(),
+                "solar_permille": own.superpower.solar_permille(),
+            },
             "stock": stock_json(&own.stock),
             "phase": own.phase.key(),
             "goals": {
@@ -464,6 +471,35 @@ impl GameHandle {
         .to_string())
     }
 
+    /// Hexes where `kind` could be placed right now from this seat's point of view: on a known tile, in
+    /// build range of an own structure, free, and allowed by the placement table. Costs are not
+    /// checked. Built from the `PlayerView` only, so it reveals nothing hidden.
+    fn valid_sites_for(&self, player: u8, kind: &str) -> Result<Vec<i32>, Code> {
+        let kind = find_key(&buildings::ALL, kind, |k| k.key()).ok_or("game.bad_orders")?;
+        if !buildings::is_orderable(kind) {
+            return Ok(Vec::new());
+        }
+        let view =
+            PlayerView::of(self.game.state(), PlayerId(player)).ok_or("game.unknown_player")?;
+        let occupied: std::collections::BTreeSet<HexCoord> =
+            view.structures.iter().map(|s| s.coord).collect();
+        let mut out = Vec::new();
+        for c in view.coords() {
+            let free = !occupied.contains(&c);
+            let ok = view
+                .tile_at(c)
+                .is_some_and(|t| buildings::allowed_on(kind, t));
+            let near = view
+                .structures
+                .iter()
+                .any(|s| s.owner == view.viewer && s.coord.distance(c) <= rules::BUILD_MAX_RANGE);
+            if free && ok && near {
+                out.extend([c.q, c.r]);
+            }
+        }
+        Ok(out)
+    }
+
     fn load_session(text: &str) -> Result<GameHandle, Code> {
         let v: Value = serde_json::from_str(text).map_err(|_| "save.bad_format")?;
         if v.get("protocol_version").and_then(Value::as_u64) != Some(u64::from(PROTOCOL_VERSION)) {
@@ -541,6 +577,11 @@ impl GameHandle {
         self.submit_orders(player, orders).map_err(js)
     }
 
+    /// Flat `[q0, r0, q1, r1, ...]` of the hexes where `kind` (a building key) may be placed now.
+    pub fn valid_sites(&self, player: u8, kind: &str) -> Result<Vec<i32>, JsValue> {
+        self.valid_sites_for(player, kind).map_err(js)
+    }
+
     /// Fills AI seats, resolves the turn and returns a `turn_resolved` message holding, per human
     /// seat, only the events that seat may see.
     pub fn resolve(&mut self) -> Result<String, JsValue> {
@@ -593,6 +634,7 @@ mod tests {
         // Fog of war: only own structures at the start.
         let structures = v["structures"].as_array().expect("structures");
         assert!(structures.iter().all(|s| s["owner"] == 0));
+        assert_eq!(v["own"]["perks"]["build_cost_permille"], 1000);
         assert!(g.view_json(9).is_err());
     }
 
@@ -684,6 +726,47 @@ mod tests {
         assert_eq!(a.game.state().state_hash(), b.game.state().state_hash());
     }
 
+    /// Acceptance (stage 2.17 at engine level): a *human* seat that only talks through the JSON API
+    /// (the same path the UI uses) completes all four goals against AI opponents and unlocks Mars.
+    /// The orders are produced by the AI from the seat's own view, serialised and submitted as JSON.
+    #[test]
+    fn a_human_seat_can_complete_every_goal_through_the_json_api() {
+        let mut g = GameHandle::create(
+            r#"{"seed":"2028","radius":24,"players":3,"seats":["human","normal","normal"]}"#,
+        )
+        .expect("game");
+        let params = AiParams::normal(5);
+        let mut finished = None;
+        for _ in 0..300 {
+            let view = PlayerView::of(g.game.state(), PlayerId(0)).expect("view");
+            let orders: Vec<Value> = decide(&view, &params).iter().map(order_to_json).collect();
+            g.submit_orders(0, &Value::Array(orders).to_string())
+                .expect("submit");
+            let msg = json_of(&g.resolve_turn().expect("resolve"));
+            let mine = msg["events"]["0"].as_array().expect("events");
+            if mine
+                .iter()
+                .any(|e| e["type"] == "phase1_completed" && e["player"] == 0)
+            {
+                finished = Some(msg["resolved"].as_u64().expect("turn"));
+                break;
+            }
+        }
+        let turn = finished.expect("the human seat completes phase 1");
+        assert!(turn < 300);
+        let v = json_of(&g.view_json(0).expect("view"));
+        assert_eq!(v["own"]["phase"], "phase1_complete");
+        for goal in [
+            "closed_loop",
+            "mass_driver",
+            "solar_shield",
+            "cislunar_shipyard",
+        ] {
+            assert!(v["own"]["goals"]["done"][goal].is_u64(), "{goal} done");
+        }
+        assert!(!v["pioneers"].as_array().expect("pioneers").is_empty());
+    }
+
     #[test]
     fn load_reports_keyed_errors() {
         let code = |t: &str| GameHandle::load_session(t).err();
@@ -717,6 +800,39 @@ mod tests {
         assert_eq!(
             code(r#"{"seed":"1","players":9,"radius":40}"#),
             Some("game.too_many_players")
+        );
+    }
+
+    #[test]
+    fn valid_sites_match_the_core_rules_and_stay_in_range() {
+        let g = handle();
+        let flat = g.valid_sites_for(0, "habitat").expect("sites");
+        assert!(!flat.is_empty() && flat.len() % 2 == 0);
+        let base = g.game.state().map().starts()[0].coord;
+        let state = g.game.state();
+        for pair in flat.chunks(2) {
+            let c = HexCoord::new(pair[0], pair[1]);
+            assert!(c.distance(base) <= rules::BUILD_MAX_RANGE);
+            assert!(!state.structures().contains_key(&c));
+            assert!(state
+                .map()
+                .get(c)
+                .is_some_and(|t| buildings::allowed_on(ad2028_core::StructureKind::Habitat, t)));
+        }
+        // Deposits are only offered where they exist.
+        let ice = g.valid_sites_for(0, "ice_miner").expect("ice");
+        for pair in ice.chunks(2) {
+            let t = state
+                .map()
+                .get(HexCoord::new(pair[0], pair[1]))
+                .expect("tile");
+            assert!(t.deposit.is_some());
+        }
+        assert!(g.valid_sites_for(0, "base").expect("base").is_empty());
+        assert_eq!(g.valid_sites_for(0, "nope").err(), Some("game.bad_orders"));
+        assert_eq!(
+            g.valid_sites_for(9, "habitat").err(),
+            Some("game.unknown_player")
         );
     }
 

@@ -102,11 +102,10 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 - **Online gaps:** (teams are assigned in the host's lobby; map pings reach teammates only, 1 per second) no manual save hand-off, the AI never proposes treaties or declares war, and
   `AGENTS.md` §4.3's "never replay previously sent orders" is honoured (a returning guest only gets a fresh view).
 - **Not implemented:** He-3 sink, illustrated art (the game draws original vector shapes and icons), Mars beyond the first slice (`Order::LaunchColonyShip` then `Order::BuildMars` on the Mars layer: colony at arrival, `MARS_BUILDABLE` kinds at ×1.5 cost and +1 build turn, the `MarsFootholdEstablished` goal; still missing: dust storms and a Mars climate, Mars-only resources, Mars scenarios, Mars balance; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
-- **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). **Workflow (owner's rule, 2026-11-29): commit and push directly to `main`; no feature branches,
-  no pull requests** (§10). If a cloud session's own instructions name a different branch, follow the session and tell the owner (this session worked on `ccr-ecc812c1-1bmv7z`).
+- **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). Work on the branch the session names; changes reach `main` through a pull request (§10).
 
 **Recommended next actions (pick with the owner):**
-1. **Owner:** (the CSP is verified locally, see above) deploy the relay (`docs/deploy.md`), open the site, play a full game alone and online, confirm the CSP and worker setup in production, and decide the contribution workflow (§10 versus `CONTRIBUTING.md`).
+1. **Owner:** open the site, play a full game alone and online through the deployed relay, confirm the CSP and worker setup in production, and decide the workflow for outside contributors (step 5.2; `CONTRIBUTING.md` has the proposal).
 2. Human playtests, then a balance pass (`docs/balance/`); decide whether to commission illustrated art and recorded music (`docs/art/style.md`).
 3. Mars: a Mars-specific generator, climate and resources, AI support and balance on top of the first playable slice (`docs/extending.md`, `docs/phase-2-design.md`).
 
@@ -279,7 +278,7 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 - **Rust:** `cargo fmt`, `cargo clippy -- -D warnings`. Prefer small modules, explicit types for ids (`PlayerId`, `HexCoord`, `BuildingId`), no `unwrap()` in non-test code (return `Result`/error codes).
 - **TypeScript:** ESLint + Prettier, no `any`, wrap the WASM API in a typed module; UI never reaches into raw WASM memory.
 - **Commits:** Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `test:`, `refactor:`); one logical change per commit.
-- **Git workflow:** commit and push **directly to `main`**; no feature branches and no pull requests (§10). Keep commits small, each with its tests; don't mix refactors with behavior changes.
+- **Git workflow:** work on a branch; changes reach `main` through a pull request (§10). Keep commits small, each with its tests; don't mix refactors with behavior changes.
 - **Tests required for:** every rule in the core, every completion goal, command conflict resolution, serialization round-trips, determinism golden hash, locale key parity.
 - **Docs:** significant decisions go in `docs/adr/NNNN-title.md`.
 - Core lints (workspace `Cargo.toml`): `unsafe_code` forbidden; `float_arithmetic`, `unwrap_used`, `expect_used`, `panic` denied (relaxed only under `cfg(test)`). Release builds keep `overflow-checks = true`.
@@ -489,7 +488,8 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Hosting: the domain **ad2028.com** is registered on Cloudflare. The site is served by Workers Static Assets (the owner enabled Workers; Pages is not used), deployed from GitHub Actions on push to `main`. Cloudflare tokens/IDs only as GitHub secrets. |
 | 2026-11-29 | WASM toolchain: plain `cargo` + pinned `wasm-bindgen-cli` (0.2.100) instead of wasm-pack; the generated glue in `web/src/wasm` is never committed. `crates/wasm` is exempt from the workspace `unsafe_code = "forbid"` lint (macro expansion); all rules stay in `crates/core`. |
 | 2026-11-29 | Client stack: vanilla TypeScript + Vite, no UI framework for now. i18n is a small in-repo module (flat keys, `{name}` placeholders) rather than a library; revisit when plural/select formatting is needed. |
-| 2026-11-29 | Git workflow: the owner wants agents to **push directly to `main`, without branches or pull requests**. Consequence to keep in mind: there is no review gate, and every push to `main` runs CI and, if it passes, deploys to https://ad2028.com. So run the full baseline (§0) before every push. |
+| 2026-11-29 | Git workflow, first version: agents push directly to `main`, without branches or pull requests. **Superseded the same day** (next row). |
+| 2026-11-29 | The directive to push directly to `main` was **removed**. Agents work on a branch and changes reach `main` through a pull request. A merge to `main` still runs CI and, if it passes, deploys to https://ad2028.com, so run the full baseline (§0) before opening the PR. |
 | _open_ | Revisit renderer if (a) smooth surface→orbit zoom becomes a design goal (move everything to Three.js), or (b) profiling shows Canvas 2D is a bottleneck on large maps. |
 | 2026-11-29 | Content data: Rust `const` tables in `crates/core` (as Legatum does), not RON/JSON/TOML files. JSON only for scenarios and AI params. Revisit only if community modding becomes a goal. |
 | 2026-11-29 | Sync model: host-authoritative with **per-seat filtered `PlayerView` + `VisibleEvent`s** per turn (as Legatum). Guests never run the core; no snapshot or command-log replication. Reconnect via seat token + fresh view. Host saves `GameState` JSON in IndexedDB with `save_version`. |
@@ -516,8 +516,8 @@ Record decisions here (or link an ADR). Add the date.
 
 ## 10. Agent working agreements
 
-- **Push directly to `main`** (`git push origin main`): no feature branches, no pull requests. Rebase on `origin/main` before pushing; never force-push.
-  Because pushes to `main` deploy the site, run the baseline checks from §0 first and push only when they pass.
+- **Do not push to `main`.** Work on a branch; changes reach `main` through a pull request. Never force-push.
+  Because a merge to `main` deploys the site, run the baseline checks from §0 first and open the pull request only when they pass.
 - Plan briefly, then implement; run the relevant checks from §6 before finishing and report honestly what passed or failed.
 - Prefer minimal diffs that match existing patterns. Don't refactor unrelated code.
 - If a requirement conflicts with §4 (determinism, i18n, security), stop and flag it instead of working around it.

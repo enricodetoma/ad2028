@@ -64,6 +64,13 @@ pub enum Order {
         /// Satellite id.
         satellite: u32,
     },
+    /// Build on the Mars layer (needs a Mars colony; costs more and takes one turn longer than on the Moon).
+    BuildMars {
+        /// What to build (`MARS_BUILDABLE`).
+        kind: StructureKind,
+        /// Target hex on the Mars surface.
+        coord: HexCoord,
+    },
     /// Launch the colony ship to Mars (Phase 2 entry stub): needs Phase 1 complete, the Martian Pioneer
     /// flag and an operational Shipyard.
     LaunchColonyShip,
@@ -80,7 +87,9 @@ impl Order {
     /// The phase this order resolves in.
     pub const fn phase(&self) -> OrderPhase {
         match self {
-            Order::Build { .. } | Order::Demolish { .. } => OrderPhase::Construction,
+            Order::Build { .. } | Order::BuildMars { .. } | Order::Demolish { .. } => {
+                OrderPhase::Construction
+            }
             Order::RequestCargo | Order::Launch { .. } | Order::LaunchColonyShip => {
                 OrderPhase::Logistics
             }

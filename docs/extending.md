@@ -14,17 +14,18 @@
 
 ## Not ready (honest list)
 
-- **Only the seams exist, not the content.** `LayerId { Moon, Orbit, Mars }` exists (`crates/core/src/layer.rs`). The Mars surface is generated deterministically from the game seed
-  (independent stream, the Moon's golden map hash is unchanged) with the _lunar_ generator, so it looks lunar; each player gets a colony site; `PlayerView.mars` carries it after the
-  player's ship arrives and the UI can switch the map to it. Structures are still keyed by lunar coordinates only: building on Mars needs structures keyed by `(layer, coord)`, a Mars-specific
-  generator (dust storms, subsurface ice, CO₂) and rules.
-- **A Phase 2 entry stub exists, nothing more.** `PlayerPhase::Phase2` and `Order::LaunchColonyShip` (needs Phase 1 complete, the Martian Pioneer flag, an operational
-  Shipyard and `MARS_SHIP_COST`) put the player on a six-turn transit that ends in a `MarsArrived` event. It proves that a phase transition is just an order plus a table; there is no Mars map,
-  no Mars goals and the AI never uses it. The UI offers a preview button only to pioneers, and once the ship arrives a layer switch shows the Mars surface with colonies (nothing can be built there).
+- **A first playable Mars slice exists.** `LayerId { Moon, Orbit, Mars }` (`crates/core/src/layer.rs`). The Mars surface is generated deterministically from the game seed
+  (independent stream, the Moon's golden map hash is unchanged) with the _lunar_ generator, so it still looks lunar; each player gets a colony site. `GameState` keeps
+  `mars_structures` beside the lunar `structures`; `PlayerView.mars` carries tiles, colonies and structures once the player's ship has arrived.
+- **Phase 2 rules (`RULES_VERSION` 6).** `Order::LaunchColonyShip` (Phase 1 complete, Martian Pioneer flag, operational Shipyard, `MARS_SHIP_COST`) starts a six-turn transit ending in
+  `MarsArrived`, which founds the colony. `Order::BuildMars { kind, coord }` builds one of `MARS_BUILDABLE` (Outpost, Habitat, Solar Array, Ice Miner, Greenhouse, Regolith Mine) within 3 hexes of
+  the colony or an own Mars structure, at `MARS_COST_PERMILLE` (×1.5) and one extra construction turn; contests are resolved per layer. The Phase 2 goal is a foothold: a solar array, an ice miner
+  and a greenhouse operational, with no life-support shortage, for `MARS_FOOTHOLD_TURNS` turns (`MarsFootholdEstablished`). Saves use tokens `M` and `X<kind>,<q>,<r>`.
+- **Still missing:** a Mars-specific generator (dust storms, subsurface ice, CO₂), Mars-only resources and goals beyond the foothold, an AI that goes to Mars, Mars scenarios and balance.
 - Resources and buildings are global enums; per-layer availability is not modelled.
 
 ## Suggested first steps for Phase 2
 
-1. Key `structures` by `(layer, coord)` behind the existing API, keeping every golden hash unchanged for the Moon.
-2. Write a Mars generator and the first Mars rules and goals (`docs/phase-2-design.md`).
+1. Write a Mars-specific generator and climate (dust storms, ice, CO₂) in place of the lunar generator reuse.
+2. Add Mars goals beyond the foothold and teach the AI to go to Mars (`docs/phase-2-design.md`).
 3. Write `docs/phase-2-design.md` decisions into tables and a second scenario, then reuse the simulator to balance the transit.

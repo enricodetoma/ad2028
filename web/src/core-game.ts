@@ -89,8 +89,12 @@ export class Engine {
     guard(() => this.handle.submit(player, JSON.stringify(orders)));
   }
 
-  validSites(player: number, kind: string): [number, number][] {
-    const flat = guard(() => this.handle.valid_sites(player, kind));
+  validSites(player: number, kind: string, layer?: 'mars'): [number, number][] {
+    const flat = guard(() =>
+      layer === 'mars'
+        ? this.handle.valid_sites_mars(player, kind)
+        : this.handle.valid_sites(player, kind),
+    );
     const out: [number, number][] = [];
     for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i] ?? 0, flat[i + 1] ?? 0]);
     return out;

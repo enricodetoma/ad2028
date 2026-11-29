@@ -207,6 +207,29 @@ pub enum Event {
         /// Amount.
         amount: i64,
     },
+    /// Construction began on the Mars layer.
+    MarsConstructionStarted {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where on Mars.
+        coord: HexCoord,
+    },
+    /// Construction finished on the Mars layer.
+    MarsConstructionCompleted {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where on Mars.
+        coord: HexCoord,
+    },
+    /// A colony kept its solar array, ice miner and greenhouse working long enough: the Phase 2 goal.
+    MarsFootholdEstablished {
+        /// Who.
+        player: PlayerId,
+    },
     /// A colony ship left for Mars.
     MarsTransitStarted {
         /// Who.
@@ -272,6 +295,11 @@ enum Accepted {
     ColonyShip {
         cost: Stock,
     },
+    BuildMars {
+        kind: StructureKind,
+        coord: HexCoord,
+        cost: Stock,
+    },
     Propose {
         to: PlayerId,
         kind: TreatyKind,
@@ -303,6 +331,7 @@ struct Pending {
 struct Running {
     stock: Stock,
     targeted: BTreeSet<HexCoord>,
+    targeted_mars: BTreeSet<HexCoord>,
     demolished: BTreeSet<HexCoord>,
     sabotaged: BTreeSet<u32>,
     cargo_pending: usize,
@@ -362,6 +391,7 @@ pub fn resolve_turn(
                 Running {
                     stock: p.stock,
                     targeted: BTreeSet::new(),
+                    targeted_mars: BTreeSet::new(),
                     demolished: BTreeSet::new(),
                     sabotaged: BTreeSet::new(),
                     cargo_pending: p.cargo_due.len(),
@@ -404,13 +434,16 @@ pub fn resolve_turn(
 
     // 3a. Hex conflicts: the contender whose nearest own structure is closest wins; ties are
     // broken with the game PRNG (contenders sorted by player id first, so arrival order is irrelevant).
-    let mut by_coord: BTreeMap<HexCoord, Vec<usize>> = BTreeMap::new();
+    // Contests are per layer: the same coordinate on the Moon and on Mars are different hexes.
+    let mut by_coord: BTreeMap<(bool, HexCoord), Vec<usize>> = BTreeMap::new();
     for (i, p) in pending.iter().enumerate() {
-        if let Accepted::Build { coord, .. } = p.what {
-            by_coord.entry(coord).or_default().push(i);
+        match p.what {
+            Accepted::Build { coord, .. } => by_coord.entry((false, coord)).or_default().push(i),
+            Accepted::BuildMars { coord, .. } => by_coord.entry((true, coord)).or_default().push(i),
+            _ => {}
         }
     }
-    for (coord, idxs) in by_coord {
+    for ((on_mars, coord), idxs) in by_coord {
         let mut players: Vec<PlayerId> = idxs
             .iter()
             .filter_map(|i| pending.get(*i).map(|p| p.player))
@@ -423,13 +456,24 @@ pub fn resolve_turn(
         let keyed: Vec<(u32, PlayerId)> = players
             .iter()
             .map(|pl| {
-                let d = state
-                    .structures
-                    .values()
-                    .filter(|s| s.owner == *pl)
-                    .map(|s| s.coord.distance(coord))
-                    .min()
-                    .unwrap_or(u32::MAX);
+                let d = if on_mars {
+                    state
+                        .mars_structures
+                        .values()
+                        .filter(|s| s.owner == *pl)
+                        .map(|s| s.coord)
+                        .chain(state.mars_colonies.get(pl).copied())
+                        .map(|c| c.distance(coord))
+                        .min()
+                } else {
+                    state
+                        .structures
+                        .values()
+                        .filter(|s| s.owner == *pl)
+                        .map(|s| s.coord.distance(coord))
+                        .min()
+                }
+                .unwrap_or(u32::MAX);
                 (d, *pl)
             })
             .collect();
@@ -706,6 +750,47 @@ fn validate(
                 cost,
             })
         }
+        Order::BuildMars { kind, coord } => {
+            if !buildings::MARS_BUILDABLE.contains(&kind) {
+                return Err(RejectReason::NotOrderable);
+            }
+            let colony = state
+                .mars_colonies
+                .get(&player)
+                .ok_or(RejectReason::NotReady)?;
+            let map = state.mars.as_ref().ok_or(RejectReason::NotReady)?;
+            let tile = map.get(coord).ok_or(RejectReason::OffMap)?;
+            if !buildings::allowed_on(kind, tile) {
+                return Err(
+                    if !tile.terrain.is_buildable() && kind != StructureKind::IceMiner {
+                        RejectReason::NotBuildable
+                    } else {
+                        RejectReason::NotAllowedHere
+                    },
+                );
+            }
+            if state.mars_structures.contains_key(&coord)
+                || state.mars_colonies.values().any(|c| *c == coord)
+            {
+                return Err(RejectReason::Occupied);
+            }
+            if run.targeted_mars.contains(&coord) {
+                return Err(RejectReason::DuplicateTarget);
+            }
+            let in_range = colony.distance(coord) <= rules::BUILD_MAX_RANGE
+                || state.mars_structures.values().any(|s| {
+                    s.owner == player && s.coord.distance(coord) <= rules::BUILD_MAX_RANGE
+                });
+            if !in_range {
+                return Err(RejectReason::OutOfRange);
+            }
+            let cost = buildings::cost(kind)
+                .scaled_permille(superpower.map_or(1000, |s| s.build_cost_permille()))
+                .scaled_permille(rules::MARS_COST_PERMILLE);
+            run.stock = pay(&run.stock, &cost)?;
+            run.targeted_mars.insert(coord);
+            Ok(Accepted::BuildMars { kind, coord, cost })
+        }
         Order::LaunchColonyShip => {
             let me = state.player(player).ok_or(RejectReason::NotYours)?;
             if me.phase != crate::goals::PlayerPhase::Phase1Complete
@@ -867,6 +952,7 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
         | Accepted::Launch { cost, .. }
         | Accepted::Sabotage { cost, .. }
         | Accepted::ColonyShip { cost }
+        | Accepted::BuildMars { cost, .. }
         | Accepted::Gift { cost, .. } => charge(&cost),
         Accepted::Demolish { .. }
         | Accepted::Propose { .. }
@@ -946,6 +1032,24 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 kind,
                 node,
                 arrival,
+            });
+        }
+        Accepted::BuildMars { kind, coord, .. } => {
+            let base = buildings::build_turns(kind);
+            let turns = base.saturating_sub(bonus).max(1).saturating_add(1);
+            state.mars_structures.insert(
+                coord,
+                Structure {
+                    kind,
+                    owner: p.player,
+                    coord,
+                    build_left: turns,
+                },
+            );
+            applied.push(Event::MarsConstructionStarted {
+                player: p.player,
+                kind,
+                coord,
             });
         }
         Accepted::ColonyShip { .. } => {

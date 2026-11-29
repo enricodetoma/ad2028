@@ -391,7 +391,13 @@
   "layer.moon": "la Luna",
   "layer.mars": "Marte",
   "layer.show": "Mostra {layer}",
-  "layer.mars_hint": "Marte è un'anteprima: la superficie e la tua colonia esistono, ma per ora non si può costruire.",
+  "layer.mars_hint": "Marte: qui si costruisce con un menu ridotto, a 1,5 volte il prezzo e con un turno in più. Le risorse sono condivise con la Luna.",
   "info.colony": "Colonia di {owner}",
-  "settings.music": "Musica ambient"
+  "settings.music": "Musica ambient",
+  "event.mars_construction_started": "{player} ha iniziato a costruire {building} su Marte in {q}, {r}.",
+  "event.mars_construction_completed": "{player} ha completato {building} su Marte in {q}, {r}.",
+  "event.mars_foothold_established": "{player} ha stabilito un avamposto su Marte!",
+  "draft.build_mars": "Costruisci {building} su Marte in {q}, {r}",
+  "goal.mars_foothold.name": "Avamposto su Marte",
+  "goal.mars_foothold.desc": "Mantieni attivi su Marte pannelli solari, un estrattore di ghiaccio e una serra per più turni senza carenze."
 }

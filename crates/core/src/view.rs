@@ -41,6 +41,10 @@ pub struct OwnView {
     pub in_shortage: bool,
     /// Active shade contributed last turn.
     pub shade: i64,
+    /// Consecutive turns the Mars foothold conditions held.
+    pub mars_streak: u8,
+    /// Turn the Mars foothold (the Phase 2 goal) was established.
+    pub mars_foothold: Option<u32>,
     /// Shade needed from each player this turn.
     pub quota: i64,
     /// Share of the quota in permille.
@@ -82,6 +86,8 @@ pub struct MarsView {
     pub tiles: Vec<Tile>,
     /// Every colony founded so far (public).
     pub colonies: Vec<(PlayerId, HexCoord)>,
+    /// Every structure on Mars (public, like the colonies).
+    pub structures: Vec<Structure>,
 }
 
 /// One seat's filtered view of the game.
@@ -187,6 +193,8 @@ impl PlayerView {
                 last_net: me.last_net,
                 in_shortage: me.in_shortage,
                 shade: me.shade,
+                mars_streak: me.mars_streak,
+                mars_foothold: me.mars_foothold,
                 quota: quota(state.turn, n),
                 share_permille: shadow_share_permille(state.turn, n, me.shade),
             },
@@ -231,6 +239,7 @@ impl PlayerView {
                     radius: m.radius(),
                     tiles: m.tiles().to_vec(),
                     colonies: state.mars_colonies.iter().map(|(p, c)| (*p, *c)).collect(),
+                    structures: state.mars_structures.values().copied().collect(),
                 }),
         })
     }
@@ -320,6 +329,9 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::Phase1Completed { .. }
             | Event::MartianPioneer { .. }
             | Event::MarsTransitStarted { .. }
+            | Event::MarsConstructionStarted { .. }
+            | Event::MarsConstructionCompleted { .. }
+            | Event::MarsFootholdEstablished { .. }
             | Event::MarsArrived { .. }
             | Event::TurnAdvanced { .. } => true,
         })

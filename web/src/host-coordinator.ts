@@ -298,10 +298,12 @@ export class HostCoordinator {
             type: 'sites',
             protocol_version: PROTOCOL_VERSION,
             kind: msg.kind,
+            ...(msg.layer ? { layer: msg.layer } : {}),
             sites: await call<[number, number][]>(this.o.transport, {
               op: 'valid_sites',
               player: seat,
               kind: msg.kind,
+              ...(msg.layer ? { layer: msg.layer } : {}),
             }),
           });
           return;
@@ -367,8 +369,13 @@ export class HostCoordinator {
     return this.view(0);
   }
 
-  async hostSites(kind: string): Promise<[number, number][]> {
-    return call(this.o.transport, { op: 'valid_sites', player: 0, kind });
+  async hostSites(kind: string, layer?: 'mars'): Promise<[number, number][]> {
+    return call(this.o.transport, {
+      op: 'valid_sites',
+      player: 0,
+      kind,
+      ...(layer ? { layer } : {}),
+    });
   }
 
   hostRules(): RulesMsg | undefined {

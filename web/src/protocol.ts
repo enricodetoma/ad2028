@@ -113,6 +113,7 @@ export type Order =
   | { type: 'demolish'; q: number; r: number }
   | { type: 'request_cargo' }
   | { type: 'launch_colony_ship' }
+  | { type: 'build_mars'; kind: BuildingKey; q: number; r: number }
   | { type: 'launch'; kind: SatelliteKey; to: NodeKey }
   | { type: 'propose_treaty'; to: number; kind: TreatyKey }
   | { type: 'accept_treaty'; from: number }
@@ -190,6 +191,7 @@ export interface PlayerViewMsg {
     last_net: Stock;
     in_shortage: boolean;
     shade: number;
+    mars_foothold: { streak: number; done: number | null };
     quota: number;
     share_permille: number;
   };
@@ -210,6 +212,7 @@ export interface MarsLayerMsg {
   /** Five numbers per tile, like `PlayerViewMsg.tiles` (the stub layer has no fog). */
   tiles: number[];
   colonies: { owner: number; q: number; r: number }[];
+  structures: StructureMsg[];
 }
 
 export type GameEvent =
@@ -243,6 +246,9 @@ export type GameEvent =
   | { type: 'gift_sent'; from: number; to: number; amount: number }
   | { type: 'mars_transit_started'; player: number; arrival: number }
   | { type: 'mars_arrived'; player: number }
+  | { type: 'mars_construction_started'; player: number; kind: BuildingKey; q: number; r: number }
+  | { type: 'mars_construction_completed'; player: number; kind: BuildingKey; q: number; r: number }
+  | { type: 'mars_foothold_established'; player: number }
   | { type: 'turn_advanced'; turn: number };
 
 export interface TurnResolvedMsg {
@@ -273,6 +279,9 @@ export interface RulesMsg {
   build_max_range: number;
   vision_radius: number;
   sabotage_cost: Stock;
+  mars_buildable: BuildingKey[];
+  mars_cost_permille: number;
+  mars_foothold_turns: number;
   max_gift: number;
   proposal_ttl: number;
   cargo_cost: Stock;

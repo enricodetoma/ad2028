@@ -148,9 +148,36 @@ pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
                     && matches!(s.node, OrbitalNode::LunarOrbit | OrbitalNode::L2)
             })
             .count();
+        let has_foothold = [
+            StructureKind::SolarArray,
+            StructureKind::IceMiner,
+            StructureKind::Greenhouse,
+        ]
+        .iter()
+        .all(|k| {
+            state
+                .mars_structures
+                .values()
+                .any(|s| s.owner == id && s.kind == *k && s.operational())
+        });
         let Some(p) = state.players.get_mut(pi) else {
             continue;
         };
+        if p.phase == PlayerPhase::Phase2 {
+            // Phase 2 goal: keep a working solar array, ice miner and greenhouse on Mars for a few turns.
+            if p.mars_foothold.is_none() {
+                p.mars_streak = if has_foothold && !p.in_shortage {
+                    p.mars_streak.saturating_add(1)
+                } else {
+                    0
+                };
+                if p.mars_streak >= rules::MARS_FOOTHOLD_TURNS {
+                    p.mars_foothold = Some(turn);
+                    events.push(Event::MarsFootholdEstablished { player: id });
+                }
+            }
+            continue;
+        }
         if p.phase != PlayerPhase::Phase1 {
             continue;
         }

@@ -22,7 +22,7 @@ export type Request =
   | { op: 'load'; save: string }
   | { op: 'rules' }
   | { op: 'view'; player: number }
-  | { op: 'valid_sites'; player: number; kind: string }
+  | { op: 'valid_sites'; player: number; kind: string; layer?: 'mars' }
   | { op: 'submit'; player: number; orders: Order[] }
   | { op: 'resolve' }
   | { op: 'set_seat'; player: number; kind: string }
@@ -68,7 +68,7 @@ export class GameHost {
       case 'view':
         return this.current().view(req.player);
       case 'valid_sites':
-        return this.current().validSites(req.player, req.kind);
+        return this.current().validSites(req.player, req.kind, req.layer);
       case 'submit':
         this.current().submit(req.player, req.orders);
         return null;
@@ -137,7 +137,7 @@ export interface GameSession {
   onStatus?(cb: (status: SessionStatus) => void): void;
   rules(): Promise<RulesMsg>;
   view(): Promise<PlayerViewMsg>;
-  validSites(kind: string): Promise<[number, number][]>;
+  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]>;
   /** Submits the drafted orders and resolves the turn. */
   endTurn(orders: readonly Order[]): Promise<TurnResolvedMsg>;
   save(): Promise<string>;
@@ -178,8 +178,13 @@ export class LocalSession implements GameSession {
     return call(this.transport, { op: 'view', player: this.seat });
   }
 
-  validSites(kind: string): Promise<[number, number][]> {
-    return call(this.transport, { op: 'valid_sites', player: this.seat, kind });
+  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]> {
+    return call(this.transport, {
+      op: 'valid_sites',
+      player: this.seat,
+      kind,
+      ...(layer ? { layer } : {}),
+    });
   }
 
   async endTurn(orders: readonly Order[]): Promise<TurnResolvedMsg> {

@@ -110,6 +110,12 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
       return rules.sabotage_cost;
     case 'launch_colony_ship':
       return zeroStock();
+    case 'build_mars': {
+      const rule = rules.buildings.find((b) => b.kind === order.kind);
+      return rule
+        ? scale(scale(rule.cost, perks.build_cost_permille), rules.mars_cost_permille)
+        : zeroStock();
+    }
     case 'gift_credits': {
       const c = zeroStock();
       c.credits = order.amount;
@@ -149,6 +155,18 @@ export interface GoalStatus {
   target: number;
   /** Extra percentage figure (shadow share), when relevant. */
   sharePermille?: number;
+}
+
+/** Phase 2 goal progress (shown once the colony ship has left). */
+export function marsGoal(v: PlayerViewMsg, rules: RulesMsg): GoalStatus | undefined {
+  if (v.own.phase !== 'phase2') return undefined;
+  const g = v.own.mars_foothold;
+  return {
+    key: 'closed_loop',
+    doneTurn: g.done,
+    current: Math.min(g.streak, rules.mars_foothold_turns),
+    target: rules.mars_foothold_turns,
+  };
 }
 
 export function goalStatuses(v: PlayerViewMsg, rules: RulesMsg): GoalStatus[] {

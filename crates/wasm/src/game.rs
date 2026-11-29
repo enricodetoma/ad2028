@@ -93,6 +93,10 @@ fn order_from_json(v: &Value) -> Option<Order> {
         "demolish" => Some(Order::Demolish { coord: hex_of(v)? }),
         "request_cargo" => Some(Order::RequestCargo),
         "launch_colony_ship" => Some(Order::LaunchColonyShip),
+        "build_mars" => Some(Order::BuildMars {
+            kind: find_key(&buildings::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
+            coord: hex_of(v)?,
+        }),
         "propose_treaty" => Some(Order::ProposeTreaty {
             to: player_of(v, "to")?,
             kind: match v.get("kind")?.as_str()? {
@@ -136,6 +140,9 @@ fn order_to_json(o: &Order) -> Value {
         Order::Demolish { coord } => json!({"type":"demolish","q":coord.q,"r":coord.r}),
         Order::RequestCargo => json!({"type":"request_cargo"}),
         Order::LaunchColonyShip => json!({"type":"launch_colony_ship"}),
+        Order::BuildMars { kind, coord } => {
+            json!({"type":"build_mars","kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
         Order::Launch { kind, to } => json!({"type":"launch","kind":kind.key(),"to":to.key()}),
         Order::ProposeTreaty { to, kind } => {
             json!({"type":"propose_treaty","to":to.0,"kind":kind.key()})
@@ -240,6 +247,23 @@ fn event_to_json(e: &Event) -> Value {
             json!({"type":"mars_transit_started","player":player.0,"arrival":arrival})
         }
         Event::MarsArrived { player } => json!({"type":"mars_arrived","player":player.0}),
+        Event::MarsConstructionStarted {
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"mars_construction_started","player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::MarsConstructionCompleted {
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"mars_construction_completed","player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::MarsFootholdEstablished { player } => {
+            json!({"type":"mars_foothold_established","player":player.0})
+        }
         Event::TurnAdvanced { turn } => json!({"type":"turn_advanced","turn":turn}),
     }
 }
@@ -312,6 +336,7 @@ fn view_to_json(v: &PlayerView) -> Value {
             "last_net": stock_json(&own.last_net),
             "in_shortage": own.in_shortage,
             "shade": own.shade,
+            "mars_foothold": {"streak": own.mars_streak, "done": own.mars_foothold},
             "quota": own.quota,
             "share_permille": own.share_permille,
         },
@@ -351,6 +376,9 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "radius": m.radius,
                 "tiles": tiles,
                 "colonies": m.colonies.iter().map(|(p, c)| json!({"owner": p.0, "q": c.q, "r": c.r})).collect::<Vec<_>>(),
+                "structures": m.structures.iter().map(|s| json!({
+                    "kind": s.kind.key(), "owner": s.owner.0, "q": s.coord.q, "r": s.coord.r,
+                    "build_left": s.build_left})).collect::<Vec<_>>(),
             })
         }),
         "relations": v.relations.iter().map(|r| json!({
@@ -393,6 +421,9 @@ fn rules_json() -> Value {
         "build_max_range": rules::BUILD_MAX_RANGE,
         "vision_radius": rules::VISION_RADIUS,
         "sabotage_cost": stock_json(&rules::SABOTAGE_COST),
+        "mars_buildable": buildings::MARS_BUILDABLE.iter().map(|k| k.key()).collect::<Vec<_>>(),
+        "mars_cost_permille": rules::MARS_COST_PERMILLE,
+        "mars_foothold_turns": rules::MARS_FOOTHOLD_TURNS,
         "max_gift": rules::MAX_GIFT,
         "proposal_ttl": rules::PROPOSAL_TTL,
         "cargo_cost": stock_json(&rules::CARGO_COST),
@@ -604,6 +635,38 @@ impl GameHandle {
         Ok(out)
     }
 
+    /// Hexes on the Mars layer where `kind` could be built now by this player (needs a colony).
+    fn valid_sites_mars_for(&self, player: u8, kind: &str) -> Result<Vec<i32>, Code> {
+        let kind = find_key(&buildings::ALL, kind, |k| k.key()).ok_or("game.bad_orders")?;
+        let id = PlayerId(player);
+        let state = self.game.state();
+        state.player(id).ok_or("game.unknown_player")?;
+        let (Some(map), Some(colony)) = (state.mars(), state.mars_colonies().get(&id)) else {
+            return Ok(Vec::new());
+        };
+        if !buildings::MARS_BUILDABLE.contains(&kind) {
+            return Ok(Vec::new());
+        }
+        let mine: Vec<HexCoord> = state
+            .mars_structures()
+            .values()
+            .filter(|s| s.owner == id)
+            .map(|s| s.coord)
+            .chain([*colony])
+            .collect();
+        let mut out = Vec::new();
+        for c in map.coords() {
+            let free = !state.mars_structures().contains_key(&c)
+                && !state.mars_colonies().values().any(|x| *x == c);
+            let ok = map.get(c).is_some_and(|t| buildings::allowed_on(kind, t));
+            let near = mine.iter().any(|m| m.distance(c) <= rules::BUILD_MAX_RANGE);
+            if free && ok && near {
+                out.extend([c.q, c.r]);
+            }
+        }
+        Ok(out)
+    }
+
     fn load_session(text: &str) -> Result<GameHandle, Code> {
         let v: Value = serde_json::from_str(text).map_err(|_| "save.bad_format")?;
         if v.get("protocol_version").and_then(Value::as_u64) != Some(u64::from(PROTOCOL_VERSION)) {
@@ -709,6 +772,11 @@ impl GameHandle {
         self.valid_sites_for(player, kind).map_err(js)
     }
 
+    /// Like `valid_sites` for the Mars layer (empty before the player's colony exists).
+    pub fn valid_sites_mars(&self, player: u8, kind: &str) -> Result<Vec<i32>, JsValue> {
+        self.valid_sites_mars_for(player, kind).map_err(js)
+    }
+
     /// Fills AI seats, resolves the turn and returns a `turn_resolved` message holding, per human
     /// seat, only the events that seat may see.
     pub fn resolve(&mut self) -> Result<String, JsValue> {
@@ -801,6 +869,10 @@ mod tests {
                 amount: 250,
             },
             Order::LaunchColonyShip,
+            Order::BuildMars {
+                kind: StructureKind::Greenhouse,
+                coord: HexCoord::new(2, 1),
+            },
         ];
         let text = Value::Array(orders.iter().map(order_to_json).collect()).to_string();
         assert_eq!(orders_from_json(&text), Some(orders));
@@ -915,14 +987,15 @@ mod tests {
         assert!(!v["pioneers"].as_array().expect("pioneers").is_empty());
     }
 
+    static MARS_REACHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     /// The whole chain through the JSON API: a human seat finishes Phase 1, launches the colony ship and,
     /// six turns later, its view carries the Mars layer with its colony (and not before).
     #[test]
     fn a_human_seat_reaches_the_mars_layer_through_the_json_api() {
-        let mut g = GameHandle::create(
-            r#"{"seed":"2028","radius":24,"players":2,"seats":["human","normal"]}"#,
-        )
-        .expect("game");
+        let mut g =
+            GameHandle::create(r#"{"seed":"2028","radius":24,"players":1,"seats":["human"]}"#)
+                .expect("game");
         let params = AiParams::normal(5);
         let mut launched = None;
         for _ in 0..300 {
@@ -951,12 +1024,29 @@ mod tests {
                     v["mars"]["tiles"].as_array().expect("tiles").len(),
                     5 * (3 * radius * (radius + 1) + 1)
                 );
-                return;
+                // Building on Mars through the same API: sites exist, the order is accepted and paid more.
+                let sites = g.valid_sites_mars_for(0, "solar_array").expect("sites");
+                assert!(!sites.is_empty());
+                let order =
+                    json!([{"type":"build_mars","kind":"solar_array","q":sites[0],"r":sites[1]}]);
+                g.submit_orders(0, &order.to_string()).expect("submit");
+                let msg = json_of(&g.resolve_turn().expect("resolve"));
+                let mine = msg["events"]["0"].as_array().expect("events");
+                assert!(
+                    mine.iter()
+                        .any(|e| e["type"] == "mars_construction_started"),
+                    "{mine:?}"
+                );
+                let v = json_of(&g.view_json(0).expect("view"));
+                assert_eq!(v["mars"]["structures"].as_array().expect("s").len(), 1);
+                MARS_REACHED.store(true, std::sync::atomic::Ordering::SeqCst);
+                break;
             }
         }
-        // The AI may not have accumulated enough propellant for the preview ship in time; the chain
-        // up to the launch order is still exercised, so only fail if it launched and never arrived.
-        assert!(launched.is_none(), "launched but never arrived");
+        assert!(
+            MARS_REACHED.load(std::sync::atomic::Ordering::SeqCst),
+            "the human seat never reached Mars (launched: {launched:?})"
+        );
     }
 
     #[test]
@@ -1091,6 +1181,30 @@ mod tests {
             GameHandle::create(r#"{"seed":"1","players":2,"teams":[250,null]}"#).err(),
             Some("game.invalid_config")
         );
+    }
+
+    #[test]
+    fn mars_sites_are_empty_without_a_colony_and_the_rules_table_lists_mars() {
+        let g = handle();
+        assert!(g
+            .valid_sites_mars_for(0, "solar_array")
+            .expect("sites")
+            .is_empty());
+        assert_eq!(
+            g.valid_sites_mars_for(9, "solar_array").err(),
+            Some("game.unknown_player")
+        );
+        assert_eq!(
+            g.valid_sites_mars_for(0, "nope").err(),
+            Some("game.bad_orders")
+        );
+        let r = json_of(&rules_json().to_string());
+        assert_eq!(r["mars_cost_permille"], 1500);
+        assert!(r["mars_buildable"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|k| k == "greenhouse"));
     }
 
     #[test]

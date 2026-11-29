@@ -52,16 +52,17 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
         let mut other_out = Stock::ZERO;
         // The founding Base's own goods always arrive, so a shortage can never become a death spiral.
         let mut base_out = Stock::ZERO;
-        for s in state
+        let mars = state.mars.as_ref();
+        let layers = state
             .structures
             .values()
-            .filter(|s| s.owner == id && s.operational())
-        {
+            .map(|s| (s, Some(&state.map)))
+            .chain(state.mars_structures.values().map(|s| (s, mars)));
+        for (s, map) in layers.filter(|(s, _)| s.owner == id && s.operational()) {
             let mut out = buildings::output(s.kind);
             if s.kind == StructureKind::SolarArray {
-                let tile_permille = state
-                    .map
-                    .get(s.coord)
+                let tile_permille = map
+                    .and_then(|m| m.get(s.coord))
                     .map_or(1000, |t: &Tile| buildings::solar_permille(t));
                 let combined = tile_permille * superpower.solar_permille() / 1000;
                 out = out.scaled_permille(combined);
@@ -165,6 +166,18 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             s.build_left -= 1;
             if s.build_left == 0 {
                 events.push(Event::ConstructionCompleted {
+                    player: s.owner,
+                    kind: s.kind,
+                    coord: s.coord,
+                });
+            }
+        }
+    }
+    for s in state.mars_structures.values_mut() {
+        if s.build_left > 0 {
+            s.build_left -= 1;
+            if s.build_left == 0 {
+                events.push(Event::MarsConstructionCompleted {
                     player: s.owner,
                     kind: s.kind,
                     coord: s.coord,

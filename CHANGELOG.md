@@ -13,8 +13,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow `docs/a
 - Accessibility audit (axe), bundle-size budgets, pseudo-locale, randomised hardening tests, a CSP test that plays under the production policy.
 - Original vector art (superpower emblems, resource icons, `docs/art/style.md`) and generative ambient music.
 - Undo/redo, keyboard shortcuts, turn summary, settings, synthesised sound effects, map pings for teammates, simulator matrices.
-- Mars preview: the colony ship can leave for Mars and, six turns later, a colony appears on a deterministic Mars surface that the UI can show (`LayerId`); nothing can be built there yet. `RULES_VERSION` 5.
+- Mars first slice: the colony ship leaves for Mars, a colony appears six turns later on a deterministic Mars surface, and the player can build six kinds of structure there (`Order::BuildMars`, ×1.5 cost, +1 turn) toward a foothold goal; the UI has a layer switch, a Mars build menu and a goal row. `RULES_VERSION` 6 (old saves are refused; golden script hash updated).
 ### Changed
 - Conflict rules: contested hexes and slots now have a winner instead of everyone bouncing (ADR 0002). `RULES_VERSION` 3.
 ### Known gaps
-- Balance tuned only against our AI; no final art or audio; Mars content not implemented; relay and site not verified in production from the build environment.
+- Balance tuned only against our AI; no final art or audio; Mars has no dedicated generator, dust storms or AI support; relay and site not verified in production from the build environment.

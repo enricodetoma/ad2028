@@ -391,7 +391,13 @@
   "layer.moon": "the Moon",
   "layer.mars": "Mars",
   "layer.show": "Show {layer}",
-  "layer.mars_hint": "Mars is a preview: the surface and your colony exist, but nothing can be built there yet.",
+  "layer.mars_hint": "Mars: build here with a smaller menu, at 1.5 times the price and one turn slower. Resources are shared with the Moon.",
   "info.colony": "Colony of {owner}",
-  "settings.music": "Ambient music"
+  "settings.music": "Ambient music",
+  "event.mars_construction_started": "{player} began building {building} on Mars at {q}, {r}.",
+  "event.mars_construction_completed": "{player} finished {building} on Mars at {q}, {r}.",
+  "event.mars_foothold_established": "{player} established a foothold on Mars!",
+  "draft.build_mars": "Build {building} on Mars at {q}, {r}",
+  "goal.mars_foothold.name": "Mars foothold",
+  "goal.mars_foothold.desc": "Keep a solar array, an ice miner and a greenhouse working on Mars for several turns without a shortage."
 }

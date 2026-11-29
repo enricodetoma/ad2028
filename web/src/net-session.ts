@@ -260,8 +260,8 @@ export class HostSession implements GameSession {
     return this.started().hostView();
   }
 
-  validSites(kind: string): Promise<[number, number][]> {
-    return this.started().hostSites(kind);
+  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]> {
+    return this.started().hostSites(kind, layer);
   }
 
   async endTurn(orders: readonly Order[]): Promise<TurnResolvedMsg> {
@@ -485,8 +485,11 @@ export class GuestSession implements GameSession {
         this.emitStatus();
         return;
       case 'sites':
-        this.sitesWaiters.get(msg.kind)?.(msg.sites);
-        this.sitesWaiters.delete(msg.kind);
+        {
+          const key = msg.layer ? `${msg.layer}:${msg.kind}` : msg.kind;
+          this.sitesWaiters.get(key)?.(msg.sites);
+          this.sitesWaiters.delete(key);
+        }
         return;
       case 'order_ack':
         return;
@@ -513,10 +516,16 @@ export class GuestSession implements GameSession {
     return this.viewMsg;
   }
 
-  validSites(kind: string): Promise<[number, number][]> {
+  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]> {
     return new Promise((resolve) => {
-      this.sitesWaiters.set(kind, resolve);
-      this.toHost({ type: 'query_sites', protocol_version: PROTOCOL_VERSION, kind });
+      const key = layer ? `${layer}:${kind}` : kind;
+      this.sitesWaiters.set(key, resolve);
+      this.toHost({
+        type: 'query_sites',
+        protocol_version: PROTOCOL_VERSION,
+        kind,
+        ...(layer ? { layer } : {}),
+      });
     });
   }
 

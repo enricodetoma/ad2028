@@ -6,7 +6,7 @@ import { CanvasMapRenderer, PLAYER_COLORS } from './canvas-renderer';
 import { emblem, resourceIcon } from './art';
 import { svgPoints } from './building-shapes';
 import { soundForTurn, type SoundName } from './audio';
-import { DepositKind, Light, Terrain, type Tile } from './core';
+import { DepositKind, Light, Terrain, indexOf, type Tile } from './core';
 import { byId, h, put, svg, type Child } from './dom';
 import { describeEvent, isLogged, severity, summarizeTurn } from './events';
 import type { MessageKey, Translator } from './i18n';
@@ -38,6 +38,7 @@ import {
   goalStatuses,
   launchCapacity,
   mapFromView,
+  marsGoal,
   marsMapFromView,
   nodeUsage,
   orderCost,
@@ -309,8 +310,10 @@ export class GameScreen {
 
   private queueBuild(kind: BuildingKey, q: number, r: number): void {
     if (!this.view || !this.rules) return;
-    if (this.draft.some((o) => o.type === 'build' && o.q === q && o.r === r)) return;
-    const order: Order = { type: 'build', kind, q, r };
+    const mars = this.layer === 'mars';
+    const type = mars ? 'build_mars' : 'build';
+    if (this.draft.some((o) => o.type === type && o.q === q && o.r === r)) return;
+    const order: Order = mars ? { type: 'build_mars', kind, q, r } : { type: 'build', kind, q, r };
     if (
       !covers(
         budgetAfter(this.view, this.rules, this.draft),
@@ -348,11 +351,15 @@ export class GameScreen {
   }
 
   private async selectKind(kind: BuildingKey | null): Promise<void> {
-    if (this.layer === 'mars') kind = null; // nothing can be built on the Mars preview layer
+    const mars = this.layer === 'mars';
+    // Only a subset can be built on Mars (the rules table says which).
+    if (mars && kind && !this.rules?.mars_buildable.includes(kind)) kind = null;
     this.kind = kind;
-    this.sites = kind && this.session ? await this.session.validSites(kind) : [];
+    this.sites =
+      kind && this.session ? await this.session.validSites(kind, mars ? 'mars' : undefined) : [];
+    const type = mars ? 'build_mars' : 'build';
     this.sites = this.sites.filter(
-      ([q, r]) => !this.draft.some((o) => o.type === 'build' && o.q === q && o.r === r),
+      ([q, r]) => !this.draft.some((o) => o.type === type && o.q === q && o.r === r),
     );
     this.renderAll();
   }
@@ -440,16 +447,35 @@ export class GameScreen {
       this.map,
       onMars && v.mars
         ? {
-            structures: v.mars.colonies.map((c) => ({
-              q: c.q,
-              r: c.r,
-              kind: 'base' as const,
-              owner: c.owner,
-              building: false,
-              ghost: false,
-            })),
+            structures: [
+              ...v.mars.colonies.map((c) => ({
+                q: c.q,
+                r: c.r,
+                kind: 'base' as const,
+                owner: c.owner,
+                building: false,
+                ghost: false,
+              })),
+              ...v.mars.structures.map((m) => ({
+                q: m.q,
+                r: m.r,
+                kind: m.kind,
+                owner: m.owner,
+                building: m.build_left > 0,
+                ghost: false,
+              })),
+              ...this.draft.flatMap((o) =>
+                o.type === 'build_mars'
+                  ? [{ q: o.q, r: o.r, kind: o.kind, owner: v.viewer, building: true, ghost: true }]
+                  : [],
+              ),
+            ],
             visible: this.map.tiles.map(() => true),
-            highlights: new Set<number>(),
+            highlights: new Set(
+              this.sites
+                .map(([q, r]) => indexOf(this.map?.radius ?? 0, q, r))
+                .filter((i) => i >= 0),
+            ),
             selected: this.selected,
           }
         : overlayFromView(v, this.map, {
@@ -611,6 +637,31 @@ export class GameScreen {
         ),
       );
     });
+    const mg = marsGoal(v, rules);
+    if (mg) {
+      const done = mg.doneTurn !== null;
+      items.push(
+        h(
+          'li',
+          { class: done ? 'goal done' : 'goal' },
+          h('span', { class: 'mark', 'aria-hidden': 'true' }, done ? '✔' : '○'),
+          h(
+            'div',
+            {},
+            h('strong', {}, this.tr.t('goal.mars_foothold.name')),
+            h('div', { class: 'muted small' }, this.tr.t('goal.mars_foothold.desc')),
+            h(
+              'div',
+              { class: 'small' },
+              done
+                ? this.tr.t('goal.done', { turn: mg.doneTurn ?? 0 })
+                : this.tr.t('goal.progress', { current: mg.current, target: mg.target }),
+            ),
+            h('progress', { max: mg.target, value: done ? mg.target : mg.current }),
+          ),
+        ),
+      );
+    }
     put(
       byId('panel-goals'),
       h('h2', {}, this.tr.t('panel.goals')),
@@ -801,9 +852,21 @@ export class GameScreen {
 
   private renderBuild(v: PlayerViewMsg, rules: RulesMsg): void {
     const left = budgetAfter(v, rules, this.draft);
-    const buttons = BUILDING_KEYS.filter((k) => k !== 'base').map((k) => {
+    const mars = this.layer === 'mars';
+    const kinds = BUILDING_KEYS.filter(
+      (k) => k !== 'base' && (!mars || rules.mars_buildable.includes(k)),
+    );
+    const buttons = kinds.map((k) => {
       const rule = rules.buildings.find((b) => b.kind === k);
-      const cost = rule ? orderCost(v, rules, { type: 'build', kind: k, q: 0, r: 0 }) : undefined;
+      const cost = rule
+        ? orderCost(
+            v,
+            rules,
+            mars
+              ? { type: 'build_mars', kind: k, q: 0, r: 0 }
+              : { type: 'build', kind: k, q: 0, r: 0 },
+          )
+        : undefined;
       const can = cost ? covers(left, cost) : false;
       const active = this.kind === k;
       return h(
@@ -897,7 +960,9 @@ export class GameScreen {
       const colony = onMars
         ? v.mars?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
         : undefined;
-      const st = onMars ? undefined : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
+      const st = onMars
+        ? v.mars?.structures.find((s) => s.q === sel.q && s.r === sel.r)
+        : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
       if (colony) {
         rows.push(['info.structure', this.tr.t('info.colony', { owner: this.name(colony.owner) })]);
       }
@@ -1060,6 +1125,12 @@ export class GameScreen {
         return this.tr.t('draft.cargo');
       case 'launch_colony_ship':
         return this.tr.t('draft.colony_ship');
+      case 'build_mars':
+        return this.tr.t('draft.build_mars', {
+          building: this.tr.t(`building.${o.kind}.name`),
+          q: o.q,
+          r: o.r,
+        });
       case 'propose_treaty':
         return this.tr.t('draft.propose', {
           kind: this.tr.t(`treaty.${o.kind}`),

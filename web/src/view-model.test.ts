@@ -116,7 +116,13 @@ describe('view model', () => {
     expect(map.tiles[4]?.deposit).toEqual({ kind: 1, amount: 9 });
     const withMars = {
       ...v,
-      mars: { layer: 'mars' as const, radius, tiles: flat, colonies: [{ owner: 0, q: 0, r: 0 }] },
+      mars: {
+        layer: 'mars' as const,
+        radius,
+        tiles: flat,
+        colonies: [{ owner: 0, q: 0, r: 0 }],
+        structures: [],
+      },
     };
     expect(marsMapFromView(withMars)?.radius).toBe(3);
   });

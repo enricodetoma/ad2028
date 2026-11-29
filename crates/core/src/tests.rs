@@ -1363,7 +1363,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 16_191_222_153_223_728_819;
+const GOLDEN_SCRIPTED_GAME: u64 = 3_329_076_626_392_575_998;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -2002,6 +2002,302 @@ fn arrival_founds_a_colony_on_the_players_mars_site_and_the_view_shows_it_only_t
     assert_eq!(mine.colonies, vec![(PlayerId(0), site0)]);
     assert_eq!(mine.tiles.len(), g.mars().expect("mars").len());
     // The other player has not arrived: no Mars view for them, but they cannot see the layer's tiles either.
+    assert!(crate::PlayerView::of(&g, PlayerId(1))
+        .expect("view")
+        .mars
+        .is_none());
+}
+
+// ---------- building on Mars (Phase 2 rules) ----------
+
+use crate::HexCoord as Hx;
+
+/// A Mars colony for `p` (test setup shortcut): the player is in Phase 2 with a colony on its site.
+fn colonise(g: &mut GameState, p: u8) -> Hx {
+    let site = g.mars().expect("mars").starts()[usize::from(p)].coord;
+    g.players[usize::from(p)].phase = PlayerPhase::Phase2;
+    g.mars_colonies.insert(PlayerId(p), site);
+    site
+}
+
+fn mars_site(g: &GameState, near: Hx, kind: K, skip: &[Hx]) -> Hx {
+    let map = g.mars().expect("mars");
+    map.coords()
+        .into_iter()
+        .filter(|c| c.distance(near) <= rules::BUILD_MAX_RANGE && !skip.contains(c) && *c != near)
+        .filter(|c| !g.mars_structures().contains_key(c))
+        .filter(|c| map.get(*c).is_some_and(|t| buildings::allowed_on(kind, t)))
+        .min_by_key(|c| (c.distance(near), *c))
+        .expect("a mars site in range")
+}
+
+fn build_mars(kind: K, coord: Hx) -> Order {
+    Order::BuildMars { kind, coord }
+}
+
+#[test]
+fn building_on_mars_needs_a_colony_costs_more_and_takes_longer() {
+    let mut g = game(2);
+    let c = g.mars().expect("mars").starts()[0].coord;
+    let target = mars_site(&g, c, K::Outpost, &[]);
+    // No colony yet.
+    assert!(rejects(&run(
+        &mut g,
+        &[sub(0, vec![build_mars(K::Outpost, target)])]
+    ))
+    .contains(&(0, RejectReason::NotReady)));
+    colonise(&mut g, 0);
+    give(
+        &mut g,
+        0,
+        Stock::ZERO.with(R::Minerals, 1000).with(R::Credits, 1000),
+    );
+    let (m0, c0) = (stock(&g, 0, R::Minerals), stock(&g, 0, R::Credits));
+    let e = run(&mut g, &[sub(0, vec![build_mars(K::Outpost, target)])]);
+    assert!(e.contains(&Event::MarsConstructionStarted {
+        player: PlayerId(0),
+        kind: K::Outpost,
+        coord: target
+    }));
+    // Outpost: 40 minerals and 30 credits on the Moon, x1.5 on Mars; Base income +4/+20, Outpost not working yet.
+    assert_eq!(stock(&g, 0, R::Minerals), m0 - 60 + 4);
+    assert_eq!(stock(&g, 0, R::Credits), c0 - 45 + 20);
+    // One turn on the Moon, two on Mars: it completes at the end of the next turn.
+    assert_eq!(g.mars_structures()[&target].build_left, 1);
+    let e2 = run(&mut g, &[]);
+    assert!(e2.contains(&Event::MarsConstructionCompleted {
+        player: PlayerId(0),
+        kind: K::Outpost,
+        coord: target
+    }));
+    // Its production now counts: +3 minerals on top of the base.
+    let m1 = stock(&g, 0, R::Minerals);
+    run(&mut g, &[]);
+    assert_eq!(stock(&g, 0, R::Minerals), m1 + 4 + 3);
+}
+
+#[test]
+fn mars_placement_rules_cover_range_kind_occupancy_and_duplicates() {
+    let mut g = game(2);
+    let c = colonise(&mut g, 0);
+    give(
+        &mut g,
+        0,
+        Stock::ZERO.with(R::Minerals, 3000).with(R::Credits, 3000),
+    );
+    let near = mars_site(&g, c, K::Outpost, &[]);
+    let far = g
+        .mars()
+        .expect("mars")
+        .coords()
+        .into_iter()
+        .find(|h| {
+            h.distance(c) > rules::BUILD_MAX_RANGE + 2
+                && g.mars()
+                    .expect("mars")
+                    .get(*h)
+                    .is_some_and(|t| buildings::allowed_on(K::Outpost, t))
+        })
+        .expect("far hex");
+    let events = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![
+                build_mars(K::Outpost, near),              // 0 ok
+                build_mars(K::Outpost, near),              // 1 duplicate
+                build_mars(K::Outpost, c),                 // 2 occupied by the colony
+                build_mars(K::Outpost, far),               // 3 out of range
+                build_mars(K::Outpost, Hx::new(999, 999)), // 4 off the map
+                build_mars(K::Factory, near),              // 5 not buildable on Mars
+                build_mars(K::He3Extractor, near),         // 6 not buildable on Mars
+            ],
+        )],
+    );
+    let r = rejects(&events);
+    assert!(r.contains(&(1, RejectReason::DuplicateTarget)));
+    assert!(r.contains(&(2, RejectReason::Occupied)));
+    assert!(r.contains(&(3, RejectReason::OutOfRange)));
+    assert!(r.contains(&(4, RejectReason::OffMap)));
+    assert!(r.contains(&(5, RejectReason::NotOrderable)));
+    assert!(r.contains(&(6, RejectReason::NotOrderable)));
+    assert!(!r.iter().any(|(i, _)| *i == 0));
+    // The Moon is untouched: no structure appeared at those coordinates there.
+    assert!(
+        !g.structures().contains_key(&near)
+            || g.structures()[&near].owner != PlayerId(0)
+            || g.structures()[&near].kind == K::Base
+    );
+}
+
+#[test]
+fn mars_contests_are_per_layer_and_decided_like_lunar_ones() {
+    let mut g = game(2);
+    let c0 = colonise(&mut g, 0);
+    let c1 = colonise(&mut g, 1);
+    give(
+        &mut g,
+        0,
+        Stock::ZERO.with(R::Minerals, 500).with(R::Credits, 500),
+    );
+    give(
+        &mut g,
+        1,
+        Stock::ZERO.with(R::Minerals, 500).with(R::Credits, 500),
+    );
+    // A hex within range of both colonies if the sites are close enough; otherwise give player 1 a closer outpost.
+    // A hex at the very edge of player 0's range, so player 1's adjacent foothold is strictly closer.
+    let target = g
+        .mars()
+        .expect("mars")
+        .coords()
+        .into_iter()
+        .find(|h| {
+            h.distance(c0) == rules::BUILD_MAX_RANGE
+                && *h != c1
+                && g.mars()
+                    .expect("mars")
+                    .get(*h)
+                    .is_some_and(|t| buildings::allowed_on(K::Outpost, t))
+        })
+        .expect("edge hex on mars");
+    let foothold = mars_site(&g, target, K::Outpost, &[target, c0, c1]);
+    g.mars_structures.insert(
+        foothold,
+        Structure {
+            kind: K::Outpost,
+            owner: PlayerId(1),
+            coord: foothold,
+            build_left: 0,
+        },
+    );
+    let m = (stock(&g, 0, R::Minerals), stock(&g, 1, R::Minerals));
+    let e = run(
+        &mut g,
+        &[
+            sub(0, vec![build_mars(K::Outpost, target)]),
+            sub(1, vec![build_mars(K::Outpost, target)]),
+        ],
+    );
+    assert!(e.iter().any(|x| matches!(x, Event::HexContested { .. })));
+    // Player 1's foothold is next to the target and wins; the loser pays nothing.
+    assert_eq!(g.mars_structures()[&target].owner, PlayerId(1));
+    assert_eq!(stock(&g, 0, R::Minerals), m.0 + 4);
+    assert!(stock(&g, 1, R::Minerals) < m.1 + 4);
+    // The same coordinate on the Moon is a different hex: no contest between a Moon and a Mars order.
+    let mut h = game(2);
+    colonise(&mut h, 0);
+    give(
+        &mut h,
+        0,
+        Stock::ZERO.with(R::Minerals, 500).with(R::Credits, 500),
+    );
+    let t = mars_site(
+        &h,
+        h.mars().expect("mars").starts()[0].coord,
+        K::Outpost,
+        &[],
+    );
+    if let Some(moon_tile) = h.map().get(t) {
+        if buildings::allowed_on(K::Outpost, moon_tile)
+            && h.map()
+                .starts()
+                .iter()
+                .any(|s| s.coord.distance(t) <= rules::BUILD_MAX_RANGE && s.player == PlayerId(1))
+        {
+            let ev = run(
+                &mut h,
+                &[
+                    sub(0, vec![build_mars(K::Outpost, t)]),
+                    sub(1, vec![build(K::Outpost, t)]),
+                ],
+            );
+            assert!(!ev.iter().any(|x| matches!(x, Event::HexContested { .. })));
+        }
+    }
+}
+
+#[test]
+fn the_mars_foothold_needs_three_working_buildings_held_for_three_turns() {
+    let mut g = game(1);
+    let c = colonise(&mut g, 0);
+    give(
+        &mut g,
+        0,
+        Stock::ZERO
+            .with(R::Water, 2000)
+            .with(R::Oxygen, 2000)
+            .with(R::Food, 2000)
+            .with(R::Energy, 2000),
+    );
+    let put = |g: &mut GameState, k: K, at: Hx| {
+        g.mars_structures.insert(
+            at,
+            Structure {
+                kind: k,
+                owner: PlayerId(0),
+                coord: at,
+                build_left: 0,
+            },
+        );
+    };
+    let a = mars_site(&g, c, K::SolarArray, &[]);
+    put(&mut g, K::SolarArray, a);
+    let b = mars_site(&g, c, K::Greenhouse, &[a]);
+    put(&mut g, K::Greenhouse, b);
+    // Two of three: no streak.
+    idle(&mut g, 4);
+    assert_eq!(g.players()[0].mars_streak, 0);
+    // The third (an ice miner anywhere on Mars: test setup) completes the set.
+    let ice = g
+        .mars()
+        .expect("mars")
+        .coords()
+        .into_iter()
+        .find(|h| {
+            g.mars()
+                .expect("mars")
+                .get(*h)
+                .is_some_and(|t| buildings::allowed_on(K::IceMiner, t))
+        })
+        .expect("ice");
+    put(&mut g, K::IceMiner, ice);
+    let mut done = Vec::new();
+    for _ in 0..(rules::MARS_FOOTHOLD_TURNS + 1) {
+        done.extend(
+            run(&mut g, &[])
+                .into_iter()
+                .filter(|e| matches!(e, Event::MarsFootholdEstablished { .. })),
+        );
+    }
+    assert_eq!(
+        done,
+        vec![Event::MarsFootholdEstablished {
+            player: PlayerId(0)
+        }]
+    );
+    assert!(g.players()[0].mars_foothold.is_some());
+}
+
+#[test]
+fn the_mars_view_lists_structures_for_the_colonised_player_only() {
+    let mut g = game(2);
+    let c = colonise(&mut g, 0);
+    let at = mars_site(&g, c, K::Outpost, &[]);
+    g.mars_structures.insert(
+        at,
+        Structure {
+            kind: K::Outpost,
+            owner: PlayerId(0),
+            coord: at,
+            build_left: 0,
+        },
+    );
+    let v0 = crate::PlayerView::of(&g, PlayerId(0))
+        .expect("view")
+        .mars
+        .expect("mars view");
+    assert_eq!(v0.structures.len(), 1);
     assert!(crate::PlayerView::of(&g, PlayerId(1))
         .expect("view")
         .mars

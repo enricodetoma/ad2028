@@ -21,6 +21,16 @@ pub const BUILDABLE: [K; 12] = [
     K::Shipyard,
 ];
 
+/// What can be built on Mars (the same kinds, a smaller set, at a higher price).
+pub const MARS_BUILDABLE: [K; 6] = [
+    K::Outpost,
+    K::Habitat,
+    K::SolarArray,
+    K::IceMiner,
+    K::Greenhouse,
+    K::RegolithMine,
+];
+
 /// All structure kinds that can stand on the map (the founding Base plus the buildable ones).
 pub const ALL: [K; 13] = [
     K::Base,

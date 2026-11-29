@@ -4,7 +4,7 @@
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 5;
+pub const RULES_VERSION: u32 = 6;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -82,3 +82,10 @@ pub const MARS_SHIP_COST: Stock = Stock::ZERO
 
 /// Turns of flight from the cislunar shipyard to Mars.
 pub const MARS_TRANSIT_TURNS: u32 = 6;
+
+/// Building on Mars costs this many permille of the lunar price (supply lines are long).
+pub const MARS_COST_PERMILLE: i64 = 1500;
+
+/// Turns a Mars colony must keep a working solar array, ice miner and greenhouse (without a shortage)
+/// to establish its foothold, the Phase 2 goal.
+pub const MARS_FOOTHOLD_TURNS: u8 = 3;

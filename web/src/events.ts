@@ -99,6 +99,16 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       return tr.t('event.mars_transit_started', { player: who(ctx, e.player), arrival: e.arrival });
     case 'mars_arrived':
       return tr.t('event.mars_arrived', { player: who(ctx, e.player) });
+    case 'mars_construction_started':
+    case 'mars_construction_completed':
+      return tr.t(`event.${e.type}`, {
+        player: who(ctx, e.player),
+        building: tr.t(`building.${e.kind}.name`),
+        q: e.q,
+        r: e.r,
+      });
+    case 'mars_foothold_established':
+      return tr.t('event.mars_foothold_established', { player: who(ctx, e.player) });
     case 'turn_advanced':
       return tr.t('event.turn_advanced', { turn: e.turn });
   }
@@ -126,6 +136,7 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'climate_eased':
     case 'treaty_concluded':
     case 'mars_arrived':
+    case 'mars_foothold_established':
       return 'good';
     default:
       return 'info';

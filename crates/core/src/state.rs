@@ -143,6 +143,10 @@ pub struct PlayerState {
     pub shade: i64,
     /// Turn on which the colony ship reaches Mars, once launched.
     pub mars_arrival: Option<u32>,
+    /// Consecutive turns the Mars foothold conditions held.
+    pub mars_streak: u8,
+    /// Turn on which the Mars foothold (the Phase 2 goal) was established.
+    pub mars_foothold: Option<u32>,
     /// Hexes ever seen, indexed like the map tiles.
     pub explored: Vec<bool>,
 }
@@ -203,6 +207,7 @@ pub struct GameState {
     pub(crate) mars: Option<LunarMap>,
     /// Colony of each player whose ship has arrived on Mars.
     pub(crate) mars_colonies: BTreeMap<PlayerId, HexCoord>,
+    pub(crate) mars_structures: BTreeMap<HexCoord, Structure>,
     pub(crate) rng: Pcg32,
 }
 
@@ -248,6 +253,8 @@ impl GameState {
                     in_shortage: false,
                     shade: 0,
                     mars_arrival: None,
+                    mars_streak: 0,
+                    mars_foothold: None,
                     explored: vec![false; tiles],
                 }
             })
@@ -282,6 +289,7 @@ impl GameState {
             proposals: Vec::new(),
             mars: crate::layer::generate_mars(setup.seed, setup.players),
             mars_colonies: BTreeMap::new(),
+            mars_structures: BTreeMap::new(),
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
         };
@@ -392,6 +400,11 @@ impl GameState {
         self.mars.as_ref()
     }
 
+    /// Structures on the Mars layer, by coordinate.
+    pub fn mars_structures(&self) -> &BTreeMap<HexCoord, Structure> {
+        &self.mars_structures
+    }
+
     /// Mars colonies by owner (only players whose ship arrived).
     pub fn mars_colonies(&self) -> &BTreeMap<PlayerId, HexCoord> {
         &self.mars_colonies
@@ -423,6 +436,8 @@ impl GameState {
             h.write_u8(u8::from(p.in_shortage));
             h.write_i64(p.shade);
             h.write_u32(p.mars_arrival.map_or(0, |t| t));
+            h.write_u8(p.mars_streak);
+            h.write_u32(p.mars_foothold.map_or(0, |t| t));
             for e in &p.explored {
                 h.write_u8(u8::from(*e));
             }
@@ -447,6 +462,12 @@ impl GameState {
         for (p, c) in &self.mars_colonies {
             h.write_u8(p.0);
             c.hash_into(&mut h);
+        }
+        for s in self.mars_structures.values() {
+            h.write_u8(s.kind.code());
+            h.write_u8(s.owner.0);
+            h.write_u8(s.build_left);
+            s.coord.hash_into(&mut h);
         }
         for ((a, b), r) in &self.relations {
             h.write_u8(a.0);

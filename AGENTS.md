@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents (and human contributors) working on **A.D. 2027**.
+Guidance for AI coding agents (and human contributors) working on **A.D. 2028**.
 Read this file before making changes. Keep it up to date when decisions change.
 
 > Status: **pre-alpha, Stage 1 in progress.** Exists today: Cargo workspace with `crates/core`
@@ -10,15 +10,15 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 ## 1. Project summary
 
-**A.D. 2027** is an open source, browser-based, turn-based 4X strategy game with
+**A.D. 2028** is an open source, browser-based, turn-based 4X strategy game with
 **simultaneous turn resolution**, about the conquest of space. It is inspired by
 [Legatum](https://playlegatum.com) (a Civilization VI-style web game) in architecture, not in setting.
 
 - **Multiplayer** (online, host-authoritative) and **single player vs AI**.
 - **Multilingual from the first commit**: English (`en`) and Italian (`it`) at launch; more languages via PRs.
 - **License:** MIT (see `LICENSE`).
-- Working title: *A.D. 2027*. Alternates considered: *Umbra 2027*, *Lagrange 2027*, *Selene 2027*, *L1: 2027*.
-  Note for SEO/branding: it can collide with the RTS *0 A.D.*; always write the full "A.D. 2027" form.
+- Working title: *A.D. 2028* (originally *A.D. 2027*; renamed 2026-11-29). Alternates considered: *Umbra 2028*, *Lagrange 2028*, *Selene 2028*, *L1: 2028*.
+  Note for SEO/branding: it can collide with the RTS *0 A.D.*; always write the full "A.D. 2028" form.
 
 ### Setting and fiction
 
@@ -230,6 +230,7 @@ Record decisions here (or link an ADR). Add the date.
 | Date | Decision |
 |------|----------|
 | 2026-11-28 | Name: **A.D. 2027**. License: MIT. |
+| 2026-11-29 | Renamed to **A.D. 2028**; GitHub repo `ad2028`, crate `ad2028-core`. The in-fiction start year (2027) is unchanged for now. |
 | 2026-11-28 | Stack: Rust→WASM core, TypeScript client with 2D renderer, Cloudflare Pages + Workers/Durable Objects relay. |
 | 2026-11-28 | Multiplayer model: host-authoritative, simultaneous turn resolution, relay with no game logic. |
 | 2026-11-28 | Languages at launch: `en` (source of truth), `it`. Core emits keys only. |

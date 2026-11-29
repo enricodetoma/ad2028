@@ -6,7 +6,7 @@ members = ["crates/core"]
 version = "0.0.1"
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/enricodetoma/ad2027"
+repository = "https://github.com/enricodetoma/ad2028"
 rust-version = "1.80"
 
 [workspace.lints.rust]

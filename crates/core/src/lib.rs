@@ -1,4 +1,4 @@
-//! Deterministic simulation core of A.D. 2027.
+//! Deterministic simulation core of A.D. 2028.
 //!
 //! Hard rules (see `AGENTS.md` §4):
 //! * integer / fixed-point math only, no floating point;

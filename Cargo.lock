@@ -3,5 +3,5 @@
 version = 3
 
 [[package]]
-name = "ad2027-core"
+name = "ad2028-core"
 version = "0.0.1"

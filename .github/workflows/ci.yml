@@ -93,6 +93,18 @@ jobs:
           path: web/dist
           retention-days: 7
 
+  licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: (cd web && npm ci) && (cd server && npm ci) && node scripts/check-licenses.mjs
+
   relay:
     runs-on: ubuntu-latest
     steps:

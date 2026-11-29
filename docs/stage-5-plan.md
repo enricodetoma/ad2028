@@ -1,5 +1,16 @@
 # Stage 5 plan — Open source launch & Mars bridge
 
+## Status (2026-11-29)
+
+**Done (as files and CI, not as a launch):** 5.1 contributor docs (`CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, issue and PR templates,
+`docs/architecture.md`, `docs/translating.md`), 5.3 license tooling (`deny.toml` + `cargo-deny` job, `scripts/check-licenses.mjs`; no asset licenses to audit
+because there are no third-party assets), 5.4 versioning ADR 0003, 5.5 partial (changelog, tag-triggered `release.yml`; no staging site, production still deploys
+from `main`), 5.6 partial (`docs/ops/runbook.md`; no analytics, alerting or cost limits), 5.7 partial (static privacy and credits pages in en/it and footer links;
+no landing page beyond the game itself), 5.9/5.11 as documents (`docs/extending.md`, `docs/phase-2-design.md`).
+**Not done:** 5.2 (the contribution workflow after going public is an owner decision; `CONTRIBUTING.md` documents the proposal and `AGENTS.md` §10 is unchanged),
+5.8 launch (repository visibility, announcements, press kit are the owner's), 5.9 the actual layer/phase abstraction, 5.10 the Mars stub, 5.12 acceptance
+(no `v1.0.0` tag, no verified production deploy, no relay load test on Cloudflare).
+
 > Goal (from `AGENTS.md` §7): **public v1.0**. The repository is ready for outside contributors, the game is announced
 > and stable on https://ad2028.com, and the engine has proven extension points for the Mars phase (Phase 2) without any
 > Mars content being required for v1.0.

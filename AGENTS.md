@@ -3,36 +3,36 @@
 Guidance for AI coding agents (and human contributors) working on **A.D. 2028**.
 Read this file before making changes. Keep it up to date when decisions change.
 
-> Status: **pre-alpha, Stage 2 done at the level the plan can be verified from a cloud session.** Exists today: the deterministic Rust core
-> (`crates/core`: map generator, buildings and construction, economy with life support and Earth cargo, orbit and launches, climate, the four
-> goals, superpowers, `PlayerView` fog of war, replay saves), `crates/ai` (AI that plays from a `PlayerView`), `crates/sim` (headless AI-vs-AI),
-> `crates/wasm` (JSON game API), the Vite/TypeScript client in `web/` (playable single player in a Web Worker, lazy Three.js orbit view, `en`/`it`),
-> `tests/e2e` (Playwright), CI and the Cloudflare deploy for **ad2028.com**. Stages 3–5 are planned in `docs/stage-{3,4,5}-plan.md`; their status
-> is in §7. Everything marked ⏳ in "Repository layout" (§3) and under "Commands" (§6) is still the target, not the current state.
+> Status: **pre-alpha. Stages 1–3 are implemented; Stage 4 and 5 are partly done (see §7).** Exists today: the deterministic Rust core (`crates/core`: map generator,
+> buildings, economy with life support and Earth cargo, orbit, climate, the four goals, superpowers, fog of war, replay saves, diplomacy, teams), `crates/ai`,
+> `crates/sim`, `crates/wasm` (JSON game API), the Vite/TypeScript client in `web/` (single player and online, worker-hosted engine, tutorial scenarios, `en`/`it`),
+> the relay in `server/` (Cloudflare Worker + Durable Objects), `tests/e2e` (Playwright), CI (including a relay job, a nightly balance check and a release workflow)
+> and the Cloudflare deploy for **ad2028.com**. Everything marked ⏳ in "Repository layout" (§3) is still the target, not the current state.
 > When you create a piece of the structure, update the relevant section here.
 
 ## 0. Session handoff (read this first in a new session)
 
-**Where we are (2026-11-29):** Stage 1 and Stage 2 are implemented (see §7 for the step table and what is *not* verified). A human can play the
-whole Phase 1 loop against AI opponents in the browser: build a base, balance life support, launch satellites with a mass driver, fight the
-climate anomaly, assemble the shipyard modules and unlock Mars ("Martian Pioneer"). The site is deployed by the CI `deploy` job on every push to `main`
-([`docs/deploy.md`](docs/deploy.md)). There is **no relay server and no multiplayer yet** (Stage 3), and the balance is tuned against our own AI only
-([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
-Stages 2–5 are planned step by step in [`docs/stage-2-plan.md`](docs/stage-2-plan.md), [`docs/stage-3-plan.md`](docs/stage-3-plan.md),
-[`docs/stage-4-plan.md`](docs/stage-4-plan.md) and [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
+**Where we are (2026-11-29):** Stages 1–3 are implemented and Stages 4–5 partly (see §7 and the *Status* block at the top of each `docs/stage-N-plan.md` for exactly what
+is done, partial and not done). A human can play the whole Phase 1 loop against AI opponents in the browser, or online with friends (host a room, share the invite link,
+simultaneous turns, reconnection, turn timers, diplomacy and teams in the engine). The site is deployed by the CI `deploy` job on every push to `main`
+([`docs/deploy.md`](docs/deploy.md)); the relay is configured to deploy from CI too but **has never been deployed**, and nothing here has been verified against the real
+Cloudflare account. There is **no final art or audio** and **Mars is not implemented**. Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
+Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 91 core + 5 ai + 4 sim + 14 wasm Rust tests, 33 web tests and 9 e2e tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 104 core + 6 ai + 5 sim + 15 wasm Rust tests, 53 web tests, 19 relay unit tests (+5 integration) and 21 e2e tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
   && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 # client (needs: rustup target add wasm32-unknown-unknown; cargo install wasm-bindgen-cli --version 0.2.100 --locked)
-cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint && npm run typecheck && npm test && npm run build
-# e2e (needs the web build above; PW_CHROMIUM=/path/to/chromium to use an existing browser)
-cd tests/e2e && npm ci && npx playwright test --trace off
+cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint && npm run typecheck && npm test && npm run build && npm run check:bundle
+# relay
+cd server && npm ci && npm run typecheck && npm run lint && npm test
+# e2e (needs the web build above; starts the preview server and a local relay with wrangler dev; PW_CHROMIUM=/path/to/chromium to reuse a browser)
+cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx playwright test --trace off
 ```
 
 **Code map (`crates/core/src/`):**
@@ -42,13 +42,14 @@ cd tests/e2e && npm ci && npx playwright test --trace off
 | `fixed.rs`, `rng.rs`, `hash.rs`, `hex.rs`, `ids.rs` | `Permille`/`mul_div`, in-repo `Pcg32`, `Fnv1a64`, axial `HexCoord`, `PlayerId`/`TeamId` |
 | `map.rs` / `mapgen.rs` | `LunarMap` and the seeded generator (fair starts count only *buildable* resource hexes) |
 | `resources.rs` | `ResourceKind` (8), `Stock` (integer, checked/saturating, `scaled_permille`) |
-| `orders.rs` | `Order::{Build, Demolish, RequestCargo, Launch}`, `Submission`, `RejectReason` (17 codes) |
+| `orders.rs` | `Order::{Build, Demolish, RequestCargo, Launch, ProposeTreaty, AcceptTreaty, DeclareWar, Sabotage, GiftCredits}`, `Submission`, `RejectReason` (21 codes) |
 | `turn.rs` | `resolve_turn` (pipeline in the module docs: validate → conflicts → apply → economy → climate → goals), `Event`, `TurnReport` |
 | `economy.rs`, `climate.rs`, `goals.rs` | per-turn production/upkeep/shortages/cargo/construction; anomaly and disaster levels; the four goals and `PlayerPhase` |
+| `diplomacy.rs` | `Relation` (peace/war/alliance), `TreatyKind`, `Proposal`; teams are `GameSetup.teams` (shared vision, gifts, shared Mars unlock) |
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `superpowers`, `mapgen` (`RULES_VERSION` = 2) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `superpowers`, `mapgen` (`RULES_VERSION` = 3) |
 | `tests.rs` | rule tests and the golden scripted game |
 
 **Other code:**
@@ -69,14 +70,18 @@ cd tests/e2e && npm ci && npx playwright test --trace off
 | `web/src/saves.ts`, `tutorial.ts` | IndexedDB saves; tutorial scenario loader/runner and highlight API |
 | `data/scenarios/*.json` | tutorial scenarios |
 | `tests/e2e/` | Playwright specs against the production build |
-| `docs/adr/`, `docs/balance/` | ADR 0001 (saves), balance notes with sim numbers |
+| `web/src/net-protocol.ts`, `host-coordinator.ts`, `net-session.ts`, `relay-client.ts`, `online.ts`, `cloud-save.ts` | online play: game messages, the host's turn coordinator (orders, timers, AI takeover, per-seat views), `HostSession`/`GuestSession`, WebSocket link with reconnection, lobby UI flows, encrypted cloud saves |
+| `web/src/scenarios.ts`, `data/scenarios/*.json` | the four tutorial scenarios |
+| `server/src/` | `protocol.ts` (relay envelope), `room.ts` (`RoomCore`: pure room logic, tested without a runtime), `room-do.ts`/`limiter-do.ts`/`index.ts` (Cloudflare adapters), integration tests against `wrangler dev` |
+| `docs/adr/`, `docs/balance/`, `docs/ops/` | ADRs 0001–0003, balance notes and baseline, soak results and runbook |
+| `docs/protocol.md`, `architecture.md`, `translating.md`, `extending.md`, `performance.md`, `phase-2-design.md` | reference documents |
 
 **Things a new session must know (caveats, not bugs we hid):**
 - **Golden hashes were recorded from our own output** (`GOLDEN_SPIRAL_5` in `hex.rs`, `GOLDEN_MAP_2028_4P` in `mapgen.rs`, `GOLDEN_SCRIPTED_GAME` in `tests.rs`).
   They catch accidental change; they do not prove the rules are right. Update them deliberately and say so in the commit message.
 - **All balance numbers are placeholders tuned against our AI** (`data/*.rs`, `docs/balance/stage-2.md`). The acceptance criterion "≥ 90 % of seeds in the target window"
   is **not fully met** (see that file). A human plays differently.
-- **Placeholder conflict rules** (hex and orbital slot): contenders all bounce, nobody pays. Stage 3 step 3.11 replaces them.
+- **Conflict rules** are decided in ADR 0002 (closest contender wins a hex, ties by the game PRNG; slots are shared round-robin by fewest satellites). They are still a design choice that human playtests may overturn.
 - **`generate` can return `MapGenError::NoValidStarts`** on small maps with many players. Callers must handle it (the sim counts it, the UI shows a keyed error).
 - **Saves are replays** (setup + submissions + state hash): any rules change makes old saves fail with `save.version_mismatch`/`save.hash_mismatch` by design.
 - `rust-version = "1.80"` in `Cargo.toml` was **not verified**; development used Rust 1.97. The CI workflow uses stable.
@@ -85,17 +90,21 @@ cd tests/e2e && npm ci && npx playwright test --trace off
   The 3D orbit view is a schematic and was only checked to open without errors.
 - **i18n:** flat keys plus the ICU plural subset (`{n, plural, one {…} other {…}}`); `check:locales` validates keys, placeholders and plural categories.
   Canvas text is limited to player numbers (bare digits).
-- **Deploy status:** the CI `deploy` job succeeded once (2026-11-29); loading https://ad2028.com in a browser and the CSP headers as served by Cloudflare are **not verified**
-  from a cloud session (the new game uses a module Web Worker and `wasm-unsafe-eval`; check the CSP in production, `worker-src` falls back to `script-src 'self'`).
+- **Deploy status:** the CI `deploy` job succeeded once (2026-11-29, before the game existed); loading https://ad2028.com in a browser and the CSP headers as served by Cloudflare are **not verified**
+  from a cloud session (the game uses a module Web Worker and `wasm-unsafe-eval`; check the CSP in production, `worker-src` falls back to `script-src 'self'`).
 - Web dependencies are pinned to majors that pass `npm audit` (vitest 5, vite 7, TypeScript 5.9, ESLint 9, three 0.181, @playwright/test 1.63).
-- Not implemented yet: relay and multiplayer (Stage 3), diplomacy, co-op teams, He-3 sink, real art/audio, accessibility audit.
+- **Online play was verified against `wrangler dev` (workerd) and an in-memory relay, never against real Cloudflare.** Not verified: the deployed relay and custom domains, Durable Object cost/CPU,
+  the production CSP with the relay origin and a module worker, and play across real networks. There is a soak test (`docs/ops/soak.md`) with local numbers only.
+- **Online gaps:** no lobby UI to assign teams (teams exist via the config/API), no map pings, no manual save hand-off, the AI never proposes treaties or declares war, and
+  `AGENTS.md` §4.3's "never replay previously sent orders" is honoured (a returning guest only gets a fresh view).
+- **Not implemented:** He-3 sink, final art and audio, Mars (no layer abstraction, no `Phase2`; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). **Workflow (owner's rule, 2026-11-29): commit and push directly to `main`; no feature branches,
   no pull requests** (§10). If a cloud session's own instructions name a different branch, follow the session and tell the owner (this session worked on `ccr-ecc812c1-1bmv7z`).
 
 **Recommended next actions (pick with the owner):**
-1. **Owner:** open the deployed site, play a full game, and confirm the CSP/worker setup works in production; decide the open questions in `docs/stage-3-plan.md`.
-2. Stage 3 (multiplayer): the pure parts come first (protocol, room logic), then the Worker/Durable Object adapter.
-3. Rebalance with human playtests; the AI-only numbers are a starting point.
+1. **Owner:** deploy the relay (`docs/deploy.md`), open the site, play a full game alone and online, confirm the CSP and worker setup in production, and decide the contribution workflow (§10 versus `CONTRIBUTING.md`).
+2. Human playtests, then a balance pass (`docs/balance/`); art and audio need decisions and licensed assets (Stage 4 steps 4.8–4.10).
+3. Mars: introduce a layer abstraction and `Phase2` (`docs/extending.md`, `docs/phase-2-design.md`).
 
 ## 1. Project summary
 
@@ -196,7 +205,11 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 /.github/workflows/ci.yml          ✅ rust job (fmt, clippy, tests, no-float), web job (wasm build, locales, lint, typecheck, tests, build, Playwright e2e), simulator smoke run, deploy job (main only)
 /scripts/check-no-float.sh         ✅ fails on f32/f64/decimal literals in crates/core
 /scripts/build-wasm.sh             ✅ core → WASM → web/src/wasm
-/scripts/check-locales.mjs         ✅ locale key/placeholder parity
+/scripts/check-locales.mjs         ✅ locale key/placeholder/plural parity
+/scripts/check-bundle.mjs          ✅ gzip size budgets for the production bundle
+/scripts/check-licenses.mjs        ✅ production npm dependency licenses
+/deny.toml                         ✅ cargo-deny configuration
+/CONTRIBUTING.md, CODE_OF_CONDUCT.md, SECURITY.md, CHANGELOG.md  ✅ project files
 /crates/
   core/                            ✅ game rules (no text, no float, no I/O); src/data/ holds the rules tables
   wasm/                            ✅ [1.4, 2.12] wasm-bindgen glue: map preview API and the JSON game API (`game.rs`)
@@ -205,12 +218,12 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 /data/scenarios/                   ✅ [2.16] tutorial scenarios (JSON); AI params are Rust presets for now; rules tables are Rust consts in crates/core/src/data/
 /locales/en.json, it.json          ✅ [1.5] en is the source of truth
 /web/                              ✅ [1.4] TypeScript client (Vite); wrangler.jsonc + public/_headers = production hosting config [1.6]
-/server/                           ⏳ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler)
+/server/                           ✅ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler), pure `RoomCore` + adapters + tests
 /tests/e2e/                        ✅ [2.13] Playwright specs against the production build
 /docs/
   stage-2-plan.md                  ✅ concrete Stage 2 steps, acceptance criteria, open questions
   stage-3-plan.md … stage-5-plan.md ✅ same for multiplayer, polish & balance, open source launch & Mars bridge
-  deploy.md                        ✅ how ad2028.com is deployed (Cloudflare Workers Static Assets), secrets, manual deploy
+  deploy.md                        ✅ how ad2028.com and the relay are deployed, secrets, manual deploy
   adr/                             ✅ architecture decision records (0001 replay-based saves)
   balance/                         ✅ [2.11] tuning notes and sim summaries (`stage-2.md`)
 ```
@@ -295,10 +308,16 @@ cd tests/e2e && npm ci && npx playwright test --trace off
 # Headless balance sim (text, json or csv; deterministic for any --jobs)
 cargo run -p ad2028-sim --release -- --games 1000 --players 5 --seed 42 --jobs auto
 
-# --- Below: not created yet ---
+# Relay (local; copy .dev.vars.example to .dev.vars first)
+cd server && npx wrangler dev --port 8787 --local
+cd server && npm test                                          # unit tests
+cd server && RELAY_URL=http://localhost:8787 npx vitest run    # + integration tests against the running relay
+cd web && RELAY_URL=http://localhost:8787 SOAK_ROOMS=50 SOAK_TURNS=100 npx vitest run src/soak --reporter=verbose   # bot soak test
 
-# Relay (local)
-cd server && npx wrangler dev
+# Production bundle checks
+cd web && npm run check:bundle && node ../scripts/check-licenses.mjs
+# Balance regression against the committed baseline
+cargo run -p ad2028-sim --release -- --check docs/balance/baseline.json --jobs auto
 ```
 
 Keep this list truthful: when a command is added, renamed or removed, edit this section in the same change.
@@ -364,6 +383,8 @@ Status: ✅ steps 2.1–2.16 are implemented. 2.11 is only partly met (see `docs
 
 ### Stage 3 steps (detail: [`docs/stage-3-plan.md`](docs/stage-3-plan.md))
 
+Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and two-browser Playwright tests; 3.17 acceptance holds locally only. Gaps: no team-assignment lobby UI, no map pings, relay never deployed, Cloudflare cost/CPU unmeasured.
+
 | Step | Deliverable | Needs |
 |------|-------------|-------|
 | 3.1 | Wire protocol spec (relay envelope + game messages, versions, keyed errors) | Stage 2 |
@@ -386,6 +407,9 @@ Status: ✅ steps 2.1–2.16 are implemented. 2.11 is only partly met (see `docs
 
 ### Stage 4 steps (detail: [`docs/stage-4-plan.md`](docs/stage-4-plan.md))
 
+Status: partly done. ✅ 4.4, 4.6 (game screen and dialogs), 4.7 (four scenarios), 4.11 budgets, 4.12 (plurals, pseudo-locale, guide), 4.13 (randomised core tests); partial 4.2, 4.12, 4.13.
+⏳ 4.1, 4.3, 4.5 (mostly), 4.8–4.10 (art and audio), 4.14 (playtests), 4.15.
+
 | Step | Deliverable | Needs |
 |------|-------------|-------|
 | 4.1 | Sim CLI v1 (scenario matrices, statistics, JSON reports) | 2.10 |
@@ -405,6 +429,9 @@ Status: ✅ steps 2.1–2.16 are implemented. 2.11 is only partly met (see `docs
 | 4.15 | Acceptance | all |
 
 ### Stage 5 steps (detail: [`docs/stage-5-plan.md`](docs/stage-5-plan.md))
+
+Status: documents and CI only. ✅ 5.1, 5.3 (tooling), 5.4 (ADR 0003), partial 5.5/5.6/5.7/5.9/5.11 (changelog, release workflow, runbook, privacy and credits pages, `docs/extending.md`, `docs/phase-2-design.md`).
+⏳ 5.2 (owner decision), 5.8 launch, the layer abstraction (5.9), the Mars stub (5.10), 5.12.
 
 | Step | Deliverable | Needs |
 |------|-------------|-------|
@@ -446,6 +473,9 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Saves are **replays** (setup + per-turn submissions + state hash), not a `GameState` JSON dump: no serde in the core, bit-identical by construction (ADR 0001). Supersedes the "GameState JSON" wording above. |
 | 2026-11-29 | Client/engine boundary: JSON messages tagged by `type` with `protocol_version`; the engine runs in a Web Worker behind a `GameSession`; the UI only sees `PlayerView`. Order prices and valid sites come from the core (perks exposed in the view), never re-implemented in TypeScript. |
 | 2026-11-29 | Stage 2 answers actually implemented: 1 turn = 1 month is *not* modelled in text (turns are abstract); shade quota = ceil(warming / players); goal 3 must hold 3 turns; goal 1 needs 5 clean turns; rivals' goal progress is public; vision = radius 4 around own structures (build range 3); climate severity drawn from the game PRNG. Numbers are placeholders (`docs/balance/stage-2.md`). |
+| 2026-11-29 | Conflict rules (ADR 0002): closest contender wins a hex (PRNG on ties), slots shared round-robin by fewest satellites. Diplomacy is peace/war/alliance between teams; war enables sabotage of enemy satellites; alliances and teams share vision; teams share the Mars unlock (granted when all members finish) and can gift Credits; nothing is traded. |
+| 2026-11-29 | Relay: a separate Worker (`relay.ad2028.com`) with one Durable Object per room, WebSocket Hibernation, tokens stored as SHA-256 hashes, cloud saves encrypted by the host. No accounts, no public room list, no text chat, no end-to-end payload encryption, no host migration (a returning host resumes from its autosave or the cloud save). |
+| 2026-11-29 | Versioning and compatibility: ADR 0003. Open question 'contribution workflow after going public' (PRs from forks, maintainer pushes to `main`) is *proposed* in `CONTRIBUTING.md` and not yet an owner decision. |
 | _open_ | Stage 2 design questions (serialization, turn length, shade quota, goal-3 hold time, vision, climate randomness): see `docs/stage-2-plan.md` table. |
 | _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
 | _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |

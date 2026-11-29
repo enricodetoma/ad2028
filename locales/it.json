@@ -358,5 +358,7 @@
   "tutorial.orbit.launchpad": "Ora una rampa di lancio per mandarli su (un mass driver è più economico per lancio ma costa molto di più da costruire).",
   "tutorial.orbit.ready": "Termina i turni finché la rampa non è operativa.",
   "tutorial.orbit.launch": "Nel pannello Orbita metti in coda uno schermo solare per L1. Servono minerali e crediti.",
-  "tutorial.orbit.arrive": "Termina i turni finché non arriva: gli schermi a L1 raffreddano la Terra e contano per l'obiettivo 3."
+  "tutorial.orbit.arrive": "Termina i turni finché non arriva: gli schermi a L1 raffreddano la Terra e contano per l'obiettivo 3.",
+  "footer.privacy": "Privacy",
+  "footer.credits": "Crediti"
 }

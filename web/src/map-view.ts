@@ -1,10 +1,37 @@
 /**
- * Pan / zoom / hover controller that owns a `MapRenderer`. The UI talks to this class, not to the
- * canvas. Pointer events cover mouse, touch and pen; wheel and `+`/`-` keys zoom.
+ * Pan / zoom / rotate / hover controller that owns a `MapRenderer`. The UI talks to this class,
+ * not to the canvas. Pointer events cover mouse, touch and pen; the wheel zooms. The view turns in
+ * steps of 60° and tilts between the oblique and the flat top-down look, both animated (and
+ * instant when the player prefers reduced motion).
  */
 import type { MapData, Tile } from './core';
 import { hexToWorld } from './hexmath';
+import {
+  PERSPECTIVE_TILT,
+  Projection,
+  ROTATION_STEP,
+  TOPDOWN_TILT,
+  centerKeeping,
+  stepToward,
+  type ArrowKey,
+} from './projection';
 import type { MapRenderer, Overlay, ViewState } from './renderer';
+
+const ANIMATION_MS = 260;
+
+function prefersReducedMotion(): boolean {
+  try {
+    return (
+      typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    );
+  } catch {
+    return false;
+  }
+}
+
+function ease(t: number): number {
+  return t * t * (3 - 2 * t);
+}
 
 export interface MapViewOptions {
   onHover: (tile: Tile | null) => void;
@@ -14,7 +41,12 @@ export interface MapViewOptions {
 
 export class MapViewController {
   private map: MapData | undefined;
-  private view: ViewState = { cx: 0, cy: 0, scale: 10 };
+  private view: ViewState = { cx: 0, cy: 0, scale: 10, angle: 0, tilt: PERSPECTIVE_TILT };
+  /** Where the angle and tilt are heading; the view eases towards them. */
+  private target = { angle: 0, tilt: PERSPECTIVE_TILT };
+  private anim: { from: { angle: number; tilt: number }; start: number } | undefined;
+  private width = 1;
+  private height = 1;
   private fitScale = 10;
   private hover: Tile | null = null;
   private overlay: Overlay | undefined;
@@ -69,30 +101,97 @@ export class MapViewController {
   /** Re-centres and zooms to show the whole map. */
   refit(): void {
     if (!this.map) return;
-    this.view = this.renderer.fit(this.map);
-    this.fitScale = this.view.scale;
+    const fitted = this.renderer.fit(this.map, this.target.tilt);
+    this.view = { ...fitted, angle: this.target.angle, tilt: this.target.tilt };
+    this.anim = undefined;
+    this.fitScale = fitted.scale;
     this.schedule();
+  }
+
+  /** Turns the view by whole steps of 60° (positive = clockwise). */
+  rotate(steps: number): void {
+    this.target = { ...this.target, angle: this.target.angle + steps * ROTATION_STEP };
+    this.startAnimation();
+  }
+
+  /** Oblique view with raised hexes (`true`) or the flat top-down board (`false`). */
+  setPerspective(on: boolean): void {
+    const tilt = on ? PERSPECTIVE_TILT : TOPDOWN_TILT;
+    if (this.target.tilt === tilt) return;
+    this.target = { ...this.target, tilt };
+    this.startAnimation();
+  }
+
+  setGrid(on: boolean): void {
+    this.renderer.setGrid(on);
+    this.schedule();
+  }
+
+  /** The axial offset an arrow key moves the keyboard cursor, relative to the rotated screen. */
+  stepFor(key: ArrowKey, shift: boolean): { q: number; r: number } {
+    return stepToward(this.target.angle, key, shift);
+  }
+
+  /** The view's target rotation in whole 60° steps, normalised to 0..5 (for tests and labels). */
+  get rotationSteps(): number {
+    return ((Math.round(this.target.angle / ROTATION_STEP) % 6) + 6) % 6;
+  }
+
+  private startAnimation(): void {
+    if (this.map && this.view.tilt !== this.target.tilt) {
+      // Keep the fitted zoom meaningful across the two looks.
+      const fitted = this.renderer.fit(this.map, this.target.tilt);
+      this.view = { ...this.view, scale: this.view.scale * (fitted.scale / this.fitScale) };
+      this.fitScale = fitted.scale;
+    }
+    if (prefersReducedMotion()) {
+      this.view = { ...this.view, ...this.target };
+      this.anim = undefined;
+    } else {
+      this.anim = {
+        from: { angle: this.view.angle, tilt: this.view.tilt },
+        start: performance.now(),
+      };
+    }
+    this.schedule();
+  }
+
+  private projection(): Projection {
+    return new Projection(this.view, this.width, this.height);
+  }
+
+  private stepAnimation(now: number): boolean {
+    const a = this.anim;
+    if (!a) return false;
+    const t = Math.max(0, Math.min(1, (now - a.start) / ANIMATION_MS));
+    const k = ease(t);
+    this.view = {
+      ...this.view,
+      angle: a.from.angle + (this.target.angle - a.from.angle) * k,
+      tilt: a.from.tilt + (this.target.tilt - a.from.tilt) * k,
+    };
+    if (t >= 1) {
+      this.view = { ...this.view, ...this.target };
+      this.anim = undefined;
+      return false;
+    }
+    return true;
   }
 
   /** Centres the camera on a hex at `zoom` times the whole-map scale. */
   centerOn(q: number, r: number, zoom: number): void {
     const w = hexToWorld(q, r);
-    this.view = { cx: w.x, cy: w.y, scale: Math.min(90, this.fitScale * zoom) };
+    this.view = { ...this.view, cx: w.x, cy: w.y, scale: Math.min(90, this.fitScale * zoom) };
     this.schedule();
   }
 
   /** Zooms by a factor around a viewport point (CSS pixels relative to the canvas). */
   zoomAt(factor: number, x: number, y: number): void {
-    const rect = this.container.getBoundingClientRect();
-    const { cx, cy, scale } = this.view;
+    const { scale } = this.view;
     const next = Math.max(this.fitScale * 0.5, Math.min(90, scale * factor));
-    const wx = (x - rect.width / 2) / scale + cx;
-    const wy = (y - rect.height / 2) / scale + cy;
-    this.view = {
-      scale: next,
-      cx: wx - (x - rect.width / 2) / next,
-      cy: wy - (y - rect.height / 2) / next,
-    };
+    const world = this.projection().toWorld(x, y);
+    const c = centerKeeping(world, x, y, this.width, this.height, { ...this.view, scale: next });
+    this.view = { ...this.view, scale: next, ...c };
     this.schedule();
   }
 
@@ -110,10 +209,12 @@ export class MapViewController {
 
   private resize(): void {
     const rect = this.container.getBoundingClientRect();
-    this.renderer.resize(Math.max(1, rect.width), Math.max(1, rect.height));
+    this.width = Math.max(1, rect.width);
+    this.height = Math.max(1, rect.height);
+    this.renderer.resize(this.width, this.height);
     if (this.map) {
       const before = this.fitScale;
-      const fitted = this.renderer.fit(this.map);
+      const fitted = this.renderer.fit(this.map, this.target.tilt);
       this.fitScale = fitted.scale;
       // Keep the same relative zoom when the window changes size.
       this.view = { ...this.view, scale: this.view.scale * (fitted.scale / before) };
@@ -123,15 +224,17 @@ export class MapViewController {
 
   private schedule(): void {
     if (this.frame !== 0) return;
-    this.frame = requestAnimationFrame(() => {
+    this.frame = requestAnimationFrame((now) => {
       this.frame = 0;
       if (!this.map) return;
+      const animating = this.stepAnimation(now);
       this.renderer.setView(this.view);
       this.renderer.draw({
         map: this.map,
         hover: this.hover ? { q: this.hover.q, r: this.hover.r } : null,
         ...(this.overlay ? { overlay: this.overlay } : {}),
       });
+      if (animating) this.schedule();
     });
   }
 
@@ -152,10 +255,12 @@ export class MapViewController {
       if (Math.abs(dx) + Math.abs(dy) > 2) this.drag.moved = true;
       this.drag.x = e.clientX;
       this.drag.y = e.clientY;
+      // Keep the ground point that was under the pointer under it.
+      const { x, y } = this.local(e);
+      const world = this.projection().toWorld(x - dx, y - dy);
       this.view = {
         ...this.view,
-        cx: this.view.cx - dx / this.view.scale,
-        cy: this.view.cy - dy / this.view.scale,
+        ...centerKeeping(world, x, y, this.width, this.height, this.view),
       };
       this.schedule();
       return;

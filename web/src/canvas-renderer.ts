@@ -1,13 +1,26 @@
 /**
  * Canvas 2D implementation of `MapRenderer` for the lunar surface.
  *
+ * Two looks share one code path, blended by the camera tilt: the flat top-down board (tilt 1) and
+ * the default oblique view (tilt `PERSPECTIVE_TILT`) where each hex is a prism raised by its
+ * elevation, lit by the low polar Sun, with structures standing upright. Hexes are drawn back to
+ * front (painter's order) with off-screen culling; a chunk cache is deferred until profiling asks
+ * for it (docs/map-view-plan.md, M.9).
+ *
  * Meaning is never carried by colour alone (AGENTS.md §5): permanent shadow is hatched, eternal
- * light has a bright inner outline, and deposits use distinct shapes. Hexes are redrawn every frame
- * with off-screen culling; chunked per-zoom caching is a later optimisation if profiling asks for it.
+ * light has a bright inner outline, and deposits use distinct shapes.
  */
 import { DepositKind, Light, Terrain, indexOf, type MapData, type Tile } from './core';
-import { HEX_CORNERS, discBounds, hexToWorld, worldToHex } from './hexmath';
+import { discBounds, hexToWorld, type Point } from './hexmath';
 import { shapeOf } from './building-shapes';
+import {
+  EDGE_NEIGHBOURS,
+  PERSPECTIVE_TILT,
+  Projection,
+  relief as reliefOf,
+  type Camera,
+} from './projection';
+import { SKIRT_DEPTH, SUN, elevationHeight, sideShade, slopeBrightness } from './relief';
 import type { MapRenderer, Scene, StructureMark, ViewState } from './renderer';
 
 const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
@@ -34,11 +47,49 @@ const BACKGROUND = '#07090f';
 const UNKNOWN_FILL = '#0d1019';
 const MIN_SCALE_FOR_DETAIL = 9;
 
-function shade([r, g, b]: [number, number, number], elevation: number): string {
-  // Brighter on high ground, darker in depressions: ±28 for ±1000 m.
-  const d = Math.max(-28, Math.min(28, Math.round(elevation * 0.028)));
-  const c = (v: number) => Math.max(0, Math.min(255, v + d));
+type Rgb = [number, number, number];
+
+/** Brighter on high ground, darker in depressions: ±28 for ±1000 m. */
+function elevationShade(elevation: number): number {
+  return Math.max(-28, Math.min(28, Math.round(elevation * 0.028)));
+}
+
+function rgb([r, g, b]: Rgb, delta: number, factor = 1): string {
+  const c = (v: number) => Math.max(0, Math.min(255, Math.round((v + delta) * factor)));
   return `rgb(${c(r)},${c(g)},${c(b)})`;
+}
+
+/** Per-map data the renderer derives once: heights, base colours, neighbours and slope light. */
+interface Prepared {
+  map: MapData;
+  heights: Float64Array;
+  base: Rgb[];
+  /** Brightness offset from the slope towards the Sun; applied scaled by the relief. */
+  slope: Int8Array;
+  /** `6 * i + e`: index of the neighbour behind edge `e` of tile `i`, or -1 off the map. */
+  neighbours: Int32Array;
+  world: Point[];
+  /** Tile indices back to front for the cached angle. */
+  order: number[];
+  orderAngle: number;
+}
+
+/** Even-odd point-in-polygon test. */
+export function inPolygon(
+  x: number,
+  y: number,
+  pts: readonly (readonly [number, number])[],
+): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i];
+    const b = pts[j];
+    if (!a || !b) continue;
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) {
+      inside = !inside;
+    }
+  }
+  return inside;
 }
 
 export class CanvasMapRenderer implements MapRenderer {
@@ -47,9 +98,10 @@ export class CanvasMapRenderer implements MapRenderer {
   private width = 0;
   private height = 0;
   private dpr = 1;
-  private view: ViewState = { cx: 0, cy: 0, scale: 10 };
-  private cachedMap: MapData | undefined;
-  private fills: string[] = [];
+  private view: Camera = { cx: 0, cy: 0, scale: 10, angle: 0, tilt: PERSPECTIVE_TILT };
+  private grid = true;
+  private prepared: Prepared | undefined;
+  private proj = new Projection(this.view, 0, 0);
 
   mount(container: HTMLElement): HTMLElement {
     const canvas = document.createElement('canvas');
@@ -64,98 +116,242 @@ export class CanvasMapRenderer implements MapRenderer {
   resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
-    this.dpr = window.devicePixelRatio || 1;
+    this.dpr = (typeof window === 'undefined' ? 1 : window.devicePixelRatio) || 1;
     if (this.canvas) {
       this.canvas.width = Math.max(1, Math.round(width * this.dpr));
       this.canvas.height = Math.max(1, Math.round(height * this.dpr));
       this.canvas.style.width = `${width}px`;
       this.canvas.style.height = `${height}px`;
     }
+    this.proj = new Projection(this.view, this.width, this.height);
   }
 
   setView(view: ViewState): void {
     this.view = view;
+    this.proj = new Projection(view, this.width, this.height);
   }
 
-  fit(map: MapData): ViewState {
+  setGrid(on: boolean): void {
+    this.grid = on;
+  }
+
+  fit(map: MapData, tilt: number): ViewState {
     const { width, height } = discBounds(map.radius);
-    const scale = Math.max(2, Math.min(this.width / width, this.height / height) * 0.96);
-    return { cx: 0, cy: 0, scale };
+    const relief = reliefOf(tilt);
+    // The oblique view is shorter, but raised hexes and the edge wall add height back.
+    const needHeight = height * tilt + (1.4 + SKIRT_DEPTH) * relief;
+    const scale = Math.max(2, Math.min(this.width / width, this.height / needHeight) * 0.96);
+    return { cx: 0, cy: 0, scale, angle: 0, tilt };
   }
 
-  private toScreen(wx: number, wy: number): [number, number] {
-    const { cx, cy, scale } = this.view;
-    return [(wx - cx) * scale + this.width / 2, (wy - cy) * scale + this.height / 2];
+  private prepare(map: MapData): Prepared {
+    if (this.prepared?.map === map) return this.prepared;
+    const n = map.tiles.length;
+    const heights = new Float64Array(n);
+    const base: Rgb[] = [];
+    const slope = new Int8Array(n);
+    const neighbours = new Int32Array(n * 6);
+    const world: Point[] = [];
+    for (const [i, t] of map.tiles.entries()) {
+      heights[i] = elevationHeight(t.elevation, t.known);
+      base.push(TERRAIN_FILL[t.terrain]);
+      world.push(hexToWorld(t.q, t.r));
+      for (const [e, off] of EDGE_NEIGHBOURS.entries()) {
+        neighbours[i * 6 + e] = indexOf(map.radius, t.q + off.q, t.r + off.r);
+      }
+    }
+    for (const [i, t] of map.tiles.entries()) {
+      if (!t.known) continue;
+      const diffs: (number | undefined)[] = [];
+      for (let e = 0; e < 6; e++) {
+        const nb = map.tiles[neighbours[i * 6 + e] ?? -1];
+        diffs.push(nb?.known ? nb.elevation - t.elevation : undefined);
+      }
+      slope[i] = slopeBrightness(diffs);
+    }
+    this.prepared = { map, heights, base, slope, neighbours, world, order: [], orderAngle: NaN };
+    return this.prepared;
+  }
+
+  /** Tile indices from far to near for the current view angle (cached while the angle holds). */
+  private orderFor(prep: Prepared): readonly number[] {
+    const angle = this.view.angle;
+    if (prep.orderAngle !== angle) {
+      const keys = prep.world.map((w) => this.proj.depth(w.x, w.y));
+      prep.order = prep.world.map((_, i) => i);
+      prep.order.sort((a, b) => {
+        const ka = keys[a];
+        const kb = keys[b];
+        if (!ka || !kb) return 0;
+        return ka.ry - kb.ry || ka.rx - kb.rx || a - b;
+      });
+      prep.orderAngle = angle;
+    }
+    return prep.order;
+  }
+
+  /** Top face of a hex in screen space (also the picking shape); `size` is in pixels. */
+  private topPolygon(sx: number, sy: number, size: number): [number, number][] {
+    return this.proj.corners.map((c) => [sx + c.x * size, sy + c.y * size]);
+  }
+
+  /** Quad of the side wall behind edge `e`, falling `drop` world units, or `null` if hidden. */
+  private sideQuad(
+    top: readonly [number, number][],
+    e: number,
+    drop: number,
+    scale: number,
+  ): [number, number][] | null {
+    if (!this.proj.facing[e] || drop <= 1e-6) return null;
+    const a = top[e];
+    const b = top[(e + 1) % 6];
+    if (!a || !b) return null;
+    const d = drop * scale;
+    return [a, b, [b[0], b[1] + d], [a[0], a[1] + d]];
   }
 
   pick(map: MapData, x: number, y: number): Tile | null {
-    const { cx, cy, scale } = this.view;
-    const wx = (x - this.width / 2) / scale + cx;
-    const wy = (y - this.height / 2) / scale + cy;
-    const { q, r } = worldToHex(wx, wy);
-    const i = indexOf(map.radius, q, r);
-    return map.tiles[i] ?? null;
+    const prep = this.prepare(map);
+    const order = this.orderFor(prep);
+    const { scale, tilt } = this.view;
+    const relief = reliefOf(tilt);
+    const size = scale - (this.grid ? Math.max(0, scale * 0.04) : 0);
+    // Nearest hex first: a raised hex hides the ones behind it.
+    for (let k = order.length - 1; k >= 0; k--) {
+      const i = order[k] ?? 0;
+      const w = prep.world[i];
+      const tile = map.tiles[i];
+      if (!w || !tile) continue;
+      const h = (prep.heights[i] ?? 0) * relief;
+      const [sx, sy] = this.proj.toScreen(w.x, w.y, h);
+      const reach = scale * 1.1;
+      if (Math.abs(x - sx) > reach || y < sy - reach || y > sy + reach + (h + SKIRT_DEPTH) * scale)
+        continue;
+      const top = this.topPolygon(sx, sy, size);
+      if (inPolygon(x, y, top)) return tile;
+      for (let e = 0; e < 6; e++) {
+        const nb = prep.neighbours[i * 6 + e] ?? -1;
+        const hn = nb < 0 ? -SKIRT_DEPTH * relief : (prep.heights[nb] ?? 0) * relief;
+        const quad = this.sideQuad(top, e, h - hn, scale);
+        if (quad && inPolygon(x, y, quad)) return tile;
+      }
+    }
+    return null;
+  }
+
+  /** Screen position of the top centre of hex `(q, r)`. */
+  private topCentre(prep: Prepared, q: number, r: number): [number, number] {
+    const w = hexToWorld(q, r);
+    const i = indexOf(prep.map.radius, q, r);
+    const h = (prep.heights[i] ?? 0) * reliefOf(this.view.tilt);
+    return this.proj.toScreen(w.x, w.y, h);
   }
 
   draw(scene: Scene): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const { map, hover, overlay } = scene;
-    if (this.cachedMap !== map) {
-      this.fills = map.tiles.map((t) =>
-        t.known ? shade(TERRAIN_FILL[t.terrain], t.elevation) : UNKNOWN_FILL,
-      );
-      this.cachedMap = map;
-    }
-    const { scale } = this.view;
+    const prep = this.prepare(map);
+    const order = this.orderFor(prep);
+    const { scale, tilt } = this.view;
+    const relief = reliefOf(tilt);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = BACKGROUND;
     ctx.fillRect(0, 0, this.width, this.height);
 
     const margin = scale * 1.2;
     const detail = scale >= MIN_SCALE_FOR_DETAIL;
-    const inset = Math.max(0, scale * 0.04);
+    const inset = this.grid ? Math.max(0, scale * 0.04) : 0;
+    const size = scale - inset;
 
-    for (const [i, tile] of map.tiles.entries()) {
-      const w = hexToWorld(tile.q, tile.r);
-      const [sx, sy] = this.toScreen(w.x, w.y);
-      if (sx < -margin || sy < -margin || sx > this.width + margin || sy > this.height + margin) {
+    const structuresAt = new Map<number, StructureMark[]>();
+    for (const m of overlay?.structures ?? []) {
+      const i = indexOf(map.radius, m.q, m.r);
+      const list = structuresAt.get(i);
+      if (list) list.push(m);
+      else structuresAt.set(i, [m]);
+    }
+
+    const markers: { i: number; sx: number; sy: number }[] = [];
+    for (const i of order) {
+      const tile = map.tiles[i];
+      const w = prep.world[i];
+      if (!tile || !w) continue;
+      const h = (prep.heights[i] ?? 0) * relief;
+      const [sx, sy] = this.proj.toScreen(w.x, w.y, h);
+      // Walls hang below the top, so a hex above the screen can still show its wall.
+      if (
+        sx < -margin ||
+        sx > this.width + margin ||
+        sy < -margin - (h + SKIRT_DEPTH + 1.4) * scale ||
+        sy > this.height + margin
+      ) {
         continue;
       }
-      this.hexPath(ctx, sx, sy, scale - inset);
-      ctx.fillStyle = this.fills[i] ?? '#888';
+      const top = this.topPolygon(sx, sy, size);
+      const rgbBase = prep.base[i] ?? [136, 136, 136];
+      const delta = elevationShade(tile.elevation) + Math.round((prep.slope[i] ?? 0) * relief);
+      const unknown = !tile.known;
+
+      // Side walls first, then the top.
+      if (relief > 0.02) {
+        for (let e = 0; e < 6; e++) {
+          const nb = prep.neighbours[i * 6 + e] ?? -1;
+          const hn = nb < 0 ? -SKIRT_DEPTH * relief : (prep.heights[nb] ?? 0) * relief;
+          const quad = this.sideQuad(top, e, h - hn, scale);
+          if (!quad) continue;
+          this.polygon(ctx, quad);
+          ctx.fillStyle = unknown ? '#090b13' : rgb(rgbBase, delta, sideShade(e));
+          ctx.fill();
+        }
+      }
+      this.polygon(ctx, top);
+      ctx.fillStyle = unknown ? UNKNOWN_FILL : rgb(rgbBase, delta);
       ctx.fill();
-      if (!tile.known) continue;
-      if (tile.light === Light.PermanentShadow) this.hatch(ctx, sx, sy, scale - inset, detail);
-      if (tile.light === Light.EternalLight) {
-        this.hexPath(ctx, sx, sy, (scale - inset) * 0.72);
-        ctx.strokeStyle = '#ffe066';
-        ctx.lineWidth = Math.max(1, scale * 0.1);
+      if (!this.grid) {
+        // Hides the hairline seams between neighbouring fills.
+        ctx.strokeStyle = ctx.fillStyle;
+        ctx.lineWidth = 1;
         ctx.stroke();
       }
-      if (tile.deposit) this.deposit(ctx, sx, sy, scale, tile.deposit.kind);
-      if (overlay && overlay.visible[i] === false) {
-        // Explored but out of sight: veiled, so it reads as "remembered" without relying on colour only
-        // (structures of others are not drawn there at all).
-        this.hexPath(ctx, sx, sy, scale - inset);
-        ctx.fillStyle = 'rgba(7,9,15,0.5)';
-        ctx.fill();
+      if (!unknown) {
+        if (tile.light === Light.PermanentShadow) this.hatch(ctx, sx, sy, size, detail);
+        if (tile.light === Light.EternalLight) {
+          this.hexPath(ctx, sx, sy, size * 0.72);
+          ctx.strokeStyle = '#ffe066';
+          ctx.lineWidth = Math.max(1, scale * 0.1);
+          ctx.stroke();
+        }
+        if (overlay && overlay.visible[i] === false) {
+          // Explored but out of sight: veiled, so it reads as "remembered" without relying on colour only
+          // (structures of others are not drawn there at all).
+          this.polygon(ctx, top);
+          ctx.fillStyle = 'rgba(7,9,15,0.5)';
+          ctx.fill();
+        }
+      }
+      if (tile.deposit || overlay?.highlights.has(i) || structuresAt.has(i)) {
+        markers.push({ i, sx, sy });
+      }
+    }
+
+    // Second pass, nearest last: what the player acts on must never hide behind a raised hex in
+    // front (an ice deposit on a crater floor, a building, a valid build site).
+    for (const { i, sx, sy } of markers) {
+      const tile = map.tiles[i];
+      if (!tile) continue;
+      if (tile.deposit) {
+        ctx.globalAlpha = overlay && overlay.visible[i] === false ? 0.5 : 1;
+        this.deposit(ctx, sx, sy, scale, tile.deposit.kind);
+        ctx.globalAlpha = 1;
       }
       if (overlay?.highlights.has(i)) this.highlight(ctx, sx, sy, scale);
+      for (const m of structuresAt.get(i) ?? []) this.structure(ctx, sx, sy, scale, m, relief);
     }
 
     if (overlay) {
-      for (const m of overlay.structures) {
-        const w = hexToWorld(m.q, m.r);
-        const [sx, sy] = this.toScreen(w.x, w.y);
-        if (sx < -margin || sy < -margin || sx > this.width + margin || sy > this.height + margin) {
-          continue;
-        }
-        this.structure(ctx, sx, sy, scale, m);
-      }
       for (const ping of overlay.pings ?? []) {
-        const w = hexToWorld(ping.q, ping.r);
-        const [sx, sy] = this.toScreen(w.x, w.y);
+        const [sx, sy] = this.topCentre(prep, ping.q, ping.r);
         ctx.strokeStyle = PLAYER_COLORS[ping.owner % PLAYER_COLORS.length] ?? '#fff';
         ctx.lineWidth = Math.max(2, scale * 0.12);
         for (const k of [1, 1.7, 2.4]) {
@@ -164,8 +360,7 @@ export class CanvasMapRenderer implements MapRenderer {
         }
       }
       if (overlay.selected) {
-        const w = hexToWorld(overlay.selected.q, overlay.selected.r);
-        const [sx, sy] = this.toScreen(w.x, w.y);
+        const [sx, sy] = this.topCentre(prep, overlay.selected.q, overlay.selected.r);
         this.hexPath(ctx, sx, sy, scale);
         ctx.strokeStyle = '#ffe066';
         ctx.lineWidth = Math.max(2.5, scale * 0.16);
@@ -174,14 +369,12 @@ export class CanvasMapRenderer implements MapRenderer {
     }
 
     for (const s of overlay ? [] : map.starts) {
-      const w = hexToWorld(s.q, s.r);
-      const [sx, sy] = this.toScreen(w.x, w.y);
+      const [sx, sy] = this.topCentre(prep, s.q, s.r);
       this.startMarker(ctx, sx, sy, scale, s.player);
     }
 
     if (hover) {
-      const w = hexToWorld(hover.q, hover.r);
-      const [sx, sy] = this.toScreen(w.x, w.y);
+      const [sx, sy] = this.topCentre(prep, hover.q, hover.r);
       this.hexPath(ctx, sx, sy, scale);
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
@@ -193,12 +386,24 @@ export class CanvasMapRenderer implements MapRenderer {
     this.canvas?.remove();
     this.canvas = undefined;
     this.ctx = undefined;
-    this.cachedMap = undefined;
+    this.prepared = undefined;
+  }
+
+  private polygon(
+    ctx: CanvasRenderingContext2D,
+    pts: readonly (readonly [number, number])[],
+  ): void {
+    ctx.beginPath();
+    pts.forEach(([px, py], i) => {
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
   }
 
   private hexPath(ctx: CanvasRenderingContext2D, x: number, y: number, size: number): void {
     ctx.beginPath();
-    HEX_CORNERS.forEach((c, i) => {
+    this.proj.corners.forEach((c, i) => {
       const px = x + c.x * size;
       const py = y + c.y * size;
       if (i === 0) ctx.moveTo(px, py);
@@ -238,6 +443,12 @@ export class CanvasMapRenderer implements MapRenderer {
     kind: DepositKind,
   ): void {
     const s = scale * 0.34;
+    ctx.save();
+    // Deposits lie on the ground: squashed with the view, like the hex itself.
+    ctx.translate(x, y);
+    ctx.scale(1, Math.max(0.7, this.view.tilt));
+    x = 0;
+    y = 0;
     ctx.beginPath();
     if (kind === DepositKind.WaterIce) {
       // Diamond.
@@ -262,6 +473,7 @@ export class CanvasMapRenderer implements MapRenderer {
     ctx.strokeStyle = '#0b0e16';
     ctx.lineWidth = Math.max(1, scale * 0.06);
     ctx.stroke();
+    ctx.restore();
   }
 
   /** Dashed ring plus a faint fill: a hex where the selected building may go. */
@@ -283,10 +495,28 @@ export class CanvasMapRenderer implements MapRenderer {
     y: number,
     scale: number,
     m: StructureMark,
+    relief: number,
   ): void {
     const color = PLAYER_COLORS[m.owner % PLAYER_COLORS.length] ?? '#fff';
     const poly = shapeOf(m.kind);
     const size = scale * (m.kind === 'base' ? 0.66 : 0.58);
+    if (relief > 0.05) {
+      // In the oblique view the silhouette stands on the hex: a soft shadow on the ground, cast away from the Sun.
+      const away = this.proj.rotate(-SUN.x, -SUN.y);
+      ctx.beginPath();
+      ctx.ellipse(
+        x + away.x * size * 0.5 * relief,
+        y + away.y * size * 0.5 * relief * this.view.tilt,
+        size * 0.95,
+        size * 0.95 * this.view.tilt * 0.7,
+        0,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fillStyle = `rgba(0,0,0,${(0.4 * relief).toFixed(2)})`;
+      ctx.fill();
+    }
+    y -= relief * size * 0.85;
     ctx.save();
     ctx.beginPath();
     if (poly) {

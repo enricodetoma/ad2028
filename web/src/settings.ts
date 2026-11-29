@@ -9,9 +9,20 @@ export interface Settings {
   volume: number;
   /** Interface text scale in percent (80..140). */
   scale: number;
+  /** Oblique map view with raised terrain (default) or the flat top-down board. */
+  perspective: boolean;
+  /** Draw the hex grid on the map. */
+  grid: boolean;
 }
 
-export const DEFAULT_SETTINGS: Settings = { sound: false, music: false, volume: 50, scale: 100 };
+export const DEFAULT_SETTINGS: Settings = {
+  sound: false,
+  music: false,
+  volume: 50,
+  scale: 100,
+  perspective: true,
+  grid: true,
+};
 const KEY = 'ad2028.settings';
 
 export function clampSettings(s: Partial<Settings>): Settings {
@@ -22,6 +33,8 @@ export function clampSettings(s: Partial<Settings>): Settings {
     music: typeof s.music === 'boolean' ? s.music : DEFAULT_SETTINGS.music,
     volume: num(s.volume, 0, 100, DEFAULT_SETTINGS.volume),
     scale: num(s.scale, 80, 140, DEFAULT_SETTINGS.scale),
+    perspective: typeof s.perspective === 'boolean' ? s.perspective : DEFAULT_SETTINGS.perspective,
+    grid: typeof s.grid === 'boolean' ? s.grid : DEFAULT_SETTINGS.grid,
   };
 }
 

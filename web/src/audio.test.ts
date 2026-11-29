@@ -11,6 +11,8 @@ describe('settings', () => {
       music: false,
       volume: 100,
       scale: 80,
+      perspective: true,
+      grid: true,
     });
     expect(clampSettings({ volume: Number.NaN, sound: 'yes' as unknown as boolean }).sound).toBe(
       false,
@@ -23,8 +25,16 @@ describe('settings', () => {
       getItem: (k: string) => mem.get(k) ?? null,
       setItem: (k: string, v: string) => void mem.set(k, v),
     };
-    saveSettings({ sound: true, music: true, volume: 30, scale: 120 }, storage);
-    expect(loadSettings(storage)).toEqual({ sound: true, music: true, volume: 30, scale: 120 });
+    const custom = {
+      sound: true,
+      music: true,
+      volume: 30,
+      scale: 120,
+      perspective: false,
+      grid: false,
+    };
+    saveSettings(custom, storage);
+    expect(loadSettings(storage)).toEqual(custom);
     mem.set('ad2028.settings', '{not json');
     expect(loadSettings(storage)).toEqual(DEFAULT_SETTINGS);
     expect(

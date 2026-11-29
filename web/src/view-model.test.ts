@@ -5,7 +5,9 @@ import type { Order } from './protocol';
 import { LocalSession, loopbackTransport } from './session';
 import {
   mapFromTiles,
+  marsGoals,
   marsMapFromView,
+  marsOverlayFromView,
   budgetAfter,
   goalStatuses,
   launchCapacity,
@@ -13,6 +15,7 @@ import {
   nodeUsage,
   orderCost,
   overlayFromView,
+  projectedMarsNet,
   projectedNet,
   zeroStock,
 } from './view-model';
@@ -121,11 +124,42 @@ describe('view model', () => {
         layer: 'mars' as const,
         radius,
         tiles: flat,
+        visible: '1'.repeat(n),
         colonies: [{ owner: 0, q: 0, r: 0 }],
         structures: [],
+        dust_level: 'clear' as const,
+        dust_turns_left: 0,
+        atmosphere: 0,
+        atmo_global_target: 180,
       },
     };
     expect(marsMapFromView(withMars)?.radius).toBe(3);
+  });
+
+  it('tracks all three Mars goals and Mars overlay in MarsStart', async () => {
+    const s = await LocalSession.create(loopbackTransport(wasm), {
+      seed: '2028',
+      radius: 18,
+      players: 2,
+      seats: ['human', 'easy'],
+      victory_mode: 'mars_scenario',
+      kit: 'mars_start',
+    });
+    const [v, rules] = [await s.view(), await s.rules()];
+    expect(v.mars).not.toBeNull();
+    expect(marsGoals(v, rules).map((g) => g.key)).toEqual([
+      'foothold',
+      'propellant_link',
+      'terraforming',
+    ]);
+    const map = marsMapFromView(v);
+    expect(map).toBeDefined();
+    if (map) {
+      const overlay = marsOverlayFromView(v, map, { orders: [], selected: null, highlights: [] });
+      expect(overlay.visible.some(Boolean)).toBe(true);
+      expect(overlay.visible.some((x) => !x)).toBe(true);
+    }
+    expect(projectedMarsNet(v, rules)).toBeDefined();
   });
 
   it('projects Turn 1 net balance matching the resolved Turn 1 idle balance', async () => {

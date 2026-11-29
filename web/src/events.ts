@@ -44,6 +44,8 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
     }
     case 'hex_contested':
       return tr.t('event.hex_contested', { q: e.q, r: e.r });
+    case 'mars_hex_contested':
+      return tr.t('event.mars_hex_contested', { q: e.q, r: e.r });
     case 'slot_contested':
       return tr.t('event.slot_contested', { node: tr.t(`orbit.${e.node}.name`) });
     case 'construction_started':
@@ -74,6 +76,8 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       });
     case 'life_support_shortage':
       return tr.t('event.life_support_shortage', { resource: tr.t(`resource.${e.resource}`) });
+    case 'mars_life_support_shortage':
+      return tr.t('event.mars_life_support_shortage', { resource: tr.t(`resource.${e.resource}`) });
     case 'climate_threshold':
       return tr.t('event.climate_threshold', { level: e.level });
     case 'climate_eased':
@@ -119,14 +123,37 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       return tr.t('event.mars_arrived', { player: who(ctx, e.player) });
     case 'mars_construction_started':
     case 'mars_construction_completed':
+    case 'mars_structure_demolished':
       return tr.t(`event.${e.type}`, {
         player: who(ctx, e.player),
         building: tr.t(`building.${e.kind}.name`),
         q: e.q,
         r: e.r,
       });
+    case 'mars_supply_requested':
+      return tr.t('event.mars_supply_requested', { due: e.due });
+    case 'mars_supply_delivered':
+      return tr.t('event.mars_supply_delivered');
+    case 'mars_dust_storm_started':
+      return tr.t('event.mars_dust_storm_started', {
+        level: tr.t(`dust.${e.level}`),
+        duration: e.duration,
+      });
+    case 'mars_dust_storm_ended':
+      return tr.t('event.mars_dust_storm_ended');
+    case 'mars_atmosphere_milestone':
+      return tr.t('event.mars_atmosphere_milestone', { level: e.level });
+    case 'mars_goal_completed':
+      return tr.t('event.mars_goal_completed', {
+        player: who(ctx, e.player),
+        goal: tr.t(`mars_goal.${e.goal}.name`),
+      });
     case 'mars_foothold_established':
       return tr.t('event.mars_foothold_established', { player: who(ctx, e.player) });
+    case 'phase2_completed':
+      return tr.t('event.phase2_completed', { player: who(ctx, e.player) });
+    case 'mars_campaign_won':
+      return tr.t('event.mars_campaign_won', { player: who(ctx, e.player) });
     case 'turn_advanced':
       return tr.t('event.turn_advanced', { turn: e.turn });
   }
@@ -142,8 +169,11 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
   switch (e.type) {
     case 'order_rejected':
     case 'hex_contested':
+    case 'mars_hex_contested':
     case 'slot_contested':
     case 'life_support_shortage':
+    case 'mars_life_support_shortage':
+    case 'mars_dust_storm_started':
     case 'climate_threshold':
     case 'war_declared':
     case 'satellite_destroyed':
@@ -154,7 +184,13 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'climate_eased':
     case 'treaty_concluded':
     case 'mars_arrived':
+    case 'mars_supply_delivered':
+    case 'mars_dust_storm_ended':
+    case 'mars_atmosphere_milestone':
+    case 'mars_goal_completed':
     case 'mars_foothold_established':
+    case 'phase2_completed':
+    case 'mars_campaign_won':
       return 'good';
     default:
       return 'info';

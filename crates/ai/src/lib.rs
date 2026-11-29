@@ -5,10 +5,11 @@
 //! so the same view and params always give the same orders (reproducible runs).
 //!
 //! Strategy, in priority order each turn:
-//! 1. emergency Earth cargo when a life-support resource is about to run dry;
-//! 2. launches: Shipyard modules, then shade satellites to L1 once the infrastructure is up;
-//! 3. buildings: first whatever fixes the worst projected life-support deficit, then a fixed
-//!    build order towards the four goals; deposits out of range are reached with outposts.
+//! 1. diplomacy (accept open treaties when cooperative);
+//! 2. emergency Earth cargo / emergency Mars supply pod when life support is about to run dry;
+//! 3. Mars (colony ship launch, storm-resilient power, local life support, and the 3 Mars goals);
+//! 4. orbital launches (Shipyard modules, L1 Solar Shades, MarsOrbit mirrors/comms in Phase 2);
+//! 5. lunar buildings (life-support deficits first, then Phase 1 build order + He-3 for Mars Reactors).
 
 #![cfg_attr(
     test,
@@ -30,7 +31,8 @@ use ad2028_core::data::orbit::{self, OrbitalNode, SatelliteKind};
 use ad2028_core::data::rules;
 use ad2028_core::goals::PlayerPhase;
 use ad2028_core::{
-    HexCoord, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock, StructureKind as K, Tile,
+    DustLevel, HexCoord, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock,
+    StructureKind as K,
 };
 
 /// Tunables of the AI. They change decision quality only, never rules, costs or vision.
@@ -42,11 +44,11 @@ pub struct AiParams {
     pub opening_delay: u32,
     /// Chance (permille) to do nothing on a turn.
     pub idle_permille: u32,
-    /// Maximum construction orders per turn.
+    /// Maximum construction orders per turn on each layer.
     pub max_builds: usize,
     /// Extra shade satellites beyond the estimated need.
     pub shade_margin: i64,
-    /// Whether the AI may order emergency Earth cargo.
+    /// Whether the AI may order emergency Earth cargo / Mars supply pods.
     pub emergency_cargo: bool,
     /// Turns of foresight when sizing the shade fleet.
     pub shade_lookahead: u32,
@@ -103,7 +105,7 @@ impl AiParams {
     }
 }
 
-/// Non-life-support build order: `(kind, how many in total)`.
+/// Non-life-support lunar build order: `(kind, how many in total)`.
 const BUILD_ORDER: &[(K, usize)] = &[
     (K::RegolithMine, 2),
     (K::Habitat, 1),
@@ -121,8 +123,10 @@ const BUILD_ORDER: &[(K, usize)] = &[
 
 /// Credits kept in hand when founding exploration outposts.
 const EXPLORE_RESERVE: i64 = 80;
-/// Upper bound on outposts (they only extend range and reveal the map).
+/// Upper bound on lunar outposts.
 const MAX_OUTPOSTS: usize = 10;
+/// Upper bound on Mars outposts.
+const MAX_MARS_OUTPOSTS: usize = 6;
 
 /// Minimum projected net per turn the AI wants on each life-support resource.
 const LIFE_MARGIN: i64 = 2;
@@ -130,7 +134,7 @@ const LIFE_MARGIN: i64 = 2;
 struct Plan<'a> {
     view: &'a PlayerView,
     budget: Stock,
-    /// Own structure kinds including those under construction, with their coordinates.
+    /// Own lunar structure kinds including those under construction, with their coordinates.
     own: Vec<(K, HexCoord, bool)>,
     occupied: BTreeSet<HexCoord>,
     base: HexCoord,
@@ -161,9 +165,16 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Construction cost for this player (superpower perks apply).
+    /// Lunar construction cost for this player (superpower perks apply).
     fn cost_of(&self, kind: K) -> Stock {
         buildings::cost(kind).scaled_permille(self.view.own.superpower.build_cost_permille())
+    }
+
+    /// Mars construction cost for this player (includes Mars surcharge & `MarsComms`).
+    fn mars_cost_of(&self, kind: K) -> Stock {
+        buildings::cost(kind)
+            .scaled_permille(self.view.own.superpower.build_cost_permille())
+            .scaled_permille(self.view.own.mars_cost_permille)
     }
 
     fn count(&self, kind: K) -> usize {
@@ -187,7 +198,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// Net per-turn balance of the four life-support resources once everything owned works.
+    /// Net per-turn balance of the lunar life-support resources once everything owned works.
     fn projected_net(&self) -> Stock {
         let mut net = Stock::ZERO;
         for (kind, coord, _) in &self.own {
@@ -213,7 +224,7 @@ impl<'a> Plan<'a> {
         net
     }
 
-    /// Hexes within build range of an own structure, free, and valid for `kind`.
+    /// Hexes within build range of an own lunar structure, free, and valid for `kind`.
     fn candidates(&self, kind: K) -> Vec<HexCoord> {
         let mut seen = BTreeSet::new();
         for (_, c, _) in &self.own {
@@ -233,7 +244,7 @@ impl<'a> Plan<'a> {
         seen.into_iter().collect()
     }
 
-    /// Best hex for `kind`: resource kinds take what they need, others avoid wasting rich hexes.
+    /// Best lunar hex for `kind`.
     fn best_site(&self, kind: K) -> Option<HexCoord> {
         let key = |c: &HexCoord| {
             let tile = self.view.tile_at(*c);
@@ -249,7 +260,7 @@ impl<'a> Plan<'a> {
         self.candidates(kind).into_iter().min_by_key(key)
     }
 
-    /// Tries to place `kind`; if no site is in range, extends towards a site with an outpost.
+    /// Tries to place `kind` on the Moon; if no site is in range, extends with an outpost.
     fn place(&mut self, kind: K) -> Placed {
         let cost = self.cost_of(kind);
         if !self.affordable(&cost) {
@@ -271,15 +282,12 @@ impl<'a> Plan<'a> {
         self.builds += 1;
     }
 
-    /// Outpost on the in-range hex that gets closest to the nearest valid site for `kind`.
     fn extend_towards(&mut self, kind: K) {
         let cost = self.cost_of(K::Outpost);
-        // Exploration must never starve the colony: keep a Credits reserve and cap the chain.
         let reserve = cost.saturating_add(&Stock::ZERO.with(R::Credits, EXPLORE_RESERVE));
         if !self.affordable(&reserve) || self.count(K::Outpost) >= MAX_OUTPOSTS {
             return;
         }
-        // Do not chain outposts while one is still being built: its range is not needed yet.
         if self.own.iter().any(|(k, _, op)| *k == K::Outpost && !*op) {
             return;
         }
@@ -295,7 +303,6 @@ impl<'a> Plan<'a> {
             })
             .collect();
         if targets.is_empty() {
-            // Nothing suitable is known: explore towards the nearest unseen hex.
             targets = all
                 .iter()
                 .copied()
@@ -327,15 +334,12 @@ impl<'a> Plan<'a> {
 /// Outcome of trying to fulfil one plan entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Placed {
-    /// Ordered.
     Yes,
-    /// Cannot afford it yet: save up.
     Wait,
-    /// No valid site is known or reachable yet (an outpost may have been ordered to find one).
     Blocked,
 }
 
-/// Which producer fixes the deficit of a life-support resource.
+/// Which lunar producer fixes the deficit of a life-support resource.
 fn producer_for(resource: R) -> K {
     match resource {
         R::Energy => K::SolarArray,
@@ -385,17 +389,20 @@ fn diplomacy(plan: &mut Plan<'_>, params: &AiParams) {
 }
 
 fn emergency_cargo(plan: &mut Plan<'_>, params: &AiParams) {
-    if !params.emergency_cargo || !plan.view.own.cargo_due.is_empty() {
+    if !params.emergency_cargo {
         return;
     }
-    let low = rules::LIFE_SUPPORT.iter().any(|k| {
-        let net = plan.view.own.last_net.get(*k);
-        net < 0 && plan.view.own.stock.get(*k) + net * 6 < 0
-    });
-    let cost = rules::CARGO_COST.scaled_permille(plan.view.own.superpower.cargo_cost_permille());
-    if low && plan.affordable(&cost.saturating_add(&Stock::ZERO.with(R::Credits, 100))) {
-        plan.spend(&cost);
-        plan.orders.push(Order::RequestCargo);
+    if plan.view.own.cargo_due.is_empty() {
+        let low = rules::LIFE_SUPPORT.iter().any(|k| {
+            let net = plan.view.own.last_net.get(*k);
+            net < 0 && plan.view.own.stock.get(*k) + net * 6 < 0
+        });
+        let cost =
+            rules::CARGO_COST.scaled_permille(plan.view.own.superpower.cargo_cost_permille());
+        if low && plan.affordable(&cost.saturating_add(&Stock::ZERO.with(R::Credits, 100))) {
+            plan.spend(&cost);
+            plan.orders.push(Order::RequestCargo);
+        }
     }
 }
 
@@ -419,6 +426,9 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
         &[OrbitalNode::LunarOrbit, OrbitalNode::L2],
     );
     let mut shades = mine(SatelliteKind::SolarShade, &[OrbitalNode::L1]);
+    let mut comms = mine(SatelliteKind::MarsComms, &[OrbitalNode::MarsOrbit]);
+    let mut mirrors = mine(SatelliteKind::OrbitalMirror, &[OrbitalNode::MarsOrbit]);
+
     let players = plan.view.rivals.len() + 1;
     let horizon = plan.view.turn.saturating_add(params.shade_lookahead);
     let quota = ad2028_core::climate::quota(horizon, players);
@@ -437,6 +447,7 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
         base.scaled_permille(plan.view.own.superpower.launch_cost_permille())
     };
     let energy_reserve = Stock::ZERO.with(R::Energy, 25);
+    let in_mars_race = plan.view.mars.is_some();
 
     while capacity > 0 {
         let use_md = md > 0 && capacity > lp;
@@ -447,6 +458,18 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
             (SatelliteKind::ShipyardModule, OrbitalNode::LunarOrbit)
         } else if infrastructure_ready && shades < wanted {
             (SatelliteKind::SolarShade, OrbitalNode::L1)
+        } else if in_mars_race
+            && params.max_builds >= 2
+            && comms < 1
+            && plan.budget.get(R::Minerals) > 260
+        {
+            (SatelliteKind::MarsComms, OrbitalNode::MarsOrbit)
+        } else if in_mars_race
+            && params.max_builds >= 3
+            && mirrors < 1
+            && plan.budget.get(R::Minerals) > 320
+        {
+            (SatelliteKind::OrbitalMirror, OrbitalNode::MarsOrbit)
         } else {
             break;
         };
@@ -473,33 +496,31 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
         capacity -= 1;
         match kind {
             SatelliteKind::ShipyardModule => modules += 1,
-            _ => shades += 1,
+            SatelliteKind::SolarShade => shades += 1,
+            SatelliteKind::MarsComms => comms += 1,
+            SatelliteKind::OrbitalMirror => mirrors += 1,
+            SatelliteKind::RelayPower => {}
         }
     }
 }
 
-/// Mars kinds in the order the AI wants them: the three foothold buildings, then growth.
-const MARS_BUILD_ORDER: &[(K, usize)] = &[
-    (K::SolarArray, 1),
-    (K::IceMiner, 1),
-    (K::Greenhouse, 1),
-    (K::SolarArray, 2),
-    (K::Habitat, 1),
-];
-
-/// Phase 2: once a pioneer, send the colony ship; once the colony exists, build the foothold.
+/// Phase 2 Mars strategy: launch colony ship (for Pioneers AND catch-up!), survive dust storms,
+/// build local life support, and pursue all 3 Phase 2 goals.
 fn mars(plan: &mut Plan<'_>, params: &AiParams) {
     let view = plan.view;
     let me = view.viewer;
+
+    // 1. Launch colony ship for any Phase1Complete seat (catch-up unlocked).
     if view.own.phase == PlayerPhase::Phase1Complete
-        && view.pioneers.contains(&me)
+        && view.own.mars_arrival.is_none()
         && plan.operational(K::Shipyard) > 0
-        && plan.affordable(&rules::MARS_SHIP_COST)
+        && plan.affordable(&view.own.mars_ship_cost)
     {
-        plan.spend(&rules::MARS_SHIP_COST);
+        plan.spend(&view.own.mars_ship_cost);
         plan.orders.push(Order::LaunchColonyShip);
         return;
     }
+
     let Some(mars) = view.mars.as_ref() else {
         return;
     };
@@ -511,77 +532,289 @@ fn mars(plan: &mut Plan<'_>, params: &AiParams) {
     else {
         return;
     };
-    let rr = i32::try_from(mars.radius).unwrap_or(0);
-    // Tiles are row-major over the hex disc (same layout as `PlayerView::coords`).
-    let tile_at = |c: HexCoord| -> Option<&Tile> {
-        if c.r < -rr || c.r > rr {
-            return None;
+
+    // 2. Emergency Mars supply pod if Mars life support is running dry and lunar launchers exist.
+    let launchers = plan.operational(K::MassDriver) + plan.operational(K::Launchpad);
+    if params.emergency_cargo
+        && view.own.mars_supply_due.is_empty()
+        && launchers > 0
+        && !view
+            .own
+            .mars_goals
+            .is_done(ad2028_core::MarsGoalId::Foothold)
+    {
+        let mars_low = rules::LIFE_SUPPORT.iter().any(|k| {
+            let net = view.own.mars_last_net.get(*k);
+            net < 0 && view.own.mars_life_stock.get(*k) + net * 5 < 0
+        });
+        let supply_cost = rules::MARS_SUPPLY_COST
+            .scaled_permille(view.own.superpower.mars_supply_cost_permille());
+        if mars_low
+            && plan.affordable(&supply_cost.saturating_add(&Stock::ZERO.with(R::Credits, 60)))
+        {
+            plan.spend(&supply_cost);
+            plan.orders.push(Order::SendMarsSupply);
         }
-        let qmin = (-rr).max(-rr - c.r);
-        let qmax = rr.min(rr - c.r);
-        if c.q < qmin || c.q > qmax {
-            return None;
-        }
-        let mut index = 0usize;
-        for r in -rr..c.r {
-            let width = rr.min(rr - r) - (-rr).max(-rr - r) + 1;
-            index += usize::try_from(width).ok()?;
-        }
-        mars.tiles.get(index + usize::try_from(c.q - qmin).ok()?)
-    };
+    }
+
     let mut taken: BTreeSet<HexCoord> = mars
         .structures
         .iter()
         .map(|s| s.coord)
         .chain(mars.colonies.iter().map(|(_, c)| *c))
         .collect();
-    let own: Vec<(K, HexCoord)> = mars
+    let mut own: Vec<(K, HexCoord, bool)> = mars
         .structures
         .iter()
         .filter(|s| s.owner == me)
-        .map(|s| (s.kind, s.coord))
+        .map(|s| (s.kind, s.coord, s.operational()))
         .collect();
-    let mut placed = 0;
-    for (kind, target) in MARS_BUILD_ORDER {
-        if placed >= params.max_builds.min(2) {
-            return;
+
+    let mars_count = |own: &[(K, HexCoord, bool)], k: K| -> usize {
+        own.iter().filter(|(kind, _, _)| *kind == k).count()
+    };
+
+    // Projected Mars life-support balance; normal/hard plan solar output conservatively for dust storms.
+    let solar_estimate_pm = if params.max_builds >= 2 {
+        DustLevel::Regional.solar_permille()
+    } else {
+        DustLevel::Clear.solar_permille()
+    };
+    let projected_mars_net = |own: &[(K, HexCoord, bool)]| -> Stock {
+        let mut net = rules::MARS_COLONY_OUTPUT
+            .saturating_add(&rules::MARS_COLONY_UPKEEP.scaled_permille(-1000));
+        let mut he3_budget = view.own.stock.get(R::Helium3);
+        for (kind, _, _) in own {
+            if *kind == K::Reactor {
+                if he3_budget < rules::REACTOR_HE3_UPKEEP {
+                    continue;
+                }
+                he3_budget -= rules::REACTOR_HE3_UPKEEP;
+            }
+            let mut out = buildings::output(*kind);
+            if *kind == K::SolarArray {
+                out = out.scaled_permille(
+                    view.own.superpower.solar_permille() * solar_estimate_pm / 1000,
+                );
+            } else if *kind == K::MoxiePlant {
+                out = out.scaled_permille(view.own.superpower.mars_atmo_permille());
+            } else if matches!(*kind, K::GeothermalPlant | K::Reactor | K::SabatierPlant) {
+                out = out.scaled_permille(view.own.superpower.mars_propellant_permille());
+            }
+            net = net.saturating_add(&out);
+            net = net.saturating_add(&buildings::upkeep(*kind).scaled_permille(-1000));
         }
-        let have = own.iter().filter(|(k, _)| k == kind).count()
-            + plan
-                .orders
-                .iter()
-                .filter(|o| matches!(o, Order::BuildMars { kind: k, .. } if k == kind))
-                .count();
-        if have >= *target {
-            continue;
-        }
-        let cost = buildings::cost(*kind)
-            .scaled_permille(view.own.superpower.build_cost_permille())
-            .scaled_permille(rules::MARS_COST_PERMILLE);
-        if !plan.affordable(&cost) {
-            return;
-        }
-        let site = std::iter::once(colony)
-            .chain(own.iter().map(|(_, c)| *c))
-            .flat_map(|a| a.spiral(rules::BUILD_MAX_RANGE))
-            .filter(|h| !taken.contains(h))
-            .filter(|h| tile_at(*h).is_some_and(|t| buildings::allowed_on(*kind, t)))
-            .min_by_key(|h| (h.distance(colony), h.q, h.r));
-        let Some(site) = site else {
-            continue;
+        net
+    };
+
+    let candidates =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Vec<HexCoord> {
+            let mut seen = BTreeSet::new();
+            for anchor in std::iter::once(colony).chain(own.iter().map(|(_, c, _)| *c)) {
+                for h in anchor.spiral(rules::BUILD_MAX_RANGE) {
+                    if taken.contains(&h) {
+                        continue;
+                    }
+                    if mars
+                        .tile_at(h)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                    {
+                        seen.insert(h);
+                    }
+                }
+            }
+            seen.into_iter().collect()
         };
-        plan.spend(&cost);
-        taken.insert(site);
-        plan.orders.push(Order::BuildMars {
-            kind: *kind,
-            coord: site,
-        });
-        placed += 1;
+
+    let best_mars_site =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Option<HexCoord> {
+            candidates(own, taken, kind).into_iter().min_by_key(|c| {
+                let tile = mars.tile_at(*c);
+                let rich = tile.is_some_and(|t| t.deposit.is_some());
+                let waste = match kind {
+                    K::IceMiner | K::RegolithMine | K::GeothermalPlant => 0,
+                    _ => i32::from(rich),
+                };
+                (waste, c.distance(colony), *c)
+            })
+        };
+
+    let mut placed = 0usize;
+    let max_mars_builds = params.max_builds;
+    let try_place_mars = |plan: &mut Plan<'_>,
+                          own: &mut Vec<(K, HexCoord, bool)>,
+                          taken: &mut BTreeSet<HexCoord>,
+                          placed: &mut usize,
+                          kind: K|
+     -> Placed {
+        let cost = plan.mars_cost_of(kind);
+        if !plan.affordable(&cost) {
+            return Placed::Wait;
+        }
+        if let Some(site) = best_mars_site(own, taken, kind) {
+            plan.spend(&cost);
+            taken.insert(site);
+            own.push((kind, site, false));
+            plan.orders.push(Order::BuildMars { kind, coord: site });
+            *placed += 1;
+            return Placed::Yes;
+        }
+        // Extend towards a known deposit (or unseen Mars hex) with an Outpost.
+        let out_cost = plan.mars_cost_of(K::Outpost);
+        let reserve = out_cost.saturating_add(&Stock::ZERO.with(R::Credits, EXPLORE_RESERVE));
+        let outpost_cnt = own.iter().filter(|(k, _, _)| *k == K::Outpost).count();
+        let outpost_pending = own.iter().any(|(k, _, op)| *k == K::Outpost && !*op);
+        if plan.affordable(&reserve) && outpost_cnt < MAX_MARS_OUTPOSTS && !outpost_pending {
+            let all = mars.coords();
+            let mut targets: Vec<HexCoord> = all
+                .iter()
+                .copied()
+                .filter(|c| !taken.contains(c))
+                .filter(|c| {
+                    mars.tile_at(*c)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                })
+                .collect();
+            if targets.is_empty() {
+                targets = all
+                    .iter()
+                    .copied()
+                    .filter(|c| mars.tile_at(*c).is_none())
+                    .collect();
+            }
+            let own_dist = |t: &HexCoord| {
+                std::iter::once(colony)
+                    .chain(own.iter().map(|(_, c, _)| *c))
+                    .map(|c| c.distance(*t))
+                    .min()
+                    .unwrap_or(u32::MAX)
+            };
+            if let Some(target) = targets.into_iter().min_by_key(|t| (own_dist(t), *t)) {
+                let now = own_dist(&target);
+                if let Some(step) = candidates(own, taken, K::Outpost)
+                    .into_iter()
+                    .filter(|c| c.distance(target) < now)
+                    .min_by_key(|c| (c.distance(target), *c))
+                {
+                    plan.spend(&out_cost);
+                    taken.insert(step);
+                    own.push((K::Outpost, step, false));
+                    plan.orders.push(Order::BuildMars {
+                        kind: K::Outpost,
+                        coord: step,
+                    });
+                    *placed += 1;
+                }
+            }
+        }
+        Placed::Blocked
+    };
+
+    let mars_producer_for = |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, r: R| -> K {
+        match r {
+            R::Energy => {
+                if params.max_builds >= 2 && !candidates(own, taken, K::GeothermalPlant).is_empty()
+                {
+                    K::GeothermalPlant
+                } else if params.max_builds >= 2 && view.own.stock.get(R::Helium3) >= 6 {
+                    K::Reactor
+                } else {
+                    K::SolarArray
+                }
+            }
+            R::Water => K::IceMiner,
+            R::Oxygen => K::MoxiePlant,
+            _ => K::Greenhouse,
+        }
+    };
+
+    // 3. Fix projected Mars life-support deficits first.
+    let mut guard = 0;
+    while placed < max_mars_builds && guard < 6 {
+        guard += 1;
+        let net = projected_mars_net(&own);
+        let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| net.get(*k) < LIFE_MARGIN)
+        else {
+            break;
+        };
+        let kind = mars_producer_for(&own, &taken, worst);
+        if own.iter().filter(|(_, _, op)| !*op).count() >= 4 {
+            break;
+        }
+        match try_place_mars(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Yes => {}
+            Placed::Wait => return,
+            Placed::Blocked => {
+                if kind == K::IceMiner || kind == K::GeothermalPlant {
+                    if worst == R::Energy
+                        && try_place_mars(plan, &mut own, &mut taken, &mut placed, K::SolarArray)
+                            == Placed::Yes
+                    {
+                        continue;
+                    }
+                    break;
+                }
+                break;
+            }
+        }
+    }
+
+    // 4. Phase 2 goal-driven Mars build order.
+    let atmo_target = if params.max_builds >= 2 { 2 } else { 1 };
+    let pad_target = if params.max_builds >= 3 { 2 } else { 1 };
+    let mut mars_order: Vec<(K, usize)> = vec![
+        (K::RegolithMine, 1),
+        (K::MoxiePlant, 1),
+        (K::IceMiner, 1),
+        (K::Greenhouse, 1),
+        (K::Habitat, 1),
+    ];
+    if params.max_builds >= 2 {
+        mars_order.push((K::GeothermalPlant, 1));
+    }
+    if params.max_builds >= 2 && view.own.stock.get(R::Helium3) >= 6 {
+        mars_order.push((K::Reactor, 1));
+    }
+    mars_order.push((K::SabatierPlant, 1));
+    mars_order.push((K::MarsLaunchpad, pad_target));
+    mars_order.push((K::AtmoProcessor, atmo_target));
+    if params.max_builds >= 2 {
+        mars_order.push((K::RegolithMine, 2));
+    }
+
+    for (kind, target) in mars_order {
+        if placed >= max_mars_builds {
+            return;
+        }
+        if mars_count(&own, kind) >= target {
+            continue;
+        }
+        // Keep Mars life-support positive before placing consumers.
+        let after = projected_mars_net(&own)
+            .saturating_add(&buildings::output(kind))
+            .saturating_add(&buildings::upkeep(kind).scaled_permille(-1000));
+        if let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| after.get(*k) < 0)
+        {
+            let fix = mars_producer_for(&own, &taken, worst);
+            let res = try_place_mars(plan, &mut own, &mut taken, &mut placed, fix);
+            if res == Placed::Blocked && worst == R::Energy && fix != K::SolarArray {
+                try_place_mars(plan, &mut own, &mut taken, &mut placed, K::SolarArray);
+            }
+            return;
+        }
+        match try_place_mars(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Wait => return,
+            Placed::Blocked | Placed::Yes => {}
+        }
     }
 }
 
 fn builds(plan: &mut Plan<'_>, params: &AiParams) {
-    // 1. Fix the worst projected life-support deficit first (energy, water, oxygen, food).
+    // 1. Fix the worst projected lunar life-support deficit first.
     let mut guard = 0;
     while plan.builds < params.max_builds && guard < 8 {
         guard += 1;
@@ -593,7 +826,6 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
             break;
         };
         let kind = producer_for(worst);
-        // Do not stack producers faster than they can be completed.
         if plan.own.iter().filter(|(_, _, op)| !*op).count() >= 4 {
             break;
         }
@@ -603,7 +835,7 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
             Placed::Blocked => break,
         }
     }
-    // 2. The goal-driven build order.
+    // 2. Lunar goal-driven build order (plus 1 He-3 extractor once Shipyard is built).
     for (kind, target) in BUILD_ORDER {
         if plan.builds >= params.max_builds {
             return;
@@ -619,8 +851,6 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
         if plan.count(*kind) >= target {
             continue;
         }
-        // Never add a consumer that would push a life-support balance below zero: build the
-        // missing producer first.
         let after = plan
             .projected_net()
             .saturating_add(&buildings::output(*kind))
@@ -632,18 +862,25 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
             plan.place(producer_for(worst));
             return;
         }
-        // Spend in order: wait (save up) for the next entry rather than buying later ones.
-        // Keep a life-support projection check so expansion never starves the colony.
         match plan.place(*kind) {
             Placed::Wait => return,
             Placed::Blocked => continue,
             Placed::Yes => {
-                // Re-check life support after each placement.
                 let net = plan.projected_net();
                 if rules::LIFE_SUPPORT.iter().any(|k| net.get(*k) < 0) {
                     return;
                 }
             }
+        }
+    }
+    if plan.builds < params.max_builds
+        && params.max_builds >= 2
+        && plan.count(K::Shipyard) >= 1
+        && plan.count(K::He3Extractor) < 1
+    {
+        let net = plan.projected_net();
+        if net.get(R::Energy) >= buildings::upkeep(K::He3Extractor).get(R::Energy) {
+            plan.place(K::He3Extractor);
         }
     }
 }

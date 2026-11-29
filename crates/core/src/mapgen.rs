@@ -476,6 +476,7 @@ mod tests {
                                 t.terrain,
                                 Terrain::Plain | Terrain::Highland | Terrain::CraterRim
                             )),
+                            DepositKind::Geothermal => panic!("no geothermal on Moon"),
                         }
                     }
                     assert!(c.distance(origin) <= map.radius());

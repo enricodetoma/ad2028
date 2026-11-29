@@ -63,12 +63,32 @@ pub enum DepositKind {
     Helium3 = 1,
     /// Metals and construction minerals.
     Minerals = 2,
+    /// Martian geothermal vent (storm-proof energy).
+    Geothermal = 3,
 }
 
 impl DepositKind {
+    /// All deposit kinds in code order.
+    pub const ALL: [DepositKind; 4] = [
+        DepositKind::WaterIce,
+        DepositKind::Helium3,
+        DepositKind::Minerals,
+        DepositKind::Geothermal,
+    ];
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8
+    }
+
+    /// Stable snake_case key.
+    pub const fn key(self) -> &'static str {
+        match self {
+            DepositKind::WaterIce => "water_ice",
+            DepositKind::Helium3 => "helium3",
+            DepositKind::Minerals => "minerals",
+            DepositKind::Geothermal => "geothermal",
+        }
     }
 }
 

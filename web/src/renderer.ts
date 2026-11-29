@@ -4,7 +4,7 @@
  * without touching the UI.
  */
 import type { MapData, Tile } from './core';
-import type { BuildingKey } from './protocol';
+import type { BuildingKey, DustLevelKey } from './protocol';
 import type { Camera } from './projection';
 
 /**
@@ -42,6 +42,8 @@ export interface Scene {
   hover: { q: number; r: number } | null;
   overlay?: Overlay;
   terrainTextures?: boolean;
+  layer?: 'moon' | 'mars';
+  dustLevel?: DustLevelKey;
 }
 
 export interface MapRenderer {

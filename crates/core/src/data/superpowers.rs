@@ -6,15 +6,15 @@ use crate::resources::{ResourceKind as R, Stock};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum Superpower {
-    /// United States: cheaper launches.
+    /// United States: cheaper launches and Mars resupply.
     Usa = 0,
-    /// China: faster construction.
+    /// China: faster construction on both Moon and Mars.
     China = 1,
-    /// European Union: better solar panels.
+    /// European Union: better solar panels and terraforming/MOXIE yield.
     Eu = 2,
-    /// India: cheaper construction and Earth cargo.
+    /// India: cheaper construction, Earth cargo, and lower Mars supply surcharge.
     India = 3,
-    /// Private consortium: more starting Credits.
+    /// Private consortium: more starting Credits, stronger propellant/reactor output, extra landing buffer.
     PrivateConsortium = 4,
 }
 
@@ -80,7 +80,7 @@ impl Superpower {
         }
     }
 
-    /// Structure construction cost multiplier (permille); India pays 95 %.
+    /// Structure construction cost multiplier (permille); India pays 97.5 %.
     pub const fn build_cost_permille(self) -> i64 {
         match self {
             Superpower::India => 975,
@@ -102,6 +102,70 @@ impl Superpower {
             Superpower::PrivateConsortium => {
                 Stock::ZERO.with(R::Credits, 400).with(R::Minerals, 40)
             }
+            _ => Stock::ZERO,
+        }
+    }
+
+    /// Colony ship launch cost multiplier (permille).
+    pub const fn mars_ship_cost_permille(self) -> i64 {
+        match self {
+            Superpower::Usa => 800,
+            _ => 1000,
+        }
+    }
+
+    /// Emergency Mars supply launch cost multiplier (permille).
+    pub const fn mars_supply_cost_permille(self) -> i64 {
+        match self {
+            Superpower::Usa => 750,
+            _ => 1000,
+        }
+    }
+
+    /// Extra construction time reduction on Mars (cancels Mars's +1 turn surcharge for China).
+    pub const fn mars_build_turns_bonus(self) -> u8 {
+        match self {
+            Superpower::China => 1,
+            _ => 0,
+        }
+    }
+
+    /// Multiplier (permille) on Mars `MoxiePlant` oxygen and `AtmoProcessor` atmosphere output.
+    pub const fn mars_atmo_permille(self) -> i64 {
+        match self {
+            Superpower::Eu | Superpower::Usa => 1200,
+            Superpower::PrivateConsortium => 1125,
+            Superpower::China => 1050,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `MARS_COST_PERMILLE`.
+    pub const fn mars_cost_permille_bonus(self) -> i64 {
+        match self {
+            Superpower::India => 975,
+            Superpower::PrivateConsortium => 985,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on Mars `SabatierPlant` / propellant export / `Reactor` energy.
+    pub const fn mars_propellant_permille(self) -> i64 {
+        match self {
+            Superpower::PrivateConsortium => 1250,
+            Superpower::Usa => 1200,
+            _ => 1000,
+        }
+    }
+
+    /// Extra Mars-local life-support buffer upon colony ship arrival.
+    pub const fn mars_landing_bonus(self) -> Stock {
+        match self {
+            Superpower::PrivateConsortium => Stock::ZERO
+                .with(R::Oxygen, 25)
+                .with(R::Water, 25)
+                .with(R::Food, 25)
+                .with(R::Energy, 25),
             _ => Stock::ZERO,
         }
     }

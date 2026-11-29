@@ -35,6 +35,10 @@ export type Condition =
   | { type: 'cargo_in_flight' }
   | { type: 'satellite_count'; kind: SatelliteKey; count: number }
   | { type: 'share_at_least'; permille: number }
+  | { type: 'mars_building_exists'; kind: BuildingKey }
+  | { type: 'mars_building_operational'; kind: BuildingKey }
+  | { type: 'mars_life_support_positive' }
+  | { type: 'mars_supply_in_flight' }
   /** An explanation step: done when the player presses "Got it". */
   | { type: 'acknowledged' };
 
@@ -112,6 +116,22 @@ export function conditionMet(c: Condition, s: Snapshot): boolean {
       );
     case 'share_at_least':
       return s.view.own.share_permille >= c.permille;
+    case 'mars_building_exists':
+      return (
+        s.view.mars?.structures.some((x) => x.owner === s.view.viewer && x.kind === c.kind) ?? false
+      );
+    case 'mars_building_operational':
+      return (
+        s.view.mars?.structures.some(
+          (x) => x.owner === s.view.viewer && x.kind === c.kind && x.build_left === 0,
+        ) ?? false
+      );
+    case 'mars_life_support_positive':
+      return (['oxygen', 'water', 'food', 'energy'] as const).every(
+        (k) => s.view.own.mars_last_net[k] > 0,
+      );
+    case 'mars_supply_in_flight':
+      return s.view.own.mars_supply_due.length > 0;
     case 'acknowledged':
       return s.acknowledged === true;
   }
@@ -140,6 +160,9 @@ export function tutorialLabels(tr: Translator): Params {
     b_factory: tr.t('building.factory.name'),
     b_launchpad: tr.t('building.launchpad.name'),
     b_solar_shade: tr.t('satellite.solar_shade.name'),
+    b_moxie_plant: tr.t('building.moxie_plant.name'),
+    b_geothermal_plant: tr.t('building.geothermal_plant.name'),
+    b_atmo_processor: tr.t('building.atmo_processor.name'),
   };
 }
 
@@ -176,6 +199,10 @@ const CONDITION_TYPES = [
   'cargo_in_flight',
   'satellite_count',
   'share_at_least',
+  'mars_building_exists',
+  'mars_building_operational',
+  'mars_life_support_positive',
+  'mars_supply_in_flight',
   'acknowledged',
 ];
 

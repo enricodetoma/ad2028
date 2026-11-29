@@ -28,6 +28,7 @@ pub mod ids;
 pub mod layer;
 pub mod map;
 pub mod mapgen;
+pub mod mars_climate;
 pub mod orders;
 pub mod resources;
 pub mod rng;
@@ -39,17 +40,19 @@ pub mod view;
 #[cfg(test)]
 mod tests;
 
+pub use data::kits::{ScenarioKit, VictoryMode};
 pub use data::orbit::{OrbitalNode, SatelliteKind};
 pub use data::superpowers::Superpower;
 pub use diplomacy::{Proposal, Relation, TreatyKind};
 pub use fixed::Permille;
-pub use goals::{GoalId, GoalProgress, PlayerPhase};
+pub use goals::{GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase};
 pub use hash::Fnv1a64;
 pub use hex::{HexCoord, HexDir};
 pub use ids::{PlayerId, TeamId};
 pub use layer::LayerId;
 pub use map::{Crater, Deposit, DepositKind, Light, LunarMap, StartSite, Terrain, Tile};
 pub use mapgen::{generate, MapGenError, MapParams};
+pub use mars_climate::DustLevel;
 pub use orders::{Order, OrderPhase, RejectReason, Submission};
 pub use resources::{ResourceKind, Stock};
 pub use rng::Pcg32;

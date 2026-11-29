@@ -121,6 +121,7 @@ pub fn code_table() -> Vec<u8> {
         DepositKind::WaterIce,
         DepositKind::Helium3,
         DepositKind::Minerals,
+        DepositKind::Geothermal,
     ]
     .map(DepositKind::code);
     let mut out = vec![terrain.len() as u8, light.len() as u8, deposit.len() as u8];
@@ -164,7 +165,7 @@ mod tests {
     #[test]
     fn code_table_is_self_describing() {
         let t = code_table();
-        assert_eq!(&t[..3], &[5, 3, 3]);
-        assert_eq!(t.len(), 3 + 5 + 3 + 3);
+        assert_eq!(&t[..3], &[5, 3, 4]);
+        assert_eq!(t.len(), 3 + 5 + 3 + 4);
     }
 }

@@ -4,7 +4,7 @@
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 9;
+pub const RULES_VERSION: u32 = 10;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -50,7 +50,7 @@ pub const CARGO_DELAY: u32 = 2;
 /// At most this many deliveries may be in flight per player.
 pub const MAX_CARGO_PENDING: usize = 2;
 
-/// The four life-support resources whose shortage hurts production and whose balance drives goal 1.
+/// The four life-support resources whose shortage hurts production and whose balance drives self-sufficiency.
 pub const LIFE_SUPPORT: [ResourceKind; 4] = [
     ResourceKind::Oxygen,
     ResourceKind::Water,
@@ -75,17 +75,79 @@ pub const MAX_GIFT: i64 = 100_000;
 /// Team id given to a player without a lobby team (`200 + seat`): never collides with lobby teams.
 pub const SOLO_TEAM_BASE: u8 = 200;
 
-/// What launching the colony ship to Mars costs (Phase 2 entry stub).
+/// What launching the colony ship to Mars costs (before Pioneer and superpower discounts).
 pub const MARS_SHIP_COST: Stock = Stock::ZERO
-    .with(ResourceKind::Propellant, 200)
-    .with(ResourceKind::Minerals, 200);
+    .with(ResourceKind::Propellant, 180)
+    .with(ResourceKind::Minerals, 180);
 
-/// Turns of flight from the cislunar shipyard to Mars.
+/// Colony ship cost multiplier (permille) for Martian Pioneers.
+pub const MARS_PIONEER_SHIP_PERMILLE: i64 = 750;
+
+/// Turns of flight from the cislunar shipyard to Mars (before Pioneer discount).
 pub const MARS_TRANSIT_TURNS: u32 = 6;
 
-/// Building on Mars costs this many permille of the lunar price (supply lines are long).
+/// Transit time reduction (turns) for Martian Pioneers.
+pub const MARS_PIONEER_TRANSIT_DISCOUNT: u32 = 2;
+
+/// Building on Mars costs this many permille of the base price (supply lines are long).
 pub const MARS_COST_PERMILLE: i64 = 1500;
 
-/// Turns a Mars colony must keep a working solar array, ice miner and greenhouse (without a shortage)
-/// to establish its foothold, the Phase 2 goal.
-pub const MARS_FOOTHOLD_TURNS: u8 = 3;
+/// Minimum effective Mars construction multiplier (permille) after perks and `MarsComms` satellites.
+pub const MARS_COST_FLOOR_PERMILLE: i64 = 1000;
+
+/// Initial Mars-local life-support buffer seeded when a player's colony ship arrives.
+pub const MARS_LANDING_LIFE_SUPPORT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 36)
+    .with(ResourceKind::Water, 36)
+    .with(ResourceKind::Food, 36)
+    .with(ResourceKind::Energy, 36);
+
+/// Extra Mars-local life-support buffer granted to Martian Pioneers upon arrival.
+pub const MARS_PIONEER_LANDING_BONUS: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 18)
+    .with(ResourceKind::Water, 18)
+    .with(ResourceKind::Food, 18)
+    .with(ResourceKind::Energy, 18);
+
+/// Per-turn output of a founded Mars colony centre (strategic + baseline power).
+pub const MARS_COLONY_OUTPUT: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 14)
+    .with(ResourceKind::Minerals, 4)
+    .with(ResourceKind::Energy, 3);
+
+/// Per-turn life-support upkeep of a founded Mars colony centre.
+pub const MARS_COLONY_UPKEEP: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 2)
+    .with(ResourceKind::Water, 2)
+    .with(ResourceKind::Food, 2);
+
+/// Cost of sending an emergency Mars supply pod from a lunar launcher.
+pub const MARS_SUPPLY_COST: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 100)
+    .with(ResourceKind::Propellant, 30);
+
+/// Life-support resources delivered to Mars by one supply pod.
+pub const MARS_SUPPLY_CONTENT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 50)
+    .with(ResourceKind::Water, 50)
+    .with(ResourceKind::Food, 50)
+    .with(ResourceKind::Energy, 40);
+
+/// Turns between ordering `SendMarsSupply` on the Moon and delivery on Mars.
+pub const MARS_SUPPLY_DELAY: u32 = 3;
+
+/// Maximum Mars supply pods simultaneously in flight per player.
+pub const MAX_MARS_SUPPLY_PENDING: usize = 2;
+
+/// Turns a Mars colony must stay self-sufficient (positive local balances, no shortage, no supply drop)
+/// for `MarsGoalId::Foothold`.
+pub const MARS_FOOTHOLD_TURNS: u8 = 4;
+
+/// Propellant exported to Moon/orbit per operational `MarsLaunchpad` (with operational `SabatierPlant`).
+pub const MARS_LAUNCHPAD_EXPORT: i64 = 12;
+
+/// Cumulative propellant export needed for `MarsGoalId::PropellantLink`.
+pub const MARS_PROPELLANT_EXPORT_TARGET: i64 = 100;
+
+/// Lunar Helium-3 consumed per turn by one operational Mars `Reactor`.
+pub const REACTOR_HE3_UPKEEP: i64 = 2;

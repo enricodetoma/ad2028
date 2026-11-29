@@ -3,11 +3,10 @@
 //! * `Moon` is the lunar surface (`GameState::map`), `Orbit` the orbital nodes, `Mars` the second
 //!   surface that appears when a player's colony ship arrives.
 //! * A layer owns its map and its own state; the turn pipeline of one layer does not know the others.
-//!   Mars is generated deterministically from the game seed: the lunar generator lays out terrain and
-//!   fair colony sites, then [`martianize`] gives it Martian conditions (no polar light extremes,
-//!   subsurface ice scattered over the plains, no Helium-3). Dust storms and Mars-only resources are
-//!   future work (`docs/extending.md`).
+//!   Mars is generated deterministically from the game seed on an independent stream
+//!   (`MARS_SEED_SALT`) so the lunar map and golden hash are never affected.
 
+use crate::data::mars_mapgen as mk;
 use crate::map::{Deposit, DepositKind, Light, LunarMap, Terrain};
 use crate::mapgen::{generate, MapParams};
 use crate::rng::Pcg32;
@@ -20,7 +19,7 @@ pub enum LayerId {
     Moon = 0,
     /// Orbit and the Lagrange points.
     Orbit = 1,
-    /// The Mars surface (stub).
+    /// The Mars surface.
     Mars = 2,
 }
 
@@ -49,16 +48,16 @@ impl LayerId {
 }
 
 /// Salt that makes the Mars map independent of the lunar one for the same game seed.
-pub const MARS_SEED_SALT: u64 = 0x4D41_5253_2D32_3032;
+pub const MARS_SEED_SALT: u64 = mk::MARS_SEED_SALT;
 
 /// Radii tried, smallest first, until every player gets a fair colony site.
-pub const MARS_RADII: [u32; 4] = [14, 18, 22, 28];
+pub const MARS_RADII: [u32; 4] = mk::MARS_RADII;
 
 /// Generates the Mars surface for a game, or `None` if no radius gave fair sites for every player.
 pub fn generate_mars(seed: u64, players: u8) -> Option<LunarMap> {
     MARS_RADII.iter().find_map(|radius| {
         generate(&MapParams {
-            seed: seed ^ MARS_SEED_SALT,
+            seed: seed ^ mk::MARS_SEED_SALT,
             radius: *radius,
             players,
         })
@@ -70,20 +69,10 @@ pub fn generate_mars(seed: u64, players: u8) -> Option<LunarMap> {
     })
 }
 
-/// One plain or highland hex in this many gets a subsurface ice deposit.
-const MARS_ICE_ONE_IN: u32 = 6;
-/// Amount range of a subsurface ice deposit.
-const MARS_ICE_AMOUNT: (i32, i32) = (60, 140);
-
-/// Turns a lunar-style surface into a Martian one. Deterministic in `seed` and the map itself.
-///
-/// * Every hex gets the same variable daylight: there are no peaks of eternal light and no
-///   permanently shadowed craters, so solar arrays work everywhere that can be built on and none
-///   gets the lunar doubling.
-/// * Helium-3 does not exist on Mars: those deposits become minerals.
-/// * Subsurface water ice lies under plains and highlands (ice miners need no crater).
+/// Turns a base surface into a Martian one: variable sunlight, subsurface ice, minerals,
+/// geothermal vents, zero Helium-3, and fair local deposits around every player's landing site.
 fn martianize(map: &mut LunarMap, seed: u64) {
-    let mut rng = Pcg32::new(seed ^ MARS_SEED_SALT, 0x0049_4345);
+    let mut rng = Pcg32::new(seed ^ mk::MARS_SEED_SALT, 0x0049_4345);
     for tile in map.tiles_mut() {
         tile.light = Light::Variable;
         if let Some(d) = tile.deposit.as_mut() {
@@ -93,13 +82,85 @@ fn martianize(map: &mut LunarMap, seed: u64) {
         }
         let flat = matches!(tile.terrain, Terrain::Plain | Terrain::Highland);
         // Draw for every hex so the stream does not depend on which hexes qualify.
-        let roll = rng.chance(1, MARS_ICE_ONE_IN);
-        let amount = rng.range_i32(MARS_ICE_AMOUNT.0, MARS_ICE_AMOUNT.1);
-        if flat && roll && tile.deposit.is_none() {
-            tile.deposit = Some(Deposit {
-                kind: DepositKind::WaterIce,
-                amount: u16::try_from(amount).unwrap_or(60),
-            });
+        let ice_roll = rng.chance(1, mk::MARS_ICE_ONE_IN);
+        let ice_amount = rng.range_i32(mk::MARS_ICE_AMOUNT.0, mk::MARS_ICE_AMOUNT.1);
+        let geo_roll = rng.chance(1, mk::MARS_GEO_ONE_IN);
+        let geo_amount = rng.range_i32(mk::MARS_GEO_AMOUNT.0, mk::MARS_GEO_AMOUNT.1);
+        if flat && tile.deposit.is_none() {
+            if ice_roll {
+                tile.deposit = Some(Deposit {
+                    kind: DepositKind::WaterIce,
+                    amount: u16::try_from(ice_amount).unwrap_or(60),
+                });
+            } else if geo_roll {
+                tile.deposit = Some(Deposit {
+                    kind: DepositKind::Geothermal,
+                    amount: u16::try_from(geo_amount).unwrap_or(80),
+                });
+            }
+        }
+    }
+
+    // Guarantee each player's Mars landing site has local ice, minerals, and a geothermal vent
+    // within fair range without disturbing the landing hex itself.
+    let starts: Vec<_> = map.starts().iter().map(|s| s.coord).collect();
+    for start in starts {
+        ensure_deposit_near(
+            map,
+            start,
+            mk::MARS_START_ICE_RADIUS,
+            DepositKind::WaterIce,
+            &mut rng,
+            mk::MARS_ICE_AMOUNT,
+        );
+        ensure_deposit_near(
+            map,
+            start,
+            mk::MARS_START_MINERALS_RADIUS,
+            DepositKind::Minerals,
+            &mut rng,
+            mk::MARS_MINERAL_AMOUNT,
+        );
+        ensure_deposit_near(
+            map,
+            start,
+            mk::MARS_START_GEO_RADIUS,
+            DepositKind::Geothermal,
+            &mut rng,
+            mk::MARS_GEO_AMOUNT,
+        );
+    }
+}
+
+fn ensure_deposit_near(
+    map: &mut LunarMap,
+    center: crate::hex::HexCoord,
+    radius: u32,
+    kind: DepositKind,
+    rng: &mut Pcg32,
+    range: (i32, i32),
+) {
+    let amount = u16::try_from(rng.range_i32(range.0, range.1)).unwrap_or(60);
+    let coords: Vec<_> = center
+        .spiral(radius)
+        .into_iter()
+        .filter(|c| *c != center && map.contains(*c))
+        .collect();
+    let already = coords.iter().any(|c| {
+        map.get(*c)
+            .is_some_and(|t| t.deposit.is_some_and(|d| d.kind == kind) && t.terrain.is_buildable())
+    });
+    if already {
+        return;
+    }
+    if let Some(target) = coords.into_iter().find(|c| {
+        map.get(*c)
+            .is_some_and(|t| t.terrain.is_buildable() && t.deposit.is_none())
+    }) {
+        if let Some(idx) = map.index_of(target) {
+            if let Some(tile) = map.tiles_mut().get_mut(idx) {
+                tile.deposit = Some(Deposit { kind, amount });
+            }
         }
     }
 }

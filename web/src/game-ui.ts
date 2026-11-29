@@ -6,7 +6,7 @@ import { CanvasMapRenderer, PLAYER_COLORS } from './canvas-renderer';
 import { emblem, resourceIcon } from './art';
 import { svgPoints } from './building-shapes';
 import { soundForTurn, type SoundName } from './audio';
-import { DepositKind, Light, Terrain, indexOf, type Tile } from './core';
+import { DepositKind, Light, Terrain, type Tile } from './core';
 import { byId, h, put, svg, type Child } from './dom';
 import { describeEvent, isLogged, severity, summarizeTurn } from './events';
 import type { MessageKey, Translator } from './i18n';
@@ -39,12 +39,14 @@ import {
   goalStatuses,
   launchCapacity,
   mapFromView,
-  marsGoal,
+  marsGoals,
   marsMapFromView,
+  marsOverlayFromView,
   nodeUsage,
   orderCost,
   overlayFromView,
   ownStructures,
+  projectedMarsNet,
   projectedNet,
 } from './view-model';
 import type { MapData } from './core';
@@ -65,6 +67,7 @@ const DEPOSIT_KEYS: Record<DepositKind, MessageKey> = {
   [DepositKind.WaterIce]: 'deposit.water_ice',
   [DepositKind.Helium3]: 'deposit.helium3',
   [DepositKind.Minerals]: 'deposit.minerals',
+  [DepositKind.Geothermal]: 'deposit.geothermal',
 };
 
 const LOG_TURNS = 12;
@@ -101,7 +104,6 @@ export class GameScreen {
   private net: SessionStatus | undefined;
   private netTimer: ReturnType<typeof setInterval> | undefined;
   private layer: 'moon' | 'mars' = 'moon';
-  private terrainTextures = false;
   private launchNode: NodeKey = 'l1';
   private launchKind: SatelliteKey = 'solar_shade';
   private readonly mapView: MapViewController;
@@ -116,15 +118,7 @@ export class GameScreen {
     });
     byId('map').addEventListener('keydown', this.onKey);
     byId('end-turn').addEventListener('click', () => void this.endTurn());
-    byId('layer-toggle').addEventListener('click', () => {
-      this.layer = this.layer === 'moon' ? 'mars' : 'moon';
-      this.selected = null;
-      void this.selectKind(null).then(() => {
-        if (this.view) this.map = this.currentMap(this.view);
-        if (this.map) this.mapView.setMap(this.map);
-        this.renderAll();
-      });
-    });
+    byId('layer-toggle').addEventListener('click', () => this.toggleLayer());
     byId('clear-orders').addEventListener('click', () => {
       this.draft = [];
       this.redoStack = [];
@@ -141,8 +135,7 @@ export class GameScreen {
   setMapOptions(options: Pick<Settings, 'perspective' | 'grid' | 'terrainTextures'>): void {
     this.mapView.setPerspective(options.perspective);
     this.mapView.setGrid(options.grid);
-    this.terrainTextures = options.terrainTextures;
-    this.mapView.setTerrainTextures(this.terrainTextures && this.layer === 'moon');
+    this.mapView.setTerrainTextures(options.terrainTextures);
   }
 
   setTranslator(tr: Translator): void {
@@ -187,6 +180,18 @@ export class GameScreen {
     this.layer = 'moon';
     this.log = restoredLog ?? [];
     await this.refresh(true);
+    if (this.view?.victory_mode === 'mars_scenario' && this.view.mars !== null) {
+      this.layer = 'mars';
+      this.map = this.currentMap(this.view);
+      this.mapView.setMap(this.map);
+      const colony = this.view.mars.colonies.find((c) => c.owner === this.view?.viewer);
+      if (colony) {
+        this.selected = { q: colony.q, r: colony.r };
+        this.mapView.centerOn(colony.q, colony.r, 3.2);
+      }
+      this.renderAll();
+      return;
+    }
     // Start the keyboard cursor on the player's own base.
     const base = this.view?.structures.find(
       (x) => x.owner === this.view?.viewer && x.kind === 'base',
@@ -195,6 +200,17 @@ export class GameScreen {
       this.selected = { q: base.q, r: base.r };
       this.renderAll();
     }
+  }
+
+  private toggleLayer(): void {
+    if (!this.view?.mars) return;
+    this.layer = this.layer === 'moon' ? 'mars' : 'moon';
+    this.selected = null;
+    void this.selectKind(null).then(() => {
+      if (this.view) this.map = this.currentMap(this.view);
+      if (this.map) this.mapView.setMap(this.map);
+      this.renderAll();
+    });
   }
 
   /** A turn resolved without this player pressing End turn (timer, or caught up after a reconnect). */
@@ -276,7 +292,9 @@ export class GameScreen {
       );
       if (base) this.mapView.centerOn(base.q, base.r, 3.2);
     }
-    this.sites = this.kind ? await this.session.validSites(this.kind) : [];
+    this.sites = this.kind
+      ? await this.session.validSites(this.kind, this.layer === 'mars' ? 'mars' : undefined)
+      : [];
     this.renderAll();
   }
 
@@ -421,6 +439,8 @@ export class GameScreen {
       this.mapView.rotate(-1);
     } else if (!mod && !e.altKey && e.key.toLowerCase() === 'e') {
       this.mapView.rotate(1);
+    } else if (!mod && !e.altKey && e.key.toLowerCase() === 'm') {
+      this.toggleLayer();
     }
   };
 
@@ -464,49 +484,19 @@ export class GameScreen {
     const rules = this.rules;
     if (!v || !rules || !this.map) return;
     const onMars = this.layer === 'mars' && v.mars !== null;
-    this.mapView.setTerrainTextures(this.terrainTextures && !onMars);
+    this.mapView.setLayer(onMars ? 'mars' : 'moon', onMars && v.mars ? v.mars.dust_level : 'clear');
     this.renderLayerBar(v);
+    const draftView = {
+      orders: this.draft,
+      selected: this.selected,
+      highlights: this.sites,
+      pings: this.pings.filter((p) => p.until > Date.now()),
+    };
     this.mapView.updateMap(
       this.map,
-      onMars && v.mars
-        ? {
-            structures: [
-              ...v.mars.colonies.map((c) => ({
-                q: c.q,
-                r: c.r,
-                kind: 'base' as const,
-                owner: c.owner,
-                building: false,
-                ghost: false,
-              })),
-              ...v.mars.structures.map((m) => ({
-                q: m.q,
-                r: m.r,
-                kind: m.kind,
-                owner: m.owner,
-                building: m.build_left > 0,
-                ghost: false,
-              })),
-              ...this.draft.flatMap((o) =>
-                o.type === 'build_mars'
-                  ? [{ q: o.q, r: o.r, kind: o.kind, owner: v.viewer, building: true, ghost: true }]
-                  : [],
-              ),
-            ],
-            visible: this.map.tiles.map(() => true),
-            highlights: new Set(
-              this.sites
-                .map(([q, r]) => indexOf(this.map?.radius ?? 0, q, r))
-                .filter((i) => i >= 0),
-            ),
-            selected: this.selected,
-          }
-        : overlayFromView(v, this.map, {
-            orders: this.draft,
-            selected: this.selected,
-            highlights: this.sites,
-            pings: this.pings.filter((p) => p.until > Date.now()),
-          }),
+      onMars
+        ? marsOverlayFromView(v, this.map, draftView)
+        : overlayFromView(v, this.map, draftView),
     );
     this.renderTurnBar();
     this.renderBanners(v);
@@ -581,7 +571,21 @@ export class GameScreen {
 
   private renderBanners(v: PlayerViewMsg): void {
     const box = byId('victory');
-    box.hidden = v.own.phase !== 'phase1_complete';
+    const wonMars = v.mars_winners.length > 0;
+    const phase1Done = v.own.phase === 'phase1_complete' && v.victory_mode !== 'mars_scenario';
+    box.hidden = !wonMars && !phase1Done;
+    if (wonMars) {
+      put(
+        box,
+        h('strong', {}, this.tr.t('victory.mars_title')),
+        h(
+          'span',
+          {},
+          ` ${this.tr.t('victory.mars_body', { winner: this.name(v.mars_winners[0] ?? 0) })}`,
+        ),
+      );
+      return;
+    }
     put(
       box,
       !box.hidden && h('strong', {}, this.tr.t('victory.title')),
@@ -594,22 +598,27 @@ export class GameScreen {
 
   private renderColony(v: PlayerViewMsg, rules: RulesMsg): void {
     const left = budgetAfter(v, rules, this.draft);
-    const netStock = v.turn === 1 ? projectedNet(v, rules) : v.own.last_net;
+    const onMars = this.layer === 'mars' && v.mars !== null;
+    const moonNet = v.turn === 1 ? projectedNet(v, rules) : v.own.last_net;
+    const marsNet = v.turn === 1 ? projectedMarsNet(v, rules) : v.own.mars_last_net;
     const rows = RESOURCE_KEYS.map((k: ResourceKey) => {
-      const net = netStock[k];
-      const deficit = (LIFE_SUPPORT_KEYS as readonly string[]).includes(k) && net < 0;
+      const isLife = (LIFE_SUPPORT_KEYS as readonly string[]).includes(k);
+      const stockVal = onMars && isLife ? v.own.mars_life_stock[k] : v.own.stock[k];
+      const net = onMars && isLife ? marsNet[k] : moonNet[k];
+      const deficit = isLife && net < 0;
+      const draftLeft = onMars && isLife ? v.own.mars_life_stock[k] : left[k];
       return h(
         'tr',
         { class: deficit ? 'deficit' : '' },
         h('th', { scope: 'row' }, resourceIcon(k), ' ', this.tr.t(`resource.${k}`)),
-        h('td', { class: 'num' }, this.tr.number(v.own.stock[k])),
+        h('td', { class: 'num' }, this.tr.number(stockVal)),
         h(
           'td',
           { class: 'num' },
           this.signed(net),
           deficit && h('span', { class: 'tag' }, ` ${this.tr.t('colony.deficit')}`),
         ),
-        this.draft.length > 0 ? h('td', { class: 'num muted' }, this.tr.number(left[k])) : null,
+        this.draft.length > 0 ? h('td', { class: 'num muted' }, this.tr.number(draftLeft)) : null,
       );
     });
     put(
@@ -621,7 +630,10 @@ export class GameScreen {
         emblem(v.own.superpower),
         ` ${this.tr.t(`superpower.${v.own.superpower}.name`)} · ${this.tr.t(`phase.${v.own.phase}`)}`,
       ),
+      onMars && h('p', { class: 'small muted' }, this.tr.t('colony.mars_life_support')),
       v.own.in_shortage && h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.shortage')),
+      v.own.mars_in_shortage &&
+        h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.mars_shortage')),
       h(
         'table',
         { class: 'resources' },
@@ -643,34 +655,36 @@ export class GameScreen {
   }
 
   private renderGoals(v: PlayerViewMsg, rules: RulesMsg): void {
-    const items = goalStatuses(v, rules).map((g) => {
-      const done = g.doneTurn !== null;
-      const detail = done
-        ? this.tr.t('goal.done', { turn: g.doneTurn ?? 0 })
-        : this.tr.t('goal.progress', { current: g.current, target: g.target });
-      return h(
-        'li',
-        { class: done ? 'goal done' : 'goal' },
-        h('span', { class: 'mark', 'aria-hidden': 'true' }, done ? '✔' : '○'),
-        h(
-          'div',
-          {},
-          h('strong', {}, this.tr.t(`goal.${g.key}.name`)),
-          h('div', { class: 'muted small' }, this.tr.t(`goal.${g.key}.desc`)),
-          h(
-            'div',
-            { class: 'small' },
-            detail,
-            g.sharePermille !== undefined &&
-              !done &&
-              ` · ${this.tr.t('goal.share', { percent: `${Math.round(g.sharePermille / 10)} %` })}`,
-          ),
-          h('progress', { max: g.target, value: done ? g.target : g.current }),
-        ),
-      );
-    });
-    const mg = marsGoal(v, rules);
-    if (mg) {
+    const items =
+      v.victory_mode === 'mars_scenario'
+        ? []
+        : goalStatuses(v, rules).map((g) => {
+            const done = g.doneTurn !== null;
+            const detail = done
+              ? this.tr.t('goal.done', { turn: g.doneTurn ?? 0 })
+              : this.tr.t('goal.progress', { current: g.current, target: g.target });
+            return h(
+              'li',
+              { class: done ? 'goal done' : 'goal' },
+              h('span', { class: 'mark', 'aria-hidden': 'true' }, done ? '✔' : '○'),
+              h(
+                'div',
+                {},
+                h('strong', {}, this.tr.t(`goal.${g.key}.name`)),
+                h('div', { class: 'muted small' }, this.tr.t(`goal.${g.key}.desc`)),
+                h(
+                  'div',
+                  { class: 'small' },
+                  detail,
+                  g.sharePermille !== undefined &&
+                    !done &&
+                    ` · ${this.tr.t('goal.share', { percent: `${Math.round(g.sharePermille / 10)} %` })}`,
+                ),
+                h('progress', { max: g.target, value: done ? g.target : g.current }),
+              ),
+            );
+          });
+    for (const mg of marsGoals(v, rules)) {
       const done = mg.doneTurn !== null;
       items.push(
         h(
@@ -680,8 +694,8 @@ export class GameScreen {
           h(
             'div',
             {},
-            h('strong', {}, this.tr.t('goal.mars_foothold.name')),
-            h('div', { class: 'muted small' }, this.tr.t('goal.mars_foothold.desc')),
+            h('strong', {}, this.tr.t(`mars_goal.${mg.key}.name`)),
+            h('div', { class: 'muted small' }, this.tr.t(`mars_goal.${mg.key}.desc`)),
             h(
               'div',
               { class: 'small' },
@@ -703,7 +717,10 @@ export class GameScreen {
 
   private renderRivals(v: PlayerViewMsg): void {
     const items = v.rivals.map((r) => {
-      const count = Object.values(r.goals_done).filter((d) => d !== null).length;
+      const p1Count = Object.values(r.goals_done).filter((d) => d !== null).length;
+      const p2Count = Object.values(r.mars_goals_done).filter((d) => d !== null).length;
+      const onMars =
+        v.victory_mode === 'mars_scenario' || r.phase === 'phase2' || r.phase === 'phase2_complete';
       return h(
         'li',
         {},
@@ -714,8 +731,13 @@ export class GameScreen {
         }),
         emblem(r.superpower, 18),
         ' ',
-        `${this.name(r.id)} · ${this.tr.t(`superpower.${r.superpower}.name`)} · ${this.tr.t('rival.goals', { count })}`,
+        `${this.name(r.id)} · ${this.tr.t(`superpower.${r.superpower}.name`)} · ${
+          onMars
+            ? this.tr.t('rival.mars_goals', { count: p2Count })
+            : this.tr.t('rival.goals', { count: p1Count })
+        }`,
         v.pioneers.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.pioneer')}`),
+        v.mars_winners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.mars_winner')}`),
       );
     });
     put(
@@ -868,6 +890,45 @@ export class GameScreen {
         { class: 'muted' },
         this.tr.t('climate.shade', { shade: v.own.shade, quota: v.own.quota }),
       ),
+      v.mars && h('hr', {}),
+      v.mars &&
+        h(
+          'div',
+          {
+            class: 'meter',
+            role: 'img',
+            'aria-label': this.tr.t('climate.mars_atmo', {
+              value: v.mars.atmosphere,
+              target: v.mars.atmo_global_target,
+            }),
+          },
+          h('div', {
+            class: 'fill',
+            style: `width:${Math.min(100, (v.mars.atmosphere / Math.max(1, v.mars.atmo_global_target)) * 100)}%`,
+          }),
+        ),
+      v.mars &&
+        h(
+          'p',
+          {},
+          this.tr.t('climate.mars_atmo', {
+            value: v.mars.atmosphere,
+            target: v.mars.atmo_global_target,
+          }),
+        ),
+      v.mars &&
+        h(
+          'p',
+          { class: v.mars.dust_level === 'clear' ? 'muted' : 'error' },
+          v.mars.dust_turns_left > 0
+            ? this.tr.t('climate.mars_dust_turns', {
+                level: this.tr.t(`dust.${v.mars.dust_level}`),
+                turns: v.mars.dust_turns_left,
+              })
+            : this.tr.t('climate.mars_dust', {
+                level: this.tr.t(`dust.${v.mars.dust_level}`),
+              }),
+        ),
     );
   }
 
@@ -885,9 +946,11 @@ export class GameScreen {
   private renderBuild(v: PlayerViewMsg, rules: RulesMsg): void {
     const left = budgetAfter(v, rules, this.draft);
     const mars = this.layer === 'mars';
-    const kinds = BUILDING_KEYS.filter(
-      (k) => k !== 'base' && (!mars || rules.mars_buildable.includes(k)),
-    );
+    const kinds = BUILDING_KEYS.filter((k) => {
+      if (k === 'base') return false;
+      const rule = rules.buildings.find((b) => b.kind === k);
+      return rule ? (mars ? rule.mars : rule.lunar) : false;
+    });
     const buttons = kinds.map((k) => {
       const rule = rules.buildings.find((b) => b.kind === k);
       const cost = rule
@@ -919,7 +982,7 @@ export class GameScreen {
             'span',
             { class: 'small muted' },
             cost
-              ? ` ${this.fmtStock(cost)} · ${this.tr.t('build.turns', { turns: buildTurns(v, rules, k) })}`
+              ? ` ${this.fmtStock(cost)} · ${this.tr.t('build.turns', { turns: buildTurns(v, rules, k, mars ? 'mars' : 'moon') })}`
               : '',
           ),
         ),
@@ -1017,11 +1080,13 @@ export class GameScreen {
           ...rows.flatMap(([k, val]) => [h('dt', {}, this.tr.t(k)), h('dd', {}, val)]),
         ),
       );
+      const demolishType = onMars ? 'demolish_mars' : 'demolish';
       if (
         st &&
         st.owner === v.viewer &&
         st.kind !== 'base' &&
-        !this.draft.some((o) => o.type === 'demolish' && o.q === sel.q && o.r === sel.r)
+        (!onMars || !colony || colony.owner !== v.viewer) &&
+        !this.draft.some((o) => o.type === demolishType && o.q === sel.q && o.r === sel.r)
       ) {
         children.push(
           h(
@@ -1029,7 +1094,7 @@ export class GameScreen {
             {
               type: 'button',
               class: 'secondary',
-              onclick: () => this.queue({ type: 'demolish', q: sel.q, r: sel.r }),
+              onclick: () => this.queue({ type: demolishType, q: sel.q, r: sel.r }),
             },
             this.tr.t('info.demolish'),
           ),
@@ -1105,6 +1170,12 @@ export class GameScreen {
       }),
     );
     const due = v.own.cargo_due;
+    const shipReady =
+      v.own.phase === 'phase1_complete' &&
+      v.own.mars_arrival === null &&
+      v.mars === null &&
+      !this.draft.some((o) => o.type === 'launch_colony_ship');
+    const supplyCost = orderCost(v, rules, { type: 'send_mars_supply' });
     put(
       byId('panel-orbit'),
       h('h2', {}, this.tr.t('panel.orbit')),
@@ -1127,6 +1198,26 @@ export class GameScreen {
             ),
           )
         : h('p', { class: 'muted' }, this.tr.t('orbit.no_launcher')),
+      shipReady &&
+        h(
+          'div',
+          { class: 'launch' },
+          h(
+            'button',
+            { type: 'button', onclick: () => this.queue({ type: 'launch_colony_ship' }) },
+            this.tr.t('orbit.launch_colony_ship'),
+          ),
+          h(
+            'p',
+            { class: 'small muted' },
+            this.tr.t('orbit.colony_ship_cost', {
+              cost: this.fmtStock(v.own.perks.mars_ship_cost),
+            }),
+          ),
+        ),
+      v.own.mars_arrival !== null &&
+        v.mars === null &&
+        h('p', { class: 'small' }, this.tr.t('orbit.colony_transit', { turn: v.own.mars_arrival })),
       h(
         'button',
         { type: 'button', class: 'secondary', onclick: () => this.hooks.onOpenOrbit(v) },
@@ -1140,6 +1231,25 @@ export class GameScreen {
       ),
       h('p', { class: 'small muted' }, this.tr.t('cargo.hint', { turns: rules.cargo_delay })),
       ...due.map((d) => h('p', { class: 'small' }, this.tr.t('cargo.in_flight', { turn: d }))),
+      v.mars !== null && h('hr', {}),
+      v.mars !== null &&
+        h(
+          'button',
+          { type: 'button', onclick: () => this.queue({ type: 'send_mars_supply' }) },
+          this.tr.t('mars_supply.send'),
+        ),
+      v.mars !== null &&
+        h(
+          'p',
+          { class: 'small muted' },
+          this.tr.t('mars_supply.hint', {
+            turns: rules.mars_supply_delay,
+            cost: this.fmtStock(supplyCost),
+          }),
+        ),
+      ...v.own.mars_supply_due.map((d) =>
+        h('p', { class: 'small' }, this.tr.t('mars_supply.in_flight', { turn: d })),
+      ),
     );
   }
 
@@ -1153,8 +1263,12 @@ export class GameScreen {
         });
       case 'demolish':
         return this.tr.t('draft.demolish', { q: o.q, r: o.r });
+      case 'demolish_mars':
+        return this.tr.t('draft.demolish_mars', { q: o.q, r: o.r });
       case 'request_cargo':
         return this.tr.t('draft.cargo');
+      case 'send_mars_supply':
+        return this.tr.t('draft.mars_supply');
       case 'launch_colony_ship':
         return this.tr.t('draft.colony_ship');
       case 'build_mars':

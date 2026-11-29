@@ -7,6 +7,7 @@ import {
   RESOURCE_KEYS,
   type BuildingKey,
   type GoalKey,
+  type MarsGoalKey,
   type Order,
   type PlayerViewMsg,
   type ResourceKey,
@@ -108,11 +109,13 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
     case 'sabotage':
       return rules.sabotage_cost;
     case 'launch_colony_ship':
-      return zeroStock();
+      return perks.mars_ship_cost;
+    case 'send_mars_supply':
+      return scale(rules.mars_supply_cost, perks.mars_supply_cost_permille);
     case 'build_mars': {
       const rule = rules.buildings.find((b) => b.kind === order.kind);
       return rule
-        ? scale(scale(rule.cost, perks.build_cost_permille), rules.mars_cost_permille)
+        ? scale(scale(rule.cost, perks.build_cost_permille), perks.mars_cost_permille)
         : zeroStock();
     }
     case 'gift_credits': {
@@ -121,6 +124,7 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
       return c;
     }
     case 'demolish':
+    case 'demolish_mars':
     case 'propose_treaty':
     case 'accept_treaty':
     case 'declare_war':
@@ -139,10 +143,22 @@ export function ownStructures(v: PlayerViewMsg): StructureMsg[] {
   return v.structures.filter((s) => s.owner === v.viewer);
 }
 
-/** Turns of construction a building will take for this player. */
-export function buildTurns(v: PlayerViewMsg, rules: RulesMsg, kind: BuildingKey): number {
+/** Turns of construction a building will take for this player on Moon or Mars. */
+export function buildTurns(
+  v: PlayerViewMsg,
+  rules: RulesMsg,
+  kind: BuildingKey,
+  layer: 'moon' | 'mars' = 'moon',
+): number {
   const base = rules.buildings.find((b) => b.kind === kind)?.build_turns ?? 0;
-  return base === 0 ? 0 : Math.max(1, base - v.own.perks.build_turns_bonus);
+  if (base === 0) return 0;
+  if (layer === 'mars') {
+    return Math.max(
+      1,
+      base + 1 - v.own.perks.build_turns_bonus - v.own.perks.mars_build_turns_bonus,
+    );
+  }
+  return Math.max(1, base - v.own.perks.build_turns_bonus);
 }
 
 export interface GoalStatus {
@@ -156,9 +172,16 @@ export interface GoalStatus {
   sharePermille?: number;
 }
 
-/** Phase 2 goal progress (shown once the colony ship has left). */
+export interface MarsGoalStatus {
+  key: MarsGoalKey;
+  doneTurn: number | null;
+  current: number;
+  target: number;
+}
+
+/** Phase 2 Foothold goal progress (kept for callers checking the legacy helper). */
 export function marsGoal(v: PlayerViewMsg, rules: RulesMsg): GoalStatus | undefined {
-  if (v.own.phase !== 'phase2') return undefined;
+  if (v.own.phase !== 'phase2' && v.own.phase !== 'phase2_complete') return undefined;
   const g = v.own.mars_foothold;
   return {
     key: 'closed_loop',
@@ -166,6 +189,39 @@ export function marsGoal(v: PlayerViewMsg, rules: RulesMsg): GoalStatus | undefi
     current: Math.min(g.streak, rules.mars_foothold_turns),
     target: rules.mars_foothold_turns,
   };
+}
+
+/** All three Phase 2 Mars goal statuses, once Mars is active for this player. */
+export function marsGoals(v: PlayerViewMsg, rules: RulesMsg): MarsGoalStatus[] {
+  if (
+    v.own.phase !== 'phase2' &&
+    v.own.phase !== 'phase2_complete' &&
+    v.victory_mode !== 'mars_scenario' &&
+    v.mars === null
+  ) {
+    return [];
+  }
+  const g = v.own.mars_goals;
+  return [
+    {
+      key: 'foothold',
+      doneTurn: g.done.foothold,
+      current: Math.min(g.foothold_streak, rules.mars_foothold_turns),
+      target: rules.mars_foothold_turns,
+    },
+    {
+      key: 'propellant_link',
+      doneTurn: g.done.propellant_link,
+      current: Math.min(g.propellant_exported, rules.mars_propellant_export_target),
+      target: rules.mars_propellant_export_target,
+    },
+    {
+      key: 'terraforming',
+      doneTurn: g.done.terraforming,
+      current: Math.min(g.atmo_contributed, rules.mars_atmo_player_target),
+      target: rules.mars_atmo_player_target,
+    },
+  ];
 }
 
 export function goalStatuses(v: PlayerViewMsg, rules: RulesMsg): GoalStatus[] {
@@ -269,6 +325,76 @@ export function overlayFromView(v: PlayerViewMsg, map: MapData, draft: DraftView
   };
 }
 
+/** Overlay for the Mars surface (colonies, Mars structures, Mars fog of war, build ghosts). */
+export function marsOverlayFromView(v: PlayerViewMsg, map: MapData, draft: DraftView): Overlay {
+  const m = v.mars;
+  const structures: StructureMark[] = [
+    ...(m?.colonies ?? []).map((c) => ({
+      q: c.q,
+      r: c.r,
+      kind: 'base' as const,
+      owner: c.owner,
+      building: false,
+      ghost: false,
+    })),
+    ...(m?.structures ?? []).map((s) => ({
+      q: s.q,
+      r: s.r,
+      kind: s.kind,
+      owner: s.owner,
+      building: s.build_left > 0,
+      ghost: false,
+    })),
+  ];
+  for (const o of draft.orders) {
+    if (o.type === 'build_mars') {
+      structures.push({
+        q: o.q,
+        r: o.r,
+        kind: o.kind,
+        owner: v.viewer,
+        building: true,
+        ghost: true,
+      });
+    }
+  }
+  const highlights = new Set<number>();
+  for (const [q, r] of draft.highlights) {
+    const i = indexOf(map.radius, q, r);
+    if (i >= 0) highlights.add(i);
+  }
+  return {
+    structures,
+    visible: m ? [...m.visible].map((c) => c === '1') : map.tiles.map(() => false),
+    highlights,
+    selected: draft.selected,
+    ...(draft.pings && draft.pings.length > 0 ? { pings: draft.pings } : {}),
+  };
+}
+
+const DUST_SOLAR_PERMILLE = { clear: 1000, regional: 500, global: 250 } as const;
+
+/** Expected Mars-local net per turn (Oxygen/Water/Food/Energy follow dust storm solar attenuation). */
+export function projectedMarsNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
+  let net = zeroStock();
+  if (!v.mars) return net;
+  const byKind = new Map(rules.buildings.map((b) => [b.kind, b]));
+  const dustPm = DUST_SOLAR_PERMILLE[v.mars.dust_level];
+  for (const s of v.mars.structures) {
+    if (s.owner !== v.viewer || s.build_left !== 0) continue;
+    const rule = byKind.get(s.kind);
+    if (!rule) continue;
+    let out = rule.output;
+    if (s.kind === 'solar_array') {
+      const solarPm = Math.trunc((v.own.perks.solar_permille * dustPm) / 1000);
+      out = scale(out, solarPm);
+    }
+    net = add(net, out);
+    net = sub(net, rule.upkeep);
+  }
+  return net;
+}
+
 /** Net balance per turn of a resource and whether it is a life-support deficit. */
 export function netOf(v: PlayerViewMsg, key: ResourceKey): number {
   return v.own.last_net[key];
@@ -281,26 +407,29 @@ export function netOf(v: PlayerViewMsg, key: ResourceKey): number {
 export function projectedNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
   let net = zeroStock();
   const byKind = new Map(rules.buildings.map((b) => [b.kind, b]));
-  const layers = [
-    { radius: v.radius, tiles: v.tiles, structures: v.structures },
-    ...(v.mars
-      ? [{ radius: v.mars.radius, tiles: v.mars.tiles, structures: v.mars.structures }]
-      : []),
-  ];
-  for (const layer of layers) {
-    for (const s of layer.structures) {
+  for (const s of v.structures) {
+    if (s.owner !== v.viewer || s.build_left !== 0) continue;
+    const rule = byKind.get(s.kind);
+    if (!rule) continue;
+    let out = rule.output;
+    if (s.kind === 'solar_array') {
+      const idx = indexOf(v.radius, s.q, s.r);
+      const light = idx >= 0 ? v.tiles[idx * 5 + 1] : 0;
+      const tilePermille = light === Light.EternalLight ? 2000 : 1000;
+      out = scale(out, Math.trunc((tilePermille * v.own.perks.solar_permille) / 1000));
+    }
+    net = add(net, out);
+    net = sub(net, rule.upkeep);
+  }
+  if (v.mars) {
+    for (const s of v.mars.structures) {
       if (s.owner !== v.viewer || s.build_left !== 0) continue;
       const rule = byKind.get(s.kind);
       if (!rule) continue;
-      let out = rule.output;
-      if (s.kind === 'solar_array') {
-        const idx = indexOf(layer.radius, s.q, s.r);
-        const light = idx >= 0 ? layer.tiles[idx * 5 + 1] : 0;
-        const tilePermille = light === Light.EternalLight ? 2000 : 1000;
-        out = scale(out, Math.trunc((tilePermille * v.own.perks.solar_permille) / 1000));
+      for (const k of RESOURCE_KEYS) {
+        if (k === 'oxygen' || k === 'water' || k === 'food' || k === 'energy') continue;
+        net[k] += rule.output[k] - rule.upkeep[k];
       }
-      net = add(net, out);
-      net = sub(net, rule.upkeep);
     }
   }
   const satByKind = new Map(rules.satellites.map((s) => [s.kind, s]));

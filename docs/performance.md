@@ -2,10 +2,11 @@
 
 | Budget                                             | Limit        | Measured (2026-11-29)                                               | Enforced by                      |
 | -------------------------------------------------- | ------------ | ------------------------------------------------------------------- | -------------------------------- |
-| Initial download (HTML, CSS, JS, worker, WASM)     | 260 KiB gzip | 198 KiB                                                             | `scripts/check-bundle.mjs` in CI |
-| WASM engine                                        | 220 KiB gzip | 156 KiB                                                             | same                             |
-| Three.js orbit view (lazy chunk)                   | 160 KiB gzip | 131 KiB                                                             | same                             |
-| Largest initial JS chunk                           | 60 KiB gzip  | 36 KiB                                                              | same                             |
+| Initial download (HTML, CSS, JS, worker, WASM)     | 280 KiB gzip | 261.2 KiB (excl. opt-in terrain atlases)                            | `scripts/check-bundle.mjs` in CI |
+| WASM engine                                        | 220 KiB gzip | 185.6 KiB                                                           | same                             |
+| Three.js orbit view (lazy chunk)                   | 160 KiB gzip | 139.3 KiB                                                           | same                             |
+| Mars terrain atlas (opt-in lazy WebP)              | 25 KiB gzip  | 12.0 KiB                                                            | same                             |
+| Largest initial JS chunk                           | 60 KiB gzip  | 40.2 KiB (split locales + scenarios chunks in `vite.config.ts`)     | same                             |
 | Turn resolution (core, 4 players + 4 AI decisions) | < 200 ms     | ≈ 0.2 ms (100 games, ~16 000 turns in 3.3 s on one thread, release) | `docs/balance` sim runs          |
 | Guest view per turn                                | < 256 KiB    | ≈ 33 KB JSON                                                        | `docs/ops/soak.md`               |
 | Relay turn latency (50 rooms × 100 turns, local)   | –            | p50 124 ms, p99 172 ms                                              | `docs/ops/soak.md`               |

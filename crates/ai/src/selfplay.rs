@@ -1,11 +1,44 @@
 //! Headless AI-vs-AI games with statistics. Used by tests and by the sim CLI.
 
 use ad2028_core::{
-    Event, Game, GameSetup, GoalId, PlayerId, PlayerPhase, PlayerView, SetupError, Submission,
-    Superpower,
+    Event, Game, GameSetup, GoalId, MarsGoalId, PlayerId, PlayerPhase, PlayerView, ScenarioKit,
+    SetupError, Submission, Superpower, VictoryMode,
 };
 
 use crate::{decide, AiParams};
+
+/// Which campaign slice to simulate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SimMode {
+    /// Stop once every seat finishes Phase 1 (the original Moon benchmark).
+    #[default]
+    Phase1,
+    /// Full Moon-to-Mars campaign (`VictoryMode::FullCampaign`).
+    Full,
+    /// Standalone Mars scenario starting directly on Mars (`VictoryMode::MarsScenario`).
+    Mars,
+}
+
+impl SimMode {
+    /// Parses `phase1`, `full` or `mars`.
+    pub fn parse(s: &str) -> Option<SimMode> {
+        match s {
+            "phase1" => Some(SimMode::Phase1),
+            "full" => Some(SimMode::Full),
+            "mars" => Some(SimMode::Mars),
+            _ => None,
+        }
+    }
+
+    /// Command-line key.
+    pub const fn key(self) -> &'static str {
+        match self {
+            SimMode::Phase1 => "phase1",
+            SimMode::Full => "full",
+            SimMode::Mars => "mars",
+        }
+    }
+}
 
 /// Result of one seat in a finished game.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,10 +47,16 @@ pub struct PlayerOutcome {
     pub id: PlayerId,
     /// Superpower played.
     pub superpower: Superpower,
-    /// Turn each goal was completed.
+    /// Turn each Phase 1 goal was completed.
     pub goal_turns: [Option<u32>; GoalId::COUNT],
-    /// Turn the fourth goal was completed (Phase 1 complete).
+    /// Turn the fourth Phase 1 goal was completed.
     pub finished: Option<u32>,
+    /// Turn the colony ship arrived on Mars.
+    pub mars_arrival: Option<u32>,
+    /// Turn each Phase 2 goal was completed.
+    pub mars_goal_turns: [Option<u32>; MarsGoalId::COUNT],
+    /// Turn all three Mars goals were completed.
+    pub mars_finished: Option<u32>,
     /// Orders submitted.
     pub orders: u32,
     /// Orders rejected.
@@ -33,28 +72,53 @@ pub struct GameOutcome {
     pub players: Vec<PlayerOutcome>,
     /// Seats that unlocked Mars first.
     pub pioneers: Vec<PlayerId>,
-    /// Highest anomaly seen.
+    /// Seats on the winning Mars campaign team.
+    pub mars_winners: Vec<PlayerId>,
+    /// Highest Earth anomaly seen.
     pub anomaly_peak: i64,
-    /// Highest disaster level seen.
+    /// Highest Earth disaster level seen.
     pub climate_level_max: u8,
     /// Contested hexes over the game.
     pub hex_contests: u32,
     /// Contested orbital slots over the game.
     pub slot_contests: u32,
-    /// Life-support shortage events over the game.
+    /// Lunar life-support shortage events over the game.
     pub shortages: u32,
+    /// Mars-local life-support shortage events over the game.
+    pub mars_shortages: u32,
+    /// Mars dust storms triggered over the game.
+    pub dust_storms: u32,
     /// Final state hash (determinism checks).
     pub final_hash: u64,
 }
 
-/// Plays a game with one AI per seat (`params[i]` for seat `i`, the last entry repeats) until everyone
-/// finished Phase 1 or `max_turns` turns passed.
+/// Plays a Phase 1 AI-vs-AI game until everyone finished Phase 1 or `max_turns` passed.
 pub fn play_game(
     setup: &GameSetup,
     params: &[AiParams],
     max_turns: u32,
 ) -> Result<GameOutcome, SetupError> {
-    let mut game = Game::new(*setup)?;
+    play_game_with_mode(setup, params, max_turns, SimMode::Phase1)
+}
+
+/// Plays an AI-vs-AI game in the requested simulation mode (`Phase1`, `Full`, or `Mars`).
+pub fn play_game_with_mode(
+    setup: &GameSetup,
+    params: &[AiParams],
+    max_turns: u32,
+    mode: SimMode,
+) -> Result<GameOutcome, SetupError> {
+    let mut effective_setup = *setup;
+    if mode == SimMode::Mars {
+        effective_setup.victory_mode = VictoryMode::MarsScenario;
+        if effective_setup.kit.is_none() {
+            effective_setup.kit = Some(ScenarioKit::MarsStart);
+        }
+    } else if mode == SimMode::Full {
+        effective_setup.victory_mode = VictoryMode::FullCampaign;
+    }
+
+    let mut game = Game::new(effective_setup)?;
     let n = game.state().players().len();
     let mut out = GameOutcome {
         turns: 0,
@@ -67,16 +131,22 @@ pub fn play_game(
                 superpower: p.superpower,
                 goal_turns: [None; GoalId::COUNT],
                 finished: None,
+                mars_arrival: p.mars_arrival,
+                mars_goal_turns: [None; MarsGoalId::COUNT],
+                mars_finished: None,
                 orders: 0,
                 rejected: 0,
             })
             .collect(),
         pioneers: Vec::new(),
+        mars_winners: Vec::new(),
         anomaly_peak: game.state().anomaly(),
         climate_level_max: 0,
         hex_contests: 0,
         slot_contests: 0,
         shortages: 0,
+        mars_shortages: 0,
+        dust_storms: 0,
         final_hash: 0,
     };
     while out.turns < max_turns {
@@ -108,9 +178,13 @@ pub fn play_game(
                         o.rejected += 1;
                     }
                 }
-                Event::HexContested { .. } => out.hex_contests += 1,
+                Event::HexContested { .. } | Event::MarsHexContested { .. } => {
+                    out.hex_contests += 1
+                }
                 Event::SlotContested { .. } => out.slot_contests += 1,
                 Event::LifeSupportShortage { .. } => out.shortages += 1,
+                Event::MarsLifeSupportShortage { .. } => out.mars_shortages += 1,
+                Event::MarsDustStormStarted { .. } => out.dust_storms += 1,
                 _ => {}
             }
         }
@@ -119,15 +193,27 @@ pub fn play_game(
         out.climate_level_max = out.climate_level_max.max(st.climate_level());
         for (o, p) in out.players.iter_mut().zip(st.players()) {
             o.goal_turns = p.goals.done;
-            if p.phase == PlayerPhase::Phase1Complete && o.finished.is_none() {
+            if p.phase != PlayerPhase::Phase1 && o.finished.is_none() {
                 o.finished = p.goals.done.iter().flatten().max().copied();
             }
+            if st.mars_colonies().contains_key(&p.id) && o.mars_arrival.is_none() {
+                o.mars_arrival = p.mars_arrival.or(Some(out.turns));
+            }
+            o.mars_goal_turns = p.mars_goals.done;
+            if p.phase == PlayerPhase::Phase2Complete && o.mars_finished.is_none() {
+                o.mars_finished = p.mars_goals.done.iter().flatten().max().copied();
+            }
         }
-        if out.players.iter().all(|o| o.finished.is_some()) {
+        let done = match mode {
+            SimMode::Phase1 => out.players.iter().all(|o| o.finished.is_some()),
+            SimMode::Full | SimMode::Mars => out.players.iter().all(|o| o.mars_finished.is_some()),
+        };
+        if done {
             break;
         }
     }
     out.pioneers = game.state().pioneers().to_vec();
+    out.mars_winners = game.state().mars_winners().to_vec();
     out.final_hash = game.state().state_hash();
     Ok(out)
 }
@@ -155,40 +241,45 @@ mod tests {
     }
 
     #[test]
-    fn a_lone_ai_reaches_mars_and_establishes_a_foothold() {
-        for seed in [2028u64, 7] {
-            let mut game = Game::new(GameSetup::standard(seed, 1)).expect("game");
-            let par = AiParams::normal(seed);
-            let (mut arrived, mut foothold) = (None, None);
-            for turn in 0..260u32 {
-                let Some(view) = PlayerView::of(game.state(), PlayerId(0)) else {
-                    break;
-                };
-                let subs = [Submission {
-                    player: PlayerId(0),
-                    orders: decide(&view, &par),
-                }];
-                let report = game.resolve(&subs).expect("resolve");
-                for e in &report.events {
-                    match e {
-                        Event::MarsArrived { .. } => arrived = arrived.or(Some(turn)),
-                        Event::MarsFootholdEstablished { .. } => foothold = foothold.or(Some(turn)),
-                        _ => {}
-                    }
-                }
-                if foothold.is_some() {
-                    break;
+    fn normal_ai_completes_standalone_mars_scenario_for_every_seat() {
+        for seed in [2028u64, 7, 42] {
+            let setup = GameSetup::mars_scenario(seed, 4);
+            let o = play_game_with_mode(&setup, &[AiParams::normal(seed)], 160, SimMode::Mars)
+                .expect("mars game");
+            assert!(
+                o.players.iter().all(|p| p.mars_finished.is_some()),
+                "seed {seed}: {:?}",
+                o.players
+                    .iter()
+                    .map(|p| p.mars_finished)
+                    .collect::<Vec<_>>()
+            );
+            assert!(!o.mars_winners.is_empty());
+        }
+    }
+
+    #[test]
+    fn harder_levels_finish_mars_earlier_on_average() {
+        let mean_mars = |params: AiParams| -> u32 {
+            let mut total = 0;
+            let mut n = 0;
+            for seed in [3u64, 4, 5, 6] {
+                let setup = GameSetup::mars_scenario(seed, 3);
+                let o = play_game_with_mode(&setup, &[params], 200, SimMode::Mars).expect("game");
+                for p in &o.players {
+                    total += p.mars_finished.unwrap_or(200);
+                    n += 1;
                 }
             }
-            assert!(
-                arrived.is_some(),
-                "seed {seed}: the colony ship never arrived"
-            );
-            assert!(
-                foothold.is_some(),
-                "seed {seed}: no foothold (arrived {arrived:?})"
-            );
-        }
+            total / n
+        };
+        let (easy, normal, hard) = (
+            mean_mars(AiParams::easy(1)),
+            mean_mars(AiParams::normal(1)),
+            mean_mars(AiParams::hard(1)),
+        );
+        assert!(hard <= normal, "mars hard {hard} vs normal {normal}");
+        assert!(normal < easy, "mars normal {normal} vs easy {easy}");
     }
 
     #[test]

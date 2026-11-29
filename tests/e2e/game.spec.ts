@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 const START = "/#seed=2028&opponents=2&radius=24";
 const LUNAR_ATLAS = "**/lunar-terrain-*.webp";
 const BUILDING_ATLAS = "**/building-materials-*.webp";
+const MARS_ATLAS = "**/mars-terrain-*.webp";
 
 async function ready(page: Page): Promise<void> {
   await expect(page.locator("#turn-label")).toHaveText(/\S/, {
@@ -347,6 +348,26 @@ const mapPixels = async (page: Page): Promise<string> => {
   );
   return createHash("sha256").update(image).digest("hex");
 };
+
+test("starting on Mars loads its terrain atlas and the shared texture setting controls it", async ({
+  page,
+}) => {
+  await page.goto(START);
+  await ready(page);
+  await page.locator("#btn-new").click();
+  await page.locator("#ng-seed").fill("2028");
+  await page.locator("#ng-radius").fill("18");
+  await page.locator("#ng-mode").selectOption("mars_scenario");
+  const atlas = page.waitForResponse(MARS_ATLAS);
+  await page.locator("#ng-start").click();
+  await expect(page.locator("#new-game-dialog")).toBeHidden();
+  await waitForMapImages(page, [(await atlas).url()]);
+  const textured = await mapPixels(page);
+  await page.locator("#btn-settings").click();
+  await page.locator("#set-terrain-textures").uncheck();
+  await page.locator("#settings-close").click();
+  await expect.poll(() => mapPixels(page)).not.toBe(textured);
+});
 
 async function waitForMapImages(page: Page, urls: string[]): Promise<void> {
   await page.evaluate(async (urls) => {

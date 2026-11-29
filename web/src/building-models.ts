@@ -1,4 +1,5 @@
-/** Small faceted building models in map coordinates. Heights are measured in hex radii. */
+/** Small faceted surface models in map coordinates. Heights are measured in hex radii. */
+import { DepositKind } from './core';
 import type { BuildingKey } from './protocol';
 import { SUN } from './relief';
 
@@ -314,4 +315,85 @@ const MODELS: Record<BuildingKey, readonly Face[]> = {
 
 export function buildingModel(kind: BuildingKey): readonly Face[] | undefined {
   return MODELS[kind];
+}
+
+/** Taper a ground footprint into an offset peak, keeping the mineral's shape when it rotates. */
+function shard(foot: readonly Vertex[], peak: Vertex, color: string): Face[] {
+  return foot.flatMap((vertex, i) => {
+    const next = foot[(i + 1) % foot.length];
+    return next ? [triangle([vertex, next, peak], color, STEEL)] : [];
+  });
+}
+
+const DEPOSITS: Record<DepositKind, readonly Face[]> = {
+  [DepositKind.WaterIce]: [
+    ...shard(
+      [
+        [0, -0.37, 0],
+        [0.22, -0.06, 0],
+        [-0.04, 0.25, 0],
+        [-0.24, -0.03, 0],
+      ],
+      [-0.08, -0.12, 0.48],
+      '#a5ddff',
+    ),
+    ...shard(
+      [
+        [0.23, -0.02, 0],
+        [0.4, 0.19, 0],
+        [0.2, 0.35, 0],
+        [0.05, 0.17, 0],
+      ],
+      [0.22, 0.15, 0.29],
+      '#76c3fa',
+    ),
+  ],
+  // The magenta inclusions preserve the map cue for helium-3-bearing regolith.
+  [DepositKind.Helium3]: [
+    ...shard(
+      [
+        [0, -0.4, 0],
+        [0.36, 0.22, 0],
+        [-0.38, 0.21, 0],
+      ],
+      [-0.13, 0.02, 0.24],
+      '#ba789e',
+    ),
+    ...shard(
+      [
+        [0.13, -0.18, 0.08],
+        [0.32, 0.16, 0],
+        [0.06, 0.14, 0.13],
+      ],
+      [0.11, 0.05, 0.29],
+      '#f68ab7',
+    ),
+  ],
+  [DepositKind.Minerals]: [
+    ...box(-0.31, -0.25, 0, 0.59, 0.44, 0.13, '#cc8551'),
+    ...shard(
+      [
+        [-0.31, -0.25, 0.13],
+        [0.28, -0.25, 0.13],
+        [0.28, 0.19, 0.13],
+        [-0.31, 0.19, 0.13],
+      ],
+      [0.17, -0.1, 0.28],
+      '#f7aa59',
+    ),
+    ...shard(
+      [
+        [-0.29, 0.1, 0],
+        [0.01, 0.1, 0.08],
+        [-0.03, 0.36, 0],
+        [-0.32, 0.32, 0],
+      ],
+      [-0.2, 0.23, 0.18],
+      '#ce8855',
+    ),
+  ],
+};
+
+export function depositModel(kind: DepositKind): readonly Face[] {
+  return DEPOSITS[kind];
 }

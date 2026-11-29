@@ -66,7 +66,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `web/src/view-model.ts`, `events.ts` | pure helpers: map from view, order prices with perks, goal progress, overlay; event → locale key |
 | `web/src/game-ui.ts`, `main.ts`, `dom.ts` | the game screen, the page controller and DOM helpers |
 | `web/src/canvas-renderer.ts`, `renderer.ts`, `map-view.ts`, `building-shapes.ts` | `MapRenderer` interface, Canvas 2D backend (oblique prisms with walls, fog, upright structures, highlights), pan/zoom/rotate/click controller |
-| `web/src/building-models.ts` | Prototype textured, faceted 3D geometry for every building kind, projected by the surface renderer |
+| `web/src/building-models.ts` | Faceted 3D geometry for buildings and resource deposits, projected by the surface renderer |
 | `web/src/projection.ts`, `relief.ts` | camera maths (rotation in 60° steps, tilt, ground/lifted round trips, screen-relative arrow steps) and relief (quantised heights, low-sun slope and wall light); plan in `docs/map-view-plan.md` |
 | `web/src/orbit-view.ts` | Three.js orbit view, loaded only through `import()` |
 | `web/src/saves.ts` | IndexedDB saves |

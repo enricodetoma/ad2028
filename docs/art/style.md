@@ -6,8 +6,9 @@ license per file in `assets/LICENSES.md` and keep them compatible with an MIT pr
 
 ## What exists
 
-- **Map:** hexes drawn on Canvas 2D (`canvas-renderer.ts`); terrain by grey ramps and elevation shading, permanent shadow hatched, eternal light a bright inner ring, deposits as
-  distinct shapes (diamond ice, triangle He-3, square minerals). All building kinds use prototype faceted 3D geometry
+- **Map:** hexes drawn on Canvas 2D (`canvas-renderer.ts`); terrain by grey ramps and elevation shading, permanent shadow hatched, eternal light a bright inner ring.
+  Deposits use faceted ice shards and mineral outcrops that turn with the camera. On occupied hexes, a smaller model sits beside the structure.
+  All building kinds use prototype faceted 3D geometry
   (`building-models.ts`) projected with the map camera. Ceramic, photovoltaic silicon, cast steel and painted metal follow the model faces.
   Each metal or ceramic face samples a stable area of its material. Solar panels use the full photovoltaic pattern.
   A fixed world-space light shades the faces and casts shadows onto explored hex tops at their respective elevations. Drafted orders use silhouettes

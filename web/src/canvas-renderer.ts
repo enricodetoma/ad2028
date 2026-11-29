@@ -10,12 +10,18 @@
  * Meaning is never carried by colour alone (AGENTS.md §5): permanent shadow is hatched, eternal
  * light has a bright inner outline, and deposits use distinct shapes.
  */
-import { DepositKind, Light, Terrain, indexOf, type MapData, type Tile } from './core';
+import { Light, Terrain, indexOf, type MapData, type Tile } from './core';
 import terrainAtlasUrl from './assets/lunar-terrain.webp';
 import buildingAtlasUrl from './assets/building-materials.webp?no-inline';
 import { discBounds, hexToWorld, type Point } from './hexmath';
 import { shapeOf } from './building-shapes';
-import { BUILDING_SUN_HEIGHT, SILICON, buildingModel, type Face } from './building-models';
+import {
+  BUILDING_SUN_HEIGHT,
+  SILICON,
+  buildingModel,
+  depositModel,
+  type Face,
+} from './building-models';
 import {
   EDGE_NEIGHBOURS,
   PERSPECTIVE_TILT,
@@ -347,13 +353,11 @@ export class CanvasMapRenderer implements MapRenderer {
         if (atlas?.naturalWidth) this.textureTop(ctx, atlas, tile, sx, sy, size, textureStrength);
         for (const { path, origin, opacity } of shadows?.get(i) ?? []) {
           const [x, y] = this.proj.toScreen(origin.x, origin.y, h);
-          ctx.save();
-          ctx.clip();
-          const right = this.proj.rotate(scale, 0);
-          ctx.transform(right.x, right.y * tilt, -right.y, right.x * tilt, x, y);
-          ctx.fillStyle = `rgba(5, 8, 13, ${opacity * relief})`;
-          ctx.fill(path);
-          ctx.restore();
+          this.paintShadow(ctx, path, x, y, opacity * relief);
+        }
+        if (detail && relief > 0 && tile.deposit && !structuresAt.has(i)) {
+          const path = this.buildingShadow(depositModel(tile.deposit.kind), 0);
+          this.paintShadow(ctx, path, sx, sy, 0.28 * relief);
         }
         if (tile.light === Light.PermanentShadow) this.hatch(ctx, sx, sy, size, detail);
         if (tile.light === Light.EternalLight) {
@@ -380,13 +384,9 @@ export class CanvasMapRenderer implements MapRenderer {
     for (const { i, sx, sy } of markers) {
       const tile = map.tiles[i];
       if (!tile) continue;
-      if (tile.deposit) {
-        ctx.globalAlpha = overlay && overlay.visible[i] === false ? 0.5 : 1;
-        this.deposit(ctx, sx, sy, scale, tile.deposit.kind);
-        ctx.globalAlpha = 1;
-      }
+      const structures = structuresAt.get(i) ?? [];
       if (overlay?.highlights.has(i)) this.highlight(ctx, sx, sy, scale);
-      for (const m of structuresAt.get(i) ?? []) {
+      for (const m of structures) {
         this.structure(
           ctx,
           sx,
@@ -396,6 +396,20 @@ export class CanvasMapRenderer implements MapRenderer {
           relief,
           materials?.naturalWidth ? materials : undefined,
         );
+      }
+      if (tile.known && tile.deposit) {
+        const occupied = structures.length > 0;
+        ctx.globalAlpha = overlay?.visible[i] === false ? 0.5 : 1;
+        this.mesh(
+          ctx,
+          sx + (occupied ? scale * 0.55 : 0),
+          sy + (occupied ? scale * 0.26 : 0),
+          Math.max(5, occupied ? scale * 0.65 : scale),
+          relief,
+          depositModel(tile.deposit.kind),
+          tile,
+        );
+        ctx.globalAlpha = 1;
       }
     }
 
@@ -543,6 +557,23 @@ export class CanvasMapRenderer implements MapRenderer {
     return shadow;
   }
 
+  private paintShadow(
+    ctx: CanvasRenderingContext2D,
+    path: Path2D,
+    x: number,
+    y: number,
+    opacity: number,
+  ): void {
+    ctx.save();
+    ctx.clip();
+    const { x: right, y: down } = this.proj.rotate(this.view.scale, 0);
+    const tilt = this.view.tilt;
+    ctx.transform(right, down * tilt, -down, right * tilt, x, y);
+    ctx.fillStyle = `rgba(5, 8, 13, ${opacity})`;
+    ctx.fill(path);
+    ctx.restore();
+  }
+
   /** Blend material detail into the lit top face, using the current hex path as a clip. */
   private textureTop(
     ctx: CanvasRenderingContext2D,
@@ -613,47 +644,6 @@ export class CanvasMapRenderer implements MapRenderer {
     ctx.restore();
   }
 
-  private deposit(
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    scale: number,
-    kind: DepositKind,
-  ): void {
-    const s = scale * 0.34;
-    ctx.save();
-    // Deposits lie on the ground: squashed with the view, like the hex itself.
-    ctx.translate(x, y);
-    ctx.scale(1, Math.max(0.7, this.view.tilt));
-    x = 0;
-    y = 0;
-    ctx.beginPath();
-    if (kind === DepositKind.WaterIce) {
-      // Diamond.
-      ctx.moveTo(x, y - s * 1.2);
-      ctx.lineTo(x + s, y);
-      ctx.lineTo(x, y + s * 1.2);
-      ctx.lineTo(x - s, y);
-      ctx.fillStyle = '#74c0fc';
-    } else if (kind === DepositKind.Helium3) {
-      // Triangle.
-      ctx.moveTo(x, y - s * 1.15);
-      ctx.lineTo(x + s * 1.1, y + s * 0.85);
-      ctx.lineTo(x - s * 1.1, y + s * 0.85);
-      ctx.fillStyle = '#f783ac';
-    } else {
-      // Square.
-      ctx.rect(x - s * 0.9, y - s * 0.9, s * 1.8, s * 1.8);
-      ctx.fillStyle = '#ffa94d';
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#0b0e16';
-    ctx.lineWidth = Math.max(1, scale * 0.06);
-    ctx.stroke();
-    ctx.restore();
-  }
-
   /** Dashed ring plus a faint fill: a hex where the selected building may go. */
   private highlight(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
     this.hexPath(ctx, x, y, scale * 0.86);
@@ -664,6 +654,82 @@ export class CanvasMapRenderer implements MapRenderer {
     ctx.lineWidth = Math.max(1.5, scale * 0.1);
     ctx.stroke();
     ctx.setLineDash([]);
+  }
+
+  private mesh(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    scale: number,
+    relief: number,
+    model: readonly Face[],
+    coord: Pick<Tile, 'q' | 'r'>,
+    materials?: HTMLImageElement,
+    unfinished = false,
+  ): number {
+    const project = ([vx, vy, vz]: Face['vertices'][number]): [number, number] => {
+      const rotated = this.proj.rotate(vx, vy);
+      return [x + rotated.x * scale, y + (rotated.y * this.view.tilt - vz * relief) * scale];
+    };
+    const faces = model.map((face) => ({
+      face,
+      depth:
+        face.vertices.reduce((sum, [vx, vy, vz]) => {
+          return sum + this.proj.rotate(vx, vy).y * relief + vz * this.view.tilt;
+        }, 0) / face.vertices.length,
+    }));
+    faces.sort((a, b) => a.depth - b.depth);
+    let roofY = y;
+    ctx.save();
+    if (unfinished) ctx.setLineDash([Math.max(2, scale * 0.15), Math.max(2, scale * 0.1)]);
+    for (const { face } of faces) {
+      const [a, b, c] = [
+        project(face.mapping[0]),
+        project(face.mapping[1]),
+        project(face.mapping[2]),
+      ] as const;
+      const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]];
+      if (ux * vy - uy * vx <= 0.01) continue;
+      const points = face.vertices.map(project);
+      for (const [, py] of points) roofY = Math.min(py, roofY);
+      this.polygon(ctx, points);
+      ctx.fillStyle = face.color;
+      ctx.fill();
+      if (materials) {
+        ctx.save();
+        ctx.clip();
+        ctx.transform(ux, uy, vx, vy, a[0], a[1]);
+        ctx.globalCompositeOperation = 'soft-light';
+        const cell = materials.naturalWidth / 2;
+        const tx = (face.material % 2) * cell + 1;
+        const ty = Math.floor(face.material / 2) * cell + 1;
+        // Choose a stable swatch crop in model space. Photovoltaic cells retain the full grid.
+        const [ox, oy, oz] = face.mapping[0];
+        const hash =
+          Math.imul(coord.q + Math.round(ox * 97), 0x9e3779b1) ^
+          Math.imul(coord.r + Math.round(oy * 97 + oz * 173), 0x85ebca77);
+        const variation = face.material === SILICON ? 0 : cell * 0.32;
+        const span = cell - 2 - variation;
+        ctx.globalAlpha *= 0.75 + (hash & 7) * 0.035;
+        ctx.drawImage(
+          materials,
+          tx + (variation * ((hash >>> 5) & 15)) / 15,
+          ty + (variation * ((hash >>> 9) & 15)) / 15,
+          span,
+          span,
+          0,
+          0,
+          1,
+          1,
+        );
+        ctx.restore();
+      }
+      ctx.strokeStyle = 'rgba(23, 30, 35, 0.42)';
+      ctx.lineWidth = unfinished ? 0.9 : 0.45;
+      ctx.stroke();
+    }
+    ctx.restore();
+    return roofY;
   }
 
   /** A model or a silhouette, with the owner and construction state drawn above the terrain. */
@@ -679,68 +745,9 @@ export class CanvasMapRenderer implements MapRenderer {
     const color = PLAYER_COLORS[m.owner % PLAYER_COLORS.length] ?? '#fff';
     const model = buildingModel(m.kind);
     if (model && !m.ghost) {
-      const project = ([vx, vy, vz]: Face['vertices'][number]): [number, number] => {
-        const rotated = this.proj.rotate(vx, vy);
-        return [x + rotated.x * scale, y + (rotated.y * this.view.tilt - vz * relief) * scale];
-      };
-      const faces = model.map((face) => ({
-        face,
-        depth:
-          face.vertices.reduce((sum, [vx, vy, vz]) => {
-            return sum + this.proj.rotate(vx, vy).y * relief + vz * this.view.tilt;
-          }, 0) / face.vertices.length,
-      }));
-      faces.sort((a, b) => a.depth - b.depth);
-      let roofY = y;
       ctx.save();
       ctx.globalAlpha = m.building ? 0.55 : 1;
-      if (m.building) ctx.setLineDash([Math.max(2, scale * 0.15), Math.max(2, scale * 0.1)]);
-      for (const { face } of faces) {
-        const [a, b, c] = [
-          project(face.mapping[0]),
-          project(face.mapping[1]),
-          project(face.mapping[2]),
-        ] as const;
-        const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]];
-        if (ux * vy - uy * vx <= 0.01) continue;
-        const points = face.vertices.map(project);
-        for (const [, py] of points) roofY = Math.min(py, roofY);
-        this.polygon(ctx, points);
-        ctx.fillStyle = face.color;
-        ctx.fill();
-        if (materials) {
-          ctx.save();
-          ctx.clip();
-          ctx.transform(ux, uy, vx, vy, a[0], a[1]);
-          ctx.globalCompositeOperation = 'soft-light';
-          const cell = materials.naturalWidth / 2;
-          const tx = (face.material % 2) * cell + 1;
-          const ty = Math.floor(face.material / 2) * cell + 1;
-          // Choose a stable swatch crop in model space. Photovoltaic cells retain the full grid.
-          const [ox, oy, oz] = face.mapping[0];
-          const hash =
-            Math.imul(m.q + Math.round(ox * 97), 0x9e3779b1) ^
-            Math.imul(m.r + Math.round(oy * 97 + oz * 173), 0x85ebca77);
-          const variation = face.material === SILICON ? 0 : cell * 0.32;
-          const span = cell - 2 - variation;
-          ctx.globalAlpha *= 0.75 + (hash & 7) * 0.035;
-          ctx.drawImage(
-            materials,
-            tx + (variation * ((hash >>> 5) & 15)) / 15,
-            ty + (variation * ((hash >>> 9) & 15)) / 15,
-            span,
-            span,
-            0,
-            0,
-            1,
-            1,
-          );
-          ctx.restore();
-        }
-        ctx.strokeStyle = 'rgba(23, 30, 35, 0.42)';
-        ctx.lineWidth = m.building ? 0.9 : 0.45;
-        ctx.stroke();
-      }
+      const roofY = this.mesh(ctx, x, y, scale, relief, model, m, materials, m.building);
       ctx.restore();
       const markerRadius = Math.max(3, scale * 0.13);
       const markerY = roofY - markerRadius - 2;

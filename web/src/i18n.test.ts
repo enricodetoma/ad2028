@@ -36,3 +36,15 @@ describe('plurals', () => {
     expect(createTranslator('en').t('build.turns', { turns: 1200 })).toBe('1,200 turns');
   });
 });
+
+describe('pseudo-locale', () => {
+  it('accents and expands text but keeps placeholders and plurals working', () => {
+    const tr = createTranslator('en', { pseudo: true });
+    const text = tr.t('build.turns', { turns: 2 });
+    expect(text.startsWith('[') && text.endsWith(']')).toBe(true);
+    expect(text).toContain('2');
+    expect(text.length).toBeGreaterThan('2 turns'.length);
+    expect(tr.t('turn.label', { turn: 7 })).toContain('7');
+    expect(tr.t('app.title')).not.toBe('A.D. 2028'.padEnd(20));
+  });
+});

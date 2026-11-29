@@ -151,6 +151,8 @@ test('the tutorial scenario guides a first building and completes', async ({ pag
   await page.goto(START);
   await ready(page);
   await page.locator('#btn-tutorial').click();
+  await expect(page.locator('#tutorial-list button')).toHaveCount(4);
+  await page.getByRole('button', { name: 'First steps' }).click();
   await expect(page.locator('#tutorial')).toContainText('Step 1 of 4');
   await queueBuildNextToBase(page, /Solar array/);
   await expect(page.locator('#tutorial')).toContainText('Step 3 of 4');

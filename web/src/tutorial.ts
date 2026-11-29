@@ -12,7 +12,14 @@ export type Condition =
   | { type: 'draft_has_build'; kind: BuildingKey }
   | { type: 'turn_at_least'; turn: number }
   | { type: 'building_exists'; kind: BuildingKey }
-  | { type: 'goal_done'; goal: GoalKey };
+  | { type: 'goal_done'; goal: GoalKey }
+  | { type: 'building_count'; kind: BuildingKey; count: number }
+  | { type: 'building_operational'; kind: BuildingKey }
+  | { type: 'life_support_positive' }
+  | { type: 'draft_has_cargo' }
+  | { type: 'draft_has_launch' }
+  | { type: 'cargo_delivered' }
+  | { type: 'satellite_exists' };
 
 export interface Step {
   id: string;
@@ -48,6 +55,27 @@ export function conditionMet(c: Condition, s: Snapshot): boolean {
       return s.view.structures.some((x) => x.owner === s.view.viewer && x.kind === c.kind);
     case 'goal_done':
       return s.view.own.goals.done[c.goal] !== null;
+    case 'building_count':
+      return (
+        s.view.structures.filter((x) => x.owner === s.view.viewer && x.kind === c.kind).length >=
+        c.count
+      );
+    case 'building_operational':
+      return s.view.structures.some(
+        (x) => x.owner === s.view.viewer && x.kind === c.kind && x.build_left === 0,
+      );
+    case 'life_support_positive':
+      return (['oxygen', 'water', 'food', 'energy'] as const).every(
+        (k) => s.view.own.last_net[k] > 0,
+      );
+    case 'draft_has_cargo':
+      return s.draft.some((o) => o.type === 'request_cargo');
+    case 'draft_has_launch':
+      return s.draft.some((o) => o.type === 'launch');
+    case 'cargo_delivered':
+      return s.view.own.last_cargo_turn !== null;
+    case 'satellite_exists':
+      return s.view.satellites.some((x) => x.owner === s.view.viewer);
   }
 }
 
@@ -57,6 +85,13 @@ const CONDITION_TYPES = [
   'turn_at_least',
   'building_exists',
   'goal_done',
+  'building_count',
+  'building_operational',
+  'life_support_positive',
+  'draft_has_cargo',
+  'draft_has_launch',
+  'cargo_delivered',
+  'satellite_exists',
 ];
 
 /** Validates untrusted JSON (a scenario file) and returns it typed, or `undefined`. */

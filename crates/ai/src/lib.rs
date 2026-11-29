@@ -49,6 +49,8 @@ pub struct AiParams {
     pub shade_lookahead: u32,
     /// Extra regolith mines beyond the standard build order (a stronger economy).
     pub mine_bonus: i32,
+    /// Whether the AI accepts treaty proposals made to its team (it never declares war).
+    pub accepts_treaties: bool,
 }
 
 impl AiParams {
@@ -62,6 +64,7 @@ impl AiParams {
             emergency_cargo: false,
             shade_lookahead: 0,
             mine_bonus: -1,
+            accepts_treaties: false,
         }
     }
 
@@ -75,6 +78,7 @@ impl AiParams {
             emergency_cargo: true,
             shade_lookahead: 8,
             mine_bonus: 0,
+            accepts_treaties: true,
         }
     }
 
@@ -88,6 +92,7 @@ impl AiParams {
             emergency_cargo: true,
             shade_lookahead: 16,
             mine_bonus: 3,
+            accepts_treaties: true,
         }
     }
 }
@@ -345,10 +350,28 @@ pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
     }
     let mut plan = Plan::new(view);
 
+    diplomacy(&mut plan, params);
     emergency_cargo(&mut plan, params);
     launches(&mut plan, params);
     builds(&mut plan, params);
     plan.orders
+}
+
+/// Cooperative personality: say yes to every open proposal made to our team.
+fn diplomacy(plan: &mut Plan<'_>, params: &AiParams) {
+    if !params.accepts_treaties {
+        return;
+    }
+    for p in plan
+        .view
+        .proposals
+        .iter()
+        .filter(|p| p.to == plan.view.team)
+    {
+        if let Some(from) = plan.view.rivals.iter().find(|r| r.team == p.from) {
+            plan.orders.push(Order::AcceptTreaty { from: from.id });
+        }
+    }
 }
 
 fn emergency_cargo(plan: &mut Plan<'_>, params: &AiParams) {

@@ -200,6 +200,45 @@ mod tests {
     }
 
     #[test]
+    fn a_cooperative_ai_accepts_an_alliance_but_an_easy_one_does_not() {
+        use ad2028_core::{Order, Relation, TreatyKind};
+        for (params, expect) in [
+            (AiParams::normal(1), Relation::Alliance),
+            (AiParams::easy(1), Relation::Peace),
+        ] {
+            let mut game = Game::new(GameSetup::standard(3, 2)).expect("game");
+            let propose = Submission {
+                player: PlayerId(0),
+                orders: vec![Order::ProposeTreaty {
+                    to: PlayerId(1),
+                    kind: TreatyKind::Alliance,
+                }],
+            };
+            let ai = |game: &Game| {
+                let v = PlayerView::of(game.state(), PlayerId(1)).expect("view");
+                Submission {
+                    player: PlayerId(1),
+                    orders: decide(
+                        &v,
+                        &AiParams {
+                            idle_permille: 0,
+                            ..params
+                        },
+                    ),
+                }
+            };
+            let first = ai(&game);
+            game.resolve(&[propose, first]).expect("turn");
+            for _ in 0..2 {
+                let a = ai(&game);
+                game.resolve(&[a]).expect("turn");
+            }
+            let s = game.state();
+            assert_eq!(s.relation(s.players()[0].team, s.players()[1].team), expect);
+        }
+    }
+
+    #[test]
     fn mixed_difficulties_share_one_game() {
         let setup = GameSetup::standard(8, 3);
         let params = [AiParams::hard(1), AiParams::normal(1), AiParams::easy(1)];

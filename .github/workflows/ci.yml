@@ -75,6 +75,9 @@ jobs:
       - name: Build
         working-directory: web
         run: npm run build
+      - name: Bundle size budget
+        working-directory: web
+        run: npm run check:bundle
       - name: Install the relay (the e2e suite starts it with wrangler dev)
         working-directory: server
         run: npm ci && cp .dev.vars.example .dev.vars

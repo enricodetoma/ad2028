@@ -1,0 +1,11 @@
+{
+  "id": "orbit",
+  "config": { "seed": "2028", "radius": 24, "players": 2, "seats": ["human", "easy"], "superpowers": ["usa", null] },
+  "steps": [
+    { "id": "factory", "text": "tutorial.orbit.factory", "highlight": "#panel-build", "until": { "type": "building_count", "kind": "factory", "count": 1 } },
+    { "id": "launchpad", "text": "tutorial.orbit.launchpad", "highlight": "#panel-build", "until": { "type": "building_count", "kind": "launchpad", "count": 1 } },
+    { "id": "ready", "text": "tutorial.orbit.ready", "highlight": "#end-turn", "until": { "type": "building_operational", "kind": "launchpad" } },
+    { "id": "launch", "text": "tutorial.orbit.launch", "highlight": "#panel-orbit", "until": { "type": "draft_has_launch" } },
+    { "id": "arrive", "text": "tutorial.orbit.arrive", "highlight": "#panel-orbit", "until": { "type": "satellite_exists" } }
+  ]
+}

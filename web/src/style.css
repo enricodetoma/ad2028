@@ -425,7 +425,7 @@ progress {
 }
 
 .build-btn.unaffordable {
-  opacity: 0.6;
+  border-style: dashed;
 }
 
 .build-btn .icon {

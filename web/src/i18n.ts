@@ -68,7 +68,37 @@ export function formatMessage(
   });
 }
 
-export function createTranslator(locale: Locale): Translator {
+/** Accents every letter and pads ~40 % so overflow and hardcoded text stand out (`?pseudo=1`). */
+export function pseudoize(text: string): string {
+  const map: Record<string, string> = {
+    a: 'à',
+    e: 'é',
+    i: 'î',
+    o: 'ö',
+    u: 'û',
+    A: 'Å',
+    E: 'É',
+    I: 'Î',
+    O: 'Ö',
+    U: 'Û',
+    c: 'ç',
+    n: 'ñ',
+    y: 'ý',
+  };
+  // Keep `{placeholders}` and ICU plural syntax intact: only transform text outside braces.
+  let depth = 0;
+  let out = '';
+  for (const ch of text) {
+    if (ch === '{') depth++;
+    if (depth === 0) out += map[ch] ?? ch;
+    else out += ch;
+    if (ch === '}') depth = Math.max(0, depth - 1);
+  }
+  const pad = '~'.repeat(Math.ceil(text.replace(/\{[^}]*\}/g, '').length * 0.4));
+  return `[${out}${pad}]`;
+}
+
+export function createTranslator(locale: Locale, options: { pseudo?: boolean } = {}): Translator {
   const messages: Record<string, string> = MESSAGES[locale];
   const fallback: Record<string, string> = MESSAGES[DEFAULT_LOCALE];
   const format = new Intl.NumberFormat(locale);
@@ -76,7 +106,8 @@ export function createTranslator(locale: Locale): Translator {
     locale,
     t(key, params) {
       const template = messages[key] ?? fallback[key] ?? key;
-      return formatMessage(template, params, locale, format);
+      const text = formatMessage(template, params, locale, format);
+      return options.pseudo ? pseudoize(text) : text;
     },
     number: (value) => format.format(value),
   };

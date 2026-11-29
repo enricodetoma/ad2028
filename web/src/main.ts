@@ -13,8 +13,8 @@ import {
 } from './i18n';
 import type { GameConfig, SeatConfig, SuperpowerKey } from './protocol';
 import { SUPERPOWER_KEYS } from './protocol';
-import basics from '../../data/scenarios/basics.json';
-import { TutorialRunner, parseScenario, type Step } from './tutorial';
+import { SCENARIOS } from './scenarios';
+import { TutorialRunner, type Scenario, type Step } from './tutorial';
 import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
 import { initOnline } from './online';
 import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
@@ -88,7 +88,10 @@ function makeTransport(): Transport {
 }
 
 async function main(): Promise<void> {
-  let tr: Translator = createTranslator(storedLocale() ?? pickLocale(navigator.languages));
+  const pseudo = new URLSearchParams(location.search).has('pseudo');
+  let tr: Translator = createTranslator(storedLocale() ?? pickLocale(navigator.languages), {
+    pseudo,
+  });
 
   const langSelect = byId<HTMLSelectElement>('lang');
   const newGame = byId<HTMLDialogElement>('new-game-dialog');
@@ -329,9 +332,9 @@ async function main(): Promise<void> {
       else ngError('error.game.invalid_config');
     });
   });
-  byId('btn-tutorial').addEventListener('click', () => {
-    const scenario = parseScenario(basics);
-    if (!scenario) return;
+  const tutorialDialog = byId<HTMLDialogElement>('tutorial-dialog');
+  function startTutorial(scenario: Scenario): void {
+    tutorialDialog.close();
     void startNew(scenario.config).then((ok) => {
       if (!ok) return;
       tutorial = new TutorialRunner(scenario, {
@@ -342,7 +345,20 @@ async function main(): Promise<void> {
       });
       renderTutorial();
     });
+  }
+  byId('btn-tutorial').addEventListener('click', () => {
+    byId('tutorial-list').replaceChildren(
+      ...SCENARIOS.map((sc) =>
+        h(
+          'button',
+          { type: 'button', class: 'build-btn', onclick: () => startTutorial(sc) },
+          tr.t(`tutorial.${sc.id as 'basics'}.title`),
+        ),
+      ),
+    );
+    tutorialDialog.showModal();
   });
+  byId('tutorial-cancel').addEventListener('click', () => tutorialDialog.close());
   byId('btn-continue').addEventListener('click', () => {
     void (async () => {
       try {
@@ -389,7 +405,7 @@ async function main(): Promise<void> {
   });
   langSelect.addEventListener('change', () => {
     if (!isLocale(langSelect.value)) return;
-    tr = createTranslator(langSelect.value);
+    tr = createTranslator(langSelect.value, { pseudo });
     storeLocale(tr.locale);
     applyTranslations(); // never touches game state
   });

@@ -1,12 +1,56 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import basics from '../../data/scenarios/basics.json';
+import { SCENARIOS } from './scenarios';
 import { createTranslator } from './i18n';
 import type { Order } from './protocol';
 import { LocalSession, loopbackTransport } from './session';
 import { TutorialRunner, conditionMet, parseScenario, type Snapshot } from './tutorial';
 
 const wasm = readFileSync(new URL('./wasm/ad2028_wasm_bg.wasm', import.meta.url));
+
+describe('every shipped scenario', () => {
+  it('is valid, has a title and step texts in both languages, and a playable setup', () => {
+    expect(SCENARIOS.map((s) => s.id)).toEqual(['basics', 'lifesupport', 'cargo', 'orbit']);
+    for (const loc of ['en', 'it'] as const) {
+      const tr = createTranslator(loc);
+      for (const sc of SCENARIOS) {
+        const title = tr.t(`tutorial.${sc.id as 'basics'}.title`);
+        expect(title).not.toMatch(/^tutorial\./);
+        for (const step of sc.steps) expect(tr.t(step.text)).not.toBe(step.text);
+      }
+    }
+    for (const sc of SCENARIOS) {
+      expect(sc.config.seats?.[0]).toBe('human');
+      expect(sc.steps.length).toBeGreaterThan(2);
+    }
+  });
+
+  it('the new conditions read the real view', async () => {
+    const session = await LocalSession.create(loopbackTransport(wasm), {
+      seed: '2028',
+      radius: 24,
+      players: 2,
+    });
+    const view = await session.view();
+    const s = {
+      view,
+      draft: [
+        { type: 'request_cargo' },
+        { type: 'launch', kind: 'solar_shade', to: 'l1' },
+      ] as Order[],
+      kindSelected: false,
+    };
+    expect(conditionMet({ type: 'draft_has_cargo' }, s)).toBe(true);
+    expect(conditionMet({ type: 'draft_has_launch' }, s)).toBe(true);
+    expect(conditionMet({ type: 'cargo_delivered' }, s)).toBe(false);
+    expect(conditionMet({ type: 'satellite_exists' }, s)).toBe(false);
+    expect(conditionMet({ type: 'life_support_positive' }, s)).toBe(false);
+    expect(conditionMet({ type: 'building_count', kind: 'base', count: 1 }, s)).toBe(true);
+    expect(conditionMet({ type: 'building_operational', kind: 'base' }, s)).toBe(true);
+    expect(conditionMet({ type: 'building_operational', kind: 'factory' }, s)).toBe(false);
+  });
+});
 
 describe('scenarios', () => {
   it('the shipped scenario is valid and all its texts exist in both languages', () => {

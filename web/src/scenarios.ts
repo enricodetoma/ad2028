@@ -5,6 +5,7 @@ import climate from '../../data/scenarios/climate.json';
 import goals from '../../data/scenarios/goals.json';
 import iface from '../../data/scenarios/interface.json';
 import lifesupport from '../../data/scenarios/lifesupport.json';
+import mars from '../../data/scenarios/mars.json';
 import orbit from '../../data/scenarios/orbit.json';
 import { parseScenario, type Scenario } from './tutorial';
 
@@ -16,12 +17,13 @@ export const SCENARIOS: readonly Scenario[] = [
   cargo,
   orbit,
   climate,
+  mars,
 ]
   .map((raw) => parseScenario(raw))
   .filter((s): s is Scenario => s !== undefined);
 
 export type ScenarioId =
-  'interface' | 'basics' | 'lifesupport' | 'goals' | 'cargo' | 'orbit' | 'climate';
+  'interface' | 'basics' | 'lifesupport' | 'goals' | 'cargo' | 'orbit' | 'climate' | 'mars';
 
 /** The lesson that follows `id` in the teaching order, if any. */
 export function nextScenario(id: string): Scenario | undefined {

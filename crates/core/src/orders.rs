@@ -10,9 +10,9 @@ use crate::state::StructureKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum OrderPhase {
-    /// Founding and demolishing structures.
+    /// Founding and demolishing structures on Moon and Mars.
     Construction = 0,
-    /// Earth cargo and launches.
+    /// Earth cargo, Mars supply pods, orbital launches, and colony ship transit.
     Logistics = 1,
     /// Treaties, war, sabotage and gifts.
     Diplomacy = 2,
@@ -21,19 +21,19 @@ pub enum OrderPhase {
 /// Something a player asks for during a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Order {
-    /// Start constructing a structure on a hex.
+    /// Start constructing a structure on a lunar hex.
     Build {
         /// What to build.
         kind: StructureKind,
         /// Target hex.
         coord: HexCoord,
     },
-    /// Demolish an own structure (partial refund).
+    /// Demolish an own lunar structure (partial refund).
     Demolish {
         /// Target hex.
         coord: HexCoord,
     },
-    /// Order an Earth cargo delivery (breaks the closed-loop streak when it arrives).
+    /// Order an Earth cargo delivery (breaks the lunar closed-loop streak when it arrives).
     RequestCargo,
     /// Manufacture and launch a satellite.
     Launch {
@@ -64,15 +64,21 @@ pub enum Order {
         /// Satellite id.
         satellite: u32,
     },
-    /// Build on the Mars layer (needs a Mars colony; costs more and takes one turn longer than on the Moon).
+    /// Build on the Mars layer (needs a Mars colony).
     BuildMars {
         /// What to build (`MARS_BUILDABLE`).
         kind: StructureKind,
         /// Target hex on the Mars surface.
         coord: HexCoord,
     },
-    /// Launch the colony ship to Mars (Phase 2 entry stub): needs Phase 1 complete, the Martian Pioneer
-    /// flag and an operational Shipyard.
+    /// Demolish an own structure on the Mars layer (cannot demolish the colony centre).
+    DemolishMars {
+        /// Target hex on Mars.
+        coord: HexCoord,
+    },
+    /// Send an emergency Mars life-support supply pod from a lunar launcher.
+    SendMarsSupply,
+    /// Launch the colony ship to Mars: needs Phase 1 complete and an operational Shipyard.
     LaunchColonyShip,
     /// Give Credits to a teammate.
     GiftCredits {
@@ -87,12 +93,14 @@ impl Order {
     /// The phase this order resolves in.
     pub const fn phase(&self) -> OrderPhase {
         match self {
-            Order::Build { .. } | Order::BuildMars { .. } | Order::Demolish { .. } => {
-                OrderPhase::Construction
-            }
-            Order::RequestCargo | Order::Launch { .. } | Order::LaunchColonyShip => {
-                OrderPhase::Logistics
-            }
+            Order::Build { .. }
+            | Order::BuildMars { .. }
+            | Order::Demolish { .. }
+            | Order::DemolishMars { .. } => OrderPhase::Construction,
+            Order::RequestCargo
+            | Order::Launch { .. }
+            | Order::LaunchColonyShip
+            | Order::SendMarsSupply => OrderPhase::Logistics,
             Order::ProposeTreaty { .. }
             | Order::AcceptTreaty { .. }
             | Order::DeclareWar { .. }
@@ -135,7 +143,7 @@ pub enum RejectReason {
     NotAllowedHere = 8,
     /// The kind cannot be ordered (the founding Base).
     NotOrderable = 9,
-    /// The founding Base cannot be demolished.
+    /// The founding Base / Mars colony cannot be demolished.
     CannotDemolishBase = 10,
     /// No operational launchpad or mass driver.
     NoLauncher = 11,
@@ -147,7 +155,7 @@ pub enum RejectReason {
     LauncherBusy = 14,
     /// No free slot at the target node.
     SlotsFull = 15,
-    /// Too many cargo deliveries already in flight.
+    /// Too many cargo or supply deliveries already in flight.
     CargoPending = 16,
     /// Another player won the contested hex.
     LostContest = 17,

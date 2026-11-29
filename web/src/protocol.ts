@@ -6,7 +6,7 @@
  * Stage 3 reuses this file for the relay and guests.
  */
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 export const RESOURCE_KEYS = [
   'oxygen',
@@ -37,6 +37,12 @@ export const BUILDING_KEYS = [
   'launchpad',
   'mass_driver',
   'shipyard',
+  'moxie_plant',
+  'sabatier_plant',
+  'geothermal_plant',
+  'reactor',
+  'mars_launchpad',
+  'atmo_processor',
 ] as const;
 export type BuildingKey = (typeof BUILDING_KEYS)[number];
 
@@ -48,16 +54,28 @@ export const GOAL_KEYS = [
 ] as const;
 export type GoalKey = (typeof GOAL_KEYS)[number];
 
-export const NODE_KEYS = ['lunar_orbit', 'l1', 'l2', 'l3', 'l4', 'l5'] as const;
+export const MARS_GOAL_KEYS = ['foothold', 'propellant_link', 'terraforming'] as const;
+export type MarsGoalKey = (typeof MARS_GOAL_KEYS)[number];
+
+export const NODE_KEYS = ['lunar_orbit', 'l1', 'l2', 'l3', 'l4', 'l5', 'mars_orbit'] as const;
 export type NodeKey = (typeof NODE_KEYS)[number];
 
-export const SATELLITE_KEYS = ['solar_shade', 'relay_power', 'shipyard_module'] as const;
+export const SATELLITE_KEYS = [
+  'solar_shade',
+  'relay_power',
+  'shipyard_module',
+  'orbital_mirror',
+  'mars_comms',
+] as const;
 export type SatelliteKey = (typeof SATELLITE_KEYS)[number];
 
 export const SUPERPOWER_KEYS = ['usa', 'china', 'eu', 'india', 'private_consortium'] as const;
 export type SuperpowerKey = (typeof SUPERPOWER_KEYS)[number];
 
-export type PhaseKey = 'phase1' | 'phase1_complete' | 'phase2';
+export type PhaseKey = 'phase1' | 'phase1_complete' | 'phase2' | 'phase2_complete';
+export type VictoryModeKey = 'full_campaign' | 'phase1_only' | 'mars_scenario';
+export type ScenarioKitKey = 'mars_start' | 'mars_lesson';
+export type DustLevelKey = 'clear' | 'regional' | 'global';
 
 export type RelationKey = 'peace' | 'war' | 'alliance';
 export type TreatyKey = 'peace' | 'alliance';
@@ -111,7 +129,9 @@ export type ErrorCode =
 export type Order =
   | { type: 'build'; kind: BuildingKey; q: number; r: number }
   | { type: 'demolish'; q: number; r: number }
+  | { type: 'demolish_mars'; q: number; r: number }
   | { type: 'request_cargo' }
+  | { type: 'send_mars_supply' }
   | { type: 'launch_colony_ship' }
   | { type: 'build_mars'; kind: BuildingKey; q: number; r: number }
   | { type: 'launch'; kind: SatelliteKey; to: NodeKey }
@@ -132,6 +152,8 @@ export interface GameConfig {
   superpowers?: (SuperpowerKey | null)[];
   /** Lobby team per seat (`null` = alone); teammates share vision and the Mars unlock. */
   teams?: (number | null)[];
+  victory_mode?: VictoryModeKey;
+  kit?: ScenarioKitKey;
 }
 
 export interface StructureMsg {
@@ -156,6 +178,7 @@ export interface RivalMsg {
   superpower: SuperpowerKey;
   phase: PhaseKey;
   goals_done: Record<GoalKey, number | null>;
+  mars_goals_done: Record<MarsGoalKey, number | null>;
 }
 
 export interface PlayerViewMsg {
@@ -164,6 +187,7 @@ export interface PlayerViewMsg {
   viewer: number;
   team: number;
   turn: number;
+  victory_mode: VictoryModeKey;
   radius: number;
   /** Five numbers per tile: terrain, light, deposit kind + 1, deposit amount, elevation. Terrain 255 = unknown. */
   tiles: number[];
@@ -178,6 +202,10 @@ export interface PlayerViewMsg {
       cargo_cost_permille: number;
       build_turns_bonus: number;
       solar_permille: number;
+      mars_cost_permille: number;
+      mars_supply_cost_permille: number;
+      mars_build_turns_bonus: number;
+      mars_ship_cost: Stock;
     };
     stock: Stock;
     phase: PhaseKey;
@@ -191,6 +219,18 @@ export interface PlayerViewMsg {
     last_net: Stock;
     in_shortage: boolean;
     shade: number;
+    mars_arrival: number | null;
+    mars_life_stock: Stock;
+    mars_last_net: Stock;
+    mars_in_shortage: boolean;
+    mars_supply_due: number[];
+    last_mars_supply_turn: number | null;
+    mars_goals: {
+      done: Record<MarsGoalKey, number | null>;
+      foothold_streak: number;
+      propellant_exported: number;
+      atmo_contributed: number;
+    };
     mars_foothold: { streak: number; done: number | null };
     quota: number;
     share_permille: number;
@@ -200,24 +240,32 @@ export interface PlayerViewMsg {
   rivals: RivalMsg[];
   climate: { anomaly: number; level: number; penalty_permille: number; thresholds: number[] };
   pioneers: number[];
+  mars_winners: number[];
   relations: { a: number; b: number; relation: RelationKey }[];
   proposals: { from: number; to: number; kind: TreatyKey; turn: number }[];
-  /** The Mars layer (a preview): present once this player's colony ship has arrived. */
+  /** The Mars layer: present once this player's (or teammate's) colony ship has arrived. */
   mars: MarsLayerMsg | null;
 }
 
 export interface MarsLayerMsg {
   layer: 'mars';
   radius: number;
-  /** Five numbers per tile, like `PlayerViewMsg.tiles` (the stub layer has no fog). */
+  /** Five numbers per tile, like `PlayerViewMsg.tiles` (terrain 255 = unknown). */
   tiles: number[];
+  /** One character per tile: '1' when currently visible. */
+  visible: string;
   colonies: { owner: number; q: number; r: number }[];
   structures: StructureMsg[];
+  dust_level: DustLevelKey;
+  dust_turns_left: number;
+  atmosphere: number;
+  atmo_global_target: number;
 }
 
 export type GameEvent =
   | { type: 'order_rejected'; player: number; index: number; reason: RejectKey }
   | { type: 'hex_contested'; q: number; r: number; contenders: number[] }
+  | { type: 'mars_hex_contested'; q: number; r: number; contenders: number[] }
   | { type: 'slot_contested'; node: NodeKey; contenders: number[] }
   | { type: 'construction_started'; player: number; kind: BuildingKey; q: number; r: number }
   | { type: 'construction_completed'; player: number; kind: BuildingKey; q: number; r: number }
@@ -234,6 +282,7 @@ export type GameEvent =
     }
   | { type: 'satellite_arrived'; player: number; id: number; kind: SatelliteKey; node: NodeKey }
   | { type: 'life_support_shortage'; player: number; resource: ResourceKey }
+  | { type: 'mars_life_support_shortage'; player: number; resource: ResourceKey }
   | { type: 'climate_threshold'; level: number; severity: number }
   | { type: 'climate_eased'; level: number }
   | { type: 'goal_completed'; player: number; goal: GoalKey }
@@ -248,7 +297,16 @@ export type GameEvent =
   | { type: 'mars_arrived'; player: number }
   | { type: 'mars_construction_started'; player: number; kind: BuildingKey; q: number; r: number }
   | { type: 'mars_construction_completed'; player: number; kind: BuildingKey; q: number; r: number }
+  | { type: 'mars_structure_demolished'; player: number; kind: BuildingKey; q: number; r: number }
+  | { type: 'mars_supply_requested'; player: number; due: number }
+  | { type: 'mars_supply_delivered'; player: number }
+  | { type: 'mars_dust_storm_started'; level: DustLevelKey; duration: number }
+  | { type: 'mars_dust_storm_ended' }
+  | { type: 'mars_atmosphere_milestone'; level: number }
+  | { type: 'mars_goal_completed'; player: number; goal: MarsGoalKey }
   | { type: 'mars_foothold_established'; player: number }
+  | { type: 'phase2_completed'; player: number }
+  | { type: 'mars_campaign_won'; player: number }
   | { type: 'turn_advanced'; turn: number };
 
 export interface TurnResolvedMsg {
@@ -263,6 +321,8 @@ export interface TurnResolvedMsg {
 export interface BuildingRule {
   kind: BuildingKey;
   orderable: boolean;
+  lunar: boolean;
+  mars: boolean;
   cost: Stock;
   build_turns: number;
   output: Stock;
@@ -282,6 +342,14 @@ export interface RulesMsg {
   mars_buildable: BuildingKey[];
   mars_cost_permille: number;
   mars_foothold_turns: number;
+  mars_propellant_export_target: number;
+  mars_atmo_player_target: number;
+  mars_supply_cost: Stock;
+  mars_supply_content: Stock;
+  mars_supply_delay: number;
+  mars_ship_cost: Stock;
+  mars_transit_turns: number;
+  reactor_he3_upkeep: number;
   max_gift: number;
   proposal_ttl: number;
   cargo_cost: Stock;
@@ -296,4 +364,6 @@ export interface RulesMsg {
   resources: ResourceKey[];
   superpowers: SuperpowerKey[];
   goals: GoalKey[];
+  mars_goals: MarsGoalKey[];
+  victory_modes: VictoryModeKey[];
 }

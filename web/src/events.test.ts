@@ -4,6 +4,7 @@ import { createTranslator } from './i18n';
 import {
   BUILDING_KEYS,
   GOAL_KEYS,
+  MARS_GOAL_KEYS,
   NODE_KEYS,
   REJECT_KEYS,
   RESOURCE_KEYS,
@@ -30,6 +31,17 @@ describe('event descriptions', () => {
     { type: 'goal_completed', player: 0, goal: 'solar_shield' },
     { type: 'phase1_completed', player: 0 },
     { type: 'martian_pioneer', player: 1 },
+    { type: 'mars_hex_contested', q: 1, r: -1, contenders: [0, 1] },
+    { type: 'mars_life_support_shortage', player: 0, resource: 'oxygen' },
+    { type: 'mars_structure_demolished', player: 0, kind: 'moxie_plant', q: 0, r: 1 },
+    { type: 'mars_supply_requested', player: 0, due: 12 },
+    { type: 'mars_supply_delivered', player: 0 },
+    { type: 'mars_dust_storm_started', level: 'regional', duration: 4 },
+    { type: 'mars_dust_storm_ended' },
+    { type: 'mars_atmosphere_milestone', level: 1 },
+    { type: 'mars_goal_completed', player: 0, goal: 'foothold' },
+    { type: 'phase2_completed', player: 0 },
+    { type: 'mars_campaign_won', player: 0 },
     { type: 'turn_advanced', turn: 5 },
   ];
 
@@ -58,6 +70,10 @@ describe('event descriptions', () => {
       for (const k of BUILDING_KEYS) expect(missing(`building.${k}.name`)).toBe(false);
       for (const k of BUILDING_KEYS) expect(missing(`building.${k}.desc`)).toBe(false);
       for (const k of GOAL_KEYS) expect(missing(`goal.${k}.name`)).toBe(false);
+      for (const k of MARS_GOAL_KEYS) {
+        expect(missing(`mars_goal.${k}.name`)).toBe(false);
+        expect(missing(`mars_goal.${k}.desc`)).toBe(false);
+      }
       for (const k of NODE_KEYS) expect(missing(`orbit.${k}.name`)).toBe(false);
       for (const k of SATELLITE_KEYS) expect(missing(`satellite.${k}.name`)).toBe(false);
       for (const k of SUPERPOWER_KEYS) expect(missing(`superpower.${k}.name`)).toBe(false);
@@ -70,7 +86,7 @@ describe('event descriptions', () => {
     expect(severity(samples[10] as GameEvent)).toBe('bad');
     expect(severity(samples[13] as GameEvent)).toBe('good');
     expect(severity(samples[3] as GameEvent)).toBe('info');
-    expect(isLogged(samples[16] as GameEvent)).toBe(false);
+    expect(isLogged(samples.at(-1) as GameEvent)).toBe(false);
     expect(isLogged(samples[0] as GameEvent)).toBe(true);
   });
 

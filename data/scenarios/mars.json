@@ -1,0 +1,51 @@
+{
+  "id": "mars",
+  "config": {
+    "seed": "2028",
+    "radius": 18,
+    "players": 2,
+    "seats": ["human", "easy"],
+    "victory_mode": "mars_scenario",
+    "kit": "mars_lesson"
+  },
+  "steps": [
+    {
+      "id": "intro",
+      "text": "tutorial.mars.intro",
+      "why": "tutorial.mars.intro_why",
+      "highlight": "#map",
+      "until": { "type": "acknowledged" }
+    },
+    {
+      "id": "moxie",
+      "text": "tutorial.mars.moxie",
+      "why": "tutorial.mars.moxie_why",
+      "hint": "tutorial.mars.moxie_hint",
+      "highlight": "#panel-build",
+      "until": { "type": "mars_building_exists", "kind": "moxie_plant" }
+    },
+    {
+      "id": "geothermal",
+      "text": "tutorial.mars.geothermal",
+      "why": "tutorial.mars.geothermal_why",
+      "hint": "tutorial.mars.geothermal_hint",
+      "highlight": "#panel-build",
+      "until": { "type": "mars_building_exists", "kind": "geothermal_plant" }
+    },
+    {
+      "id": "atmo",
+      "text": "tutorial.mars.atmo",
+      "why": "tutorial.mars.atmo_why",
+      "hint": "tutorial.mars.atmo_hint",
+      "highlight": "#panel-build",
+      "until": { "type": "mars_building_exists", "kind": "atmo_processor" }
+    },
+    {
+      "id": "goals",
+      "text": "tutorial.mars.goals",
+      "why": "tutorial.mars.goals_why",
+      "highlight": "#panel-goals",
+      "until": { "type": "acknowledged" }
+    }
+  ]
+}

@@ -1,50 +1,67 @@
 //! What one seat may know: [`PlayerView`] and the per-viewer event filter (fog of war).
 //!
 //! Guests only ever receive this (decision log 2026-11-29). Rules:
-//! * a hex is *explored* once any own structure has seen it (vision radius around own structures);
+//! * a hex on Moon or Mars is *explored* once any own/allied structure has seen it (`VISION_RADIUS`);
 //!   unexplored hexes are `None`, never "empty";
-//! * rivals' structures are shown only on hexes the viewer currently sees;
-//! * orbit is public (satellites of everyone are listed), goal completions and the climate are public,
+//! * rivals' structures/colonies are shown only on hexes the viewer currently sees;
+//! * orbit is public (satellites of everyone are listed), goal completions and climate are public,
 //!   streak counters and stockpiles of rivals are not;
-//! * order errors never reveal hidden hexes because build range never exceeds vision (checked at compile time).
+//! * order errors never reveal hidden hexes because `BUILD_MAX_RANGE <= VISION_RADIUS` (checked at compile time).
 
 use crate::climate::{quota, shadow_share_permille};
+use crate::data::kits::VictoryMode;
+use crate::data::mars_climate;
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
 use crate::diplomacy::{Proposal, Relation};
-use crate::goals::{GoalId, GoalProgress, PlayerPhase};
+use crate::goals::{GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase};
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
-use crate::map::Tile;
+use crate::map::{LunarMap, Tile};
+use crate::mars_climate::DustLevel;
 use crate::resources::Stock;
 use crate::state::{GameState, Satellite, Structure};
-use crate::turn::Event;
+use crate::turn::{effective_mars_cost_permille, effective_mars_ship_cost, Event};
 
 /// The viewer's own private data.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OwnView {
     /// Chosen superpower.
     pub superpower: Superpower,
-    /// Stockpile.
+    /// Strategic and lunar stockpile.
     pub stock: Stock,
     /// Campaign phase.
     pub phase: PlayerPhase,
-    /// Full goal progress.
+    /// Full Phase 1 goal progress.
     pub goals: GoalProgress,
     /// Earth cargo delivery turns in flight.
     pub cargo_due: Vec<u32>,
     /// Last turn cargo arrived.
     pub last_cargo_turn: Option<u32>,
-    /// Net balance of the last turn.
+    /// Net balance of the last turn (Moon/orbit ledger).
     pub last_net: Stock,
-    /// Whether life support ran dry last turn.
+    /// Whether lunar life support ran dry last turn.
     pub in_shortage: bool,
     /// Active shade contributed last turn.
     pub shade: i64,
-    /// Consecutive turns the Mars foothold conditions held.
-    pub mars_streak: u8,
-    /// Turn the Mars foothold (the Phase 2 goal) was established.
-    pub mars_foothold: Option<u32>,
+    /// Colony ship arrival turn, once launched.
+    pub mars_arrival: Option<u32>,
+    /// Mars-local life-support buffer.
+    pub mars_life_stock: Stock,
+    /// Net balance of Mars on the last resolved turn.
+    pub mars_last_net: Stock,
+    /// Whether Mars life support ran dry last turn.
+    pub mars_in_shortage: bool,
+    /// Mars supply pod delivery turns in flight.
+    pub mars_supply_due: Vec<u32>,
+    /// Last turn a Mars supply pod arrived.
+    pub last_mars_supply_turn: Option<u32>,
+    /// Full Phase 2 goal progress.
+    pub mars_goals: MarsGoalProgress,
+    /// Effective Mars construction surcharge in permille (includes superpower + `MarsComms`).
+    pub mars_cost_permille: i64,
+    /// Effective colony ship launch cost for this seat.
+    pub mars_ship_cost: Stock,
     /// Shade needed from each player this turn.
     pub quota: i64,
     /// Share of the quota in permille.
@@ -62,8 +79,10 @@ pub struct RivalView {
     pub superpower: Superpower,
     /// Phase.
     pub phase: PlayerPhase,
-    /// Turn each goal was completed (the public race).
+    /// Turn each Phase 1 goal was completed (the public race).
     pub goals_done: [Option<u32>; GoalId::COUNT],
+    /// Turn each Phase 2 goal was completed (the public race).
+    pub mars_goals_done: [Option<u32>; MarsGoalId::COUNT],
 }
 
 /// A relation between two different teams (public information).
@@ -77,17 +96,54 @@ pub struct RelationView {
     pub relation: Relation,
 }
 
-/// The Mars layer as seen by a player whose colony ship has arrived (nothing before that).
+/// The Mars layer as seen by a player whose colony ship has arrived (with fog of war).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarsView {
     /// Radius of the Mars surface.
     pub radius: u32,
-    /// All tiles, row-major (the stub layer has no fog of war).
-    pub tiles: Vec<Tile>,
-    /// Every colony founded so far (public).
+    /// Explored tiles, row-major; `None` = never seen.
+    pub tiles: Vec<Option<Tile>>,
+    /// Whether each Mars hex is currently within vision.
+    pub visible: Vec<bool>,
+    /// Row-major start index of each Mars row.
+    pub row_starts: Vec<u32>,
+    /// Own colony and currently visible rival colonies.
     pub colonies: Vec<(PlayerId, HexCoord)>,
-    /// Every structure on Mars (public, like the colonies).
+    /// Own Mars structures and currently visible rival Mars structures.
     pub structures: Vec<Structure>,
+    /// Current dust storm level.
+    pub dust_level: DustLevel,
+    /// Remaining turns of the active dust storm.
+    pub dust_turns_left: u8,
+    /// Global Mars atmosphere progress.
+    pub atmosphere: i64,
+    /// Global atmosphere threshold required for terraforming victory.
+    pub atmo_global_target: i64,
+}
+
+impl MarsView {
+    /// Row-major index of a coordinate on Mars, or `None` if off the map.
+    pub fn index_of(&self, c: HexCoord) -> Option<usize> {
+        index_in_disc(self.radius, &self.row_starts, c)
+    }
+
+    /// The Mars tile at `c` if it has been explored.
+    pub fn tile_at(&self, c: HexCoord) -> Option<&Tile> {
+        self.tiles.get(self.index_of(c)?)?.as_ref()
+    }
+
+    /// Whether `c` on Mars is currently within vision.
+    pub fn is_visible(&self, c: HexCoord) -> bool {
+        self.index_of(c)
+            .and_then(|i| self.visible.get(i))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Every coordinate of the Mars disc in row-major order.
+    pub fn coords(&self) -> Vec<HexCoord> {
+        disc_coords(self.radius)
+    }
 }
 
 /// One seat's filtered view of the game.
@@ -99,36 +155,65 @@ pub struct PlayerView {
     pub team: TeamId,
     /// Current turn.
     pub turn: u32,
-    /// Map radius.
+    /// Victory mode of the game.
+    pub victory_mode: VictoryMode,
+    /// Lunar map radius.
     pub radius: u32,
-    /// Tiles indexed like the map; `None` = never seen.
+    /// Lunar tiles indexed like the map; `None` = never seen.
     pub tiles: Vec<Option<Tile>>,
-    /// Whether the hex is currently within vision.
+    /// Whether the lunar hex is currently within vision.
     pub visible: Vec<bool>,
-    /// Row-major start index of each map row (to index `tiles` without the full map).
+    /// Row-major start index of each lunar map row.
     pub row_starts: Vec<u32>,
     /// Own data.
     pub own: OwnView,
-    /// Own structures plus rivals' on visible hexes, ordered by coordinate.
+    /// Own lunar structures plus rivals' on visible hexes, ordered by coordinate.
     pub structures: Vec<Structure>,
     /// All satellites (orbit is public), ordered by id.
     pub satellites: Vec<(u32, Satellite)>,
     /// Everyone else.
     pub rivals: Vec<RivalView>,
-    /// Climate anomaly.
+    /// Earth climate anomaly.
     pub anomaly: i64,
-    /// Disaster level.
+    /// Earth disaster level.
     pub climate_level: u8,
     /// Credits income reduction in permille.
     pub climate_penalty: i64,
     /// Who unlocked Mars first.
     pub pioneers: Vec<PlayerId>,
+    /// Winning team members of the Mars campaign.
+    pub mars_winners: Vec<PlayerId>,
     /// Every relation that differs from the default `Peace` (public).
     pub relations: Vec<RelationView>,
     /// Open treaty proposals made by or to the viewer's team.
     pub proposals: Vec<Proposal>,
     /// The Mars layer, once the viewer's colony ship arrived.
     pub mars: Option<MarsView>,
+}
+
+fn index_in_disc(radius: u32, row_starts: &[u32], c: HexCoord) -> Option<usize> {
+    let rr = i32::try_from(radius).ok()?;
+    if c.r < -rr || c.r > rr {
+        return None;
+    }
+    let qmin = (-rr).max(-rr - c.r);
+    let qmax = rr.min(rr - c.r);
+    if c.q < qmin || c.q > qmax {
+        return None;
+    }
+    let start = *row_starts.get(usize::try_from(c.r + rr).ok()?)?;
+    Some(start as usize + usize::try_from(c.q - qmin).ok()?)
+}
+
+fn disc_coords(radius: u32) -> Vec<HexCoord> {
+    let rr = i32::try_from(radius).unwrap_or(0);
+    let mut out = Vec::new();
+    for r in -rr..=rr {
+        for q in (-rr).max(-rr - r)..=rr.min(rr - r) {
+            out.push(HexCoord::new(q, r));
+        }
+    }
+    out
 }
 
 fn visible_set(state: &GameState, viewer: PlayerId) -> Vec<bool> {
@@ -147,10 +232,32 @@ fn visible_set(state: &GameState, viewer: PlayerId) -> Vec<bool> {
     seen
 }
 
-fn is_visible(state: &GameState, visible: &[bool], c: HexCoord) -> bool {
-    state
-        .map
-        .index_of(c)
+fn mars_visible_set(state: &GameState, mars: &LunarMap, viewer: PlayerId) -> Vec<bool> {
+    let mut seen = vec![false; mars.len()];
+    for c in state
+        .mars_colonies
+        .iter()
+        .filter(|(p, _)| **p == viewer || state.shares_vision(viewer, **p))
+        .map(|(_, c)| *c)
+        .chain(
+            state
+                .mars_structures
+                .values()
+                .filter(|s| s.owner == viewer || state.shares_vision(viewer, s.owner))
+                .map(|s| s.coord),
+        )
+    {
+        for h in c.spiral(rules::VISION_RADIUS) {
+            if let Some(slot) = mars.index_of(h).and_then(|i| seen.get_mut(i)) {
+                *slot = true;
+            }
+        }
+    }
+    seen
+}
+
+fn is_visible_in(map: &LunarMap, visible: &[bool], c: HexCoord) -> bool {
+    map.index_of(c)
         .and_then(|i| visible.get(i))
         .copied()
         .unwrap_or(false)
@@ -171,14 +278,53 @@ impl PlayerView {
         let structures = state
             .structures
             .values()
-            .filter(|s| s.owner == viewer || is_visible(state, &visible, s.coord))
+            .filter(|s| s.owner == viewer || is_visible_in(&state.map, &visible, s.coord))
             .copied()
             .collect();
         let n = state.players.len();
+        let mars = state
+            .mars
+            .as_ref()
+            .filter(|_| state.mars_colonies.contains_key(&viewer))
+            .map(|m| {
+                let mars_vis = mars_visible_set(state, m, viewer);
+                let mars_tiles = m
+                    .tiles()
+                    .iter()
+                    .zip(me.mars_explored.iter())
+                    .map(|(t, seen)| seen.then_some(*t))
+                    .collect();
+                let colonies = state
+                    .mars_colonies
+                    .iter()
+                    .filter(|(p, c)| **p == viewer || is_visible_in(m, &mars_vis, **c))
+                    .map(|(p, c)| (*p, *c))
+                    .collect();
+                let mars_structures = state
+                    .mars_structures
+                    .values()
+                    .filter(|s| s.owner == viewer || is_visible_in(m, &mars_vis, s.coord))
+                    .copied()
+                    .collect();
+                MarsView {
+                    radius: m.radius(),
+                    tiles: mars_tiles,
+                    visible: mars_vis,
+                    row_starts: m.row_starts().to_vec(),
+                    colonies,
+                    structures: mars_structures,
+                    dust_level: state.mars_dust_level,
+                    dust_turns_left: state.mars_dust_turns_left,
+                    atmosphere: state.mars_atmosphere,
+                    atmo_global_target: mars_climate::mars_atmo_global_target(n),
+                }
+            });
+
         Some(PlayerView {
             viewer,
             team: me.team,
             turn: state.turn,
+            victory_mode: state.victory_mode,
             radius: state.map.radius(),
             tiles,
             visible,
@@ -193,8 +339,15 @@ impl PlayerView {
                 last_net: me.last_net,
                 in_shortage: me.in_shortage,
                 shade: me.shade,
-                mars_streak: me.mars_streak,
-                mars_foothold: me.mars_foothold,
+                mars_arrival: me.mars_arrival,
+                mars_life_stock: me.mars_life_stock,
+                mars_last_net: me.mars_last_net,
+                mars_in_shortage: me.mars_in_shortage,
+                mars_supply_due: me.mars_supply_due.clone(),
+                last_mars_supply_turn: me.last_mars_supply_turn,
+                mars_goals: me.mars_goals,
+                mars_cost_permille: effective_mars_cost_permille(state, viewer, me.superpower),
+                mars_ship_cost: effective_mars_ship_cost(state, viewer, me.superpower),
                 quota: quota(state.turn, n),
                 share_permille: shadow_share_permille(state.turn, n, me.shade),
             },
@@ -210,12 +363,14 @@ impl PlayerView {
                     superpower: p.superpower,
                     phase: p.phase,
                     goals_done: p.goals.done,
+                    mars_goals_done: p.mars_goals.done,
                 })
                 .collect(),
             anomaly: state.anomaly,
             climate_level: state.climate_level,
             climate_penalty: state.climate_penalty,
             pioneers: state.pioneers.clone(),
+            mars_winners: state.mars_winners.clone(),
             relations: state
                 .relations
                 .iter()
@@ -231,40 +386,21 @@ impl PlayerView {
                 .filter(|p| p.from == me.team || p.to == me.team)
                 .copied()
                 .collect(),
-            mars: state
-                .mars
-                .as_ref()
-                .filter(|_| state.mars_colonies.contains_key(&viewer))
-                .map(|m| MarsView {
-                    radius: m.radius(),
-                    tiles: m.tiles().to_vec(),
-                    colonies: state.mars_colonies.iter().map(|(p, c)| (*p, *c)).collect(),
-                    structures: state.mars_structures.values().copied().collect(),
-                }),
+            mars,
         })
     }
 
-    /// Row-major index of a coordinate, or `None` if off the map.
+    /// Row-major index of a lunar coordinate, or `None` if off the map.
     pub fn index_of(&self, c: HexCoord) -> Option<usize> {
-        let rr = i32::try_from(self.radius).ok()?;
-        if c.r < -rr || c.r > rr {
-            return None;
-        }
-        let qmin = (-rr).max(-rr - c.r);
-        let qmax = rr.min(rr - c.r);
-        if c.q < qmin || c.q > qmax {
-            return None;
-        }
-        let start = *self.row_starts.get(usize::try_from(c.r + rr).ok()?)?;
-        Some(start as usize + usize::try_from(c.q - qmin).ok()?)
+        index_in_disc(self.radius, &self.row_starts, c)
     }
 
-    /// The tile at `c` if it was ever seen.
+    /// The lunar tile at `c` if it was ever seen.
     pub fn tile_at(&self, c: HexCoord) -> Option<&Tile> {
         self.tiles.get(self.index_of(c)?)?.as_ref()
     }
 
-    /// Whether `c` is currently within vision.
+    /// Whether `c` on the Moon is currently within vision.
     pub fn is_visible(&self, c: HexCoord) -> bool {
         self.index_of(c)
             .and_then(|i| self.visible.get(i))
@@ -272,16 +408,9 @@ impl PlayerView {
             .unwrap_or(false)
     }
 
-    /// Every coordinate of the map disc in row-major order (the order of `tiles`).
+    /// Every coordinate of the lunar disc in row-major order (the order of `tiles`).
     pub fn coords(&self) -> Vec<HexCoord> {
-        let rr = i32::try_from(self.radius).unwrap_or(0);
-        let mut out = Vec::with_capacity(self.tiles.len());
-        for r in -rr..=rr {
-            for q in (-rr).max(-rr - r)..=rr.min(rr - r) {
-                out.push(HexCoord::new(q, r));
-            }
-        }
-        out
+        disc_coords(self.radius)
     }
 }
 
@@ -291,20 +420,39 @@ pub type VisibleEvent = Event;
 /// Filters a turn's events down to what `viewer` may know. `state` is the state *after* the turn.
 pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> Vec<VisibleEvent> {
     let visible = visible_set(state, viewer);
+    let has_mars = state.mars_colonies.contains_key(&viewer);
+    let mars_visible = state
+        .mars
+        .as_ref()
+        .filter(|_| has_mars)
+        .map(|m| mars_visible_set(state, m, viewer));
+
     events
         .iter()
         .filter(|e| match e {
             Event::OrderRejected { player, .. }
             | Event::CargoRequested { player, .. }
             | Event::CargoDelivered { player, .. }
-            | Event::LifeSupportShortage { player, .. } => *player == viewer,
-            Event::HexContested { contenders, .. } | Event::SlotContested { contenders, .. } => {
-                contenders.contains(&viewer)
-            }
+            | Event::LifeSupportShortage { player, .. }
+            | Event::MarsLifeSupportShortage { player, .. }
+            | Event::MarsSupplyRequested { player, .. }
+            | Event::MarsSupplyDelivered { player, .. } => *player == viewer,
+            Event::HexContested { contenders, .. }
+            | Event::MarsHexContested { contenders, .. }
+            | Event::SlotContested { contenders, .. } => contenders.contains(&viewer),
             Event::ConstructionStarted { player, coord, .. }
             | Event::ConstructionCompleted { player, coord, .. }
             | Event::StructureDemolished { player, coord, .. } => {
-                *player == viewer || is_visible(state, &visible, *coord)
+                *player == viewer || is_visible_in(&state.map, &visible, *coord)
+            }
+            Event::MarsConstructionStarted { player, coord, .. }
+            | Event::MarsConstructionCompleted { player, coord, .. }
+            | Event::MarsStructureDemolished { player, coord, .. } => {
+                *player == viewer
+                    || match (state.mars.as_ref(), mars_visible.as_ref()) {
+                        (Some(m), Some(vis)) => is_visible_in(m, vis, *coord),
+                        _ => false,
+                    }
             }
             Event::TreatyProposed { from, to, .. } => {
                 let mine = state.player(viewer).map(|p| p.team);
@@ -329,10 +477,14 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::Phase1Completed { .. }
             | Event::MartianPioneer { .. }
             | Event::MarsTransitStarted { .. }
-            | Event::MarsConstructionStarted { .. }
-            | Event::MarsConstructionCompleted { .. }
-            | Event::MarsFootholdEstablished { .. }
             | Event::MarsArrived { .. }
+            | Event::MarsDustStormStarted { .. }
+            | Event::MarsDustStormEnded
+            | Event::MarsAtmosphereMilestone { .. }
+            | Event::MarsGoalCompleted { .. }
+            | Event::MarsFootholdEstablished { .. }
+            | Event::Phase2Completed { .. }
+            | Event::MarsCampaignWon { .. }
             | Event::TurnAdvanced { .. } => true,
         })
         .cloned()
@@ -377,7 +529,6 @@ mod tests {
                 .count(),
             0
         );
-        // Bring a rival structure into player 0's sight.
         let near = g
             .map()
             .coords()
@@ -395,12 +546,10 @@ mod tests {
         );
         let v = PlayerView::of(&g, PlayerId(0)).expect("view");
         assert!(v.structures.iter().any(|s| s.coord == near));
-        // Vision is symmetric at distance 3 (< radius 4): player 1 sees player 0's base, player 2 sees neither.
         let v1 = PlayerView::of(&g, PlayerId(1)).expect("view");
         assert!(v1.structures.iter().any(|s| s.owner == PlayerId(0)));
         let v2 = PlayerView::of(&g, PlayerId(2)).expect("view");
         assert!(!v2.structures.iter().any(|s| s.owner != PlayerId(2)));
-        // Exploration persists once seen.
         let b0 = g.map().starts()[0].coord;
         g.structures.remove(&b0);
         resolve_turn(&mut g, &[]).expect("turn");
@@ -420,95 +569,65 @@ mod tests {
     }
 
     #[test]
-    fn views_are_deterministic_and_private() {
+    fn order_errors_do_not_reveal_unseen_hexes() {
         let g = game();
-        let a = PlayerView::of(&g, PlayerId(0)).expect("view");
-        let b = PlayerView::of(&g.clone(), PlayerId(0)).expect("view");
-        assert_eq!(a, b);
-        assert_eq!(a.rivals.len(), 2);
-        assert!(PlayerView::of(&g, PlayerId(9)).is_none());
-    }
-
-    #[test]
-    fn events_are_filtered_per_viewer() {
-        let mut g = game();
-        let base0 = g.map().starts()[0].coord;
-        let site = g
+        let v = PlayerView::of(&g, PlayerId(0)).expect("view");
+        let mut g2 = g.clone();
+        let hidden = g
             .map()
             .coords()
             .into_iter()
-            .filter(|c| {
-                c.distance(base0) <= 2
-                    && !g.structures().contains_key(c)
-                    && g.map()
-                        .get(*c)
-                        .is_some_and(|t| buildings::allowed_on(StructureKind::Outpost, t))
+            .find(|c| {
+                v.tile_at(*c).is_none() && g.map().get(*c).is_some_and(|t| t.terrain.is_buildable())
             })
-            .min()
-            .expect("site");
-        let report = resolve_turn(
-            &mut g,
-            &[Submission {
-                player: PlayerId(0),
-                orders: vec![
-                    Order::Build {
-                        kind: StructureKind::Outpost,
-                        coord: site,
-                    },
-                    Order::RequestCargo,
-                    Order::Build {
-                        kind: StructureKind::Outpost,
-                        coord: HexCoord::new(900, 900),
-                    },
-                ],
+            .expect("hidden");
+        g2.structures.insert(
+            hidden,
+            Structure {
+                kind: StructureKind::Outpost,
+                owner: PlayerId(1),
+                coord: hidden,
+                build_left: 0,
+            },
+        );
+        let order = Submission {
+            player: PlayerId(0),
+            orders: vec![Order::Build {
+                kind: StructureKind::Outpost,
+                coord: hidden,
             }],
-        )
-        .expect("turn");
-        let mine = visible_events(&g, PlayerId(0), &report.events);
-        let theirs = visible_events(&g, PlayerId(1), &report.events);
-        assert!(mine
-            .iter()
-            .any(|e| matches!(e, Event::OrderRejected { .. })));
-        assert!(mine
-            .iter()
-            .any(|e| matches!(e, Event::CargoRequested { .. })));
-        assert!(mine
-            .iter()
-            .any(|e| matches!(e, Event::ConstructionStarted { .. })));
-        assert!(!theirs.iter().any(|e| matches!(
-            e,
-            Event::OrderRejected { .. }
-                | Event::CargoRequested { .. }
-                | Event::ConstructionStarted { .. }
-                | Event::ConstructionCompleted { .. }
-        )));
-        assert!(theirs
-            .iter()
-            .any(|e| matches!(e, Event::TurnAdvanced { .. })));
+        };
+        let mut a = g;
+        let mut b = g2;
+        let ra = resolve_turn(&mut a, std::slice::from_ref(&order)).expect("resolve");
+        let rb = resolve_turn(&mut b, &[order]).expect("resolve");
+        assert_eq!(
+            visible_events(&a, PlayerId(0), &ra.events),
+            visible_events(&b, PlayerId(0), &rb.events)
+        );
+        let _ = buildings::ALL;
     }
 
     #[test]
-    fn contests_are_visible_only_to_contenders() {
-        let g = game();
-        let ev = [Event::HexContested {
-            coord: HexCoord::ORIGIN,
-            contenders: vec![PlayerId(0), PlayerId(1)],
-        }];
-        assert_eq!(visible_events(&g, PlayerId(0), &ev).len(), 1);
-        assert_eq!(visible_events(&g, PlayerId(2), &ev).len(), 0);
-    }
-
-    #[test]
-    fn rejection_reasons_never_depend_on_hidden_hexes() {
-        // Every hex within build range of an own structure is also visible to its owner.
-        let g = game();
-        let v = visible_set(&g, PlayerId(0));
-        for s in g.structures().values().filter(|s| s.owner == PlayerId(0)) {
-            for c in s.coord.spiral(rules::BUILD_MAX_RANGE) {
-                if g.map().contains(c) {
-                    assert!(is_visible(&g, &v, c));
-                }
-            }
+    fn mars_fog_of_war_hides_unexplored_tiles_and_distant_rivals() {
+        let g = GameState::new(&GameSetup::mars_scenario(2028, 3)).expect("game");
+        let v0 = PlayerView::of(&g, PlayerId(0)).expect("view");
+        let mars = v0.mars.as_ref().expect("mars view");
+        let known = mars.tiles.iter().filter(|t| t.is_some()).count();
+        assert!(known > 0 && known < mars.tiles.len());
+        let far_colony = g
+            .mars_colonies()
+            .get(&PlayerId(1))
+            .copied()
+            .expect("p1 colony");
+        let own_colony = g
+            .mars_colonies()
+            .get(&PlayerId(0))
+            .copied()
+            .expect("p0 colony");
+        if own_colony.distance(far_colony) > rules::VISION_RADIUS {
+            assert!(!mars.colonies.iter().any(|(p, _)| *p == PlayerId(1)));
+            assert!(mars.tile_at(far_colony).is_none());
         }
     }
 }

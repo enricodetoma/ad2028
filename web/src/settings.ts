@@ -13,7 +13,7 @@ export interface Settings {
   perspective: boolean;
   /** Draw the hex grid on the map. */
   grid: boolean;
-  /** Draw the prototype terrain textures on the lunar map. */
+  /** Draw terrain textures for the active surface map. */
   terrainTextures: boolean;
 }
 

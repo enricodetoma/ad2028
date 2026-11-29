@@ -1,8 +1,8 @@
 //! `sim` command line: `cargo run -p ad2028-sim --release -- --games 100 --players 4 --seed 42 --jobs auto`.
 
-use ad2028_sim::{drift, run_batch, summarize, Baseline, BatchConfig, Difficulty};
+use ad2028_sim::{drift, run_batch, summarize, Baseline, BatchConfig, Difficulty, SimMode};
 
-const USAGE: &str = "usage: sim [--games N] [--players P[,P...]] [--seed S] [--radius R] [--max-turns T]\n           [--difficulty easy,normal,hard] [--jobs auto|N] [--format text|json|csv]\n       sim --check FILE [--jobs auto|N]            compare a run with a baseline (exit 1 on drift)\n       sim --write-baseline FILE [run options]     record the current run as the baseline";
+const USAGE: &str = "usage: sim [--games N] [--players P[,P...]] [--seed S] [--radius R] [--max-turns T]\n           [--difficulty easy,normal,hard] [--mode phase1|full|mars] [--jobs auto|N] [--format text|json|csv]\n       sim --check FILE [--jobs auto|N]            compare a run with a baseline (exit 1 on drift)\n       sim --write-baseline FILE [run options]     record the current run as the baseline";
 
 fn parse<T: std::str::FromStr>(name: &str, v: Option<String>) -> Result<T, String> {
     v.ok_or_else(|| format!("missing value for {name}"))?
@@ -18,6 +18,7 @@ fn run() -> Result<(), String> {
         radius: 24,
         max_turns: 300,
         difficulty: Difficulty::Normal,
+        mode: SimMode::Phase1,
         jobs: 1,
     };
     let mut format = "text".to_string();
@@ -52,6 +53,11 @@ fn run() -> Result<(), String> {
                             .ok_or_else(|| "invalid value for --difficulty".to_string())
                     })
                     .collect::<Result<_, _>>()?;
+            }
+            "--mode" => {
+                let v: String = parse(&a, args.next())?;
+                cfg.mode = SimMode::parse(v.trim())
+                    .ok_or_else(|| "invalid value for --mode".to_string())?;
             }
             "--jobs" => {
                 let v: String = parse(&a, args.next())?;

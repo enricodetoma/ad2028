@@ -10,17 +10,19 @@ use std::collections::BTreeMap;
 use ad2028_ai::{decide, AiParams};
 use ad2028_core::data::buildings;
 use ad2028_core::data::climate as climate_tables;
+use ad2028_core::data::mars_climate;
 use ad2028_core::data::orbit;
 use ad2028_core::data::rules;
 use ad2028_core::{
-    visible_events, Event, Game, GameSetup, GoalId, HexCoord, OrbitalNode, Order, PlayerId,
-    PlayerView, ResourceKind, SatelliteKind, Stock, Submission, Superpower, TreatyKind,
+    visible_events, Event, Game, GameSetup, GoalId, HexCoord, LayerId, MarsGoalId, OrbitalNode,
+    Order, PlayerId, PlayerView, ResourceKind, SatelliteKind, ScenarioKit, Stock, Submission,
+    Superpower, TreatyKind, VictoryMode,
 };
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 /// Wire protocol version carried by every message; peers must match.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Who controls a seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +93,9 @@ fn order_from_json(v: &Value) -> Option<Order> {
             coord: hex_of(v)?,
         }),
         "demolish" => Some(Order::Demolish { coord: hex_of(v)? }),
+        "demolish_mars" => Some(Order::DemolishMars { coord: hex_of(v)? }),
         "request_cargo" => Some(Order::RequestCargo),
+        "send_mars_supply" => Some(Order::SendMarsSupply),
         "launch_colony_ship" => Some(Order::LaunchColonyShip),
         "build_mars" => Some(Order::BuildMars {
             kind: find_key(&buildings::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
@@ -138,7 +142,9 @@ fn order_to_json(o: &Order) -> Value {
             json!({"type":"build","kind":kind.key(),"q":coord.q,"r":coord.r})
         }
         Order::Demolish { coord } => json!({"type":"demolish","q":coord.q,"r":coord.r}),
+        Order::DemolishMars { coord } => json!({"type":"demolish_mars","q":coord.q,"r":coord.r}),
         Order::RequestCargo => json!({"type":"request_cargo"}),
+        Order::SendMarsSupply => json!({"type":"send_mars_supply"}),
         Order::LaunchColonyShip => json!({"type":"launch_colony_ship"}),
         Order::BuildMars { kind, coord } => {
             json!({"type":"build_mars","kind":kind.key(),"q":coord.q,"r":coord.r})
@@ -165,6 +171,9 @@ fn event_to_json(e: &Event) -> Value {
         } => json!({"type":"order_rejected","player":player.0,"index":index,"reason":reason.key()}),
         Event::HexContested { coord, contenders } => json!({
             "type":"hex_contested","q":coord.q,"r":coord.r,
+            "contenders":contenders.iter().map(|p| p.0).collect::<Vec<_>>()}),
+        Event::MarsHexContested { coord, contenders } => json!({
+            "type":"mars_hex_contested","q":coord.q,"r":coord.r,
             "contenders":contenders.iter().map(|p| p.0).collect::<Vec<_>>()}),
         Event::SlotContested { node, contenders } => json!({
             "type":"slot_contested","node":node.key(),
@@ -216,6 +225,9 @@ fn event_to_json(e: &Event) -> Value {
         Event::LifeSupportShortage { player, resource } => {
             json!({"type":"life_support_shortage","player":player.0,"resource":resource.key()})
         }
+        Event::MarsLifeSupportShortage { player, resource } => {
+            json!({"type":"mars_life_support_shortage","player":player.0,"resource":resource.key()})
+        }
         Event::ClimateThreshold { level, severity } => {
             json!({"type":"climate_threshold","level":level,"severity":severity})
         }
@@ -261,8 +273,37 @@ fn event_to_json(e: &Event) -> Value {
         } => {
             json!({"type":"mars_construction_completed","player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
         }
+        Event::MarsStructureDemolished {
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"mars_structure_demolished","player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::MarsSupplyRequested { player, due } => {
+            json!({"type":"mars_supply_requested","player":player.0,"due":due})
+        }
+        Event::MarsSupplyDelivered { player } => {
+            json!({"type":"mars_supply_delivered","player":player.0})
+        }
+        Event::MarsDustStormStarted { level, duration } => {
+            json!({"type":"mars_dust_storm_started","level":level.key(),"duration":duration})
+        }
+        Event::MarsDustStormEnded => json!({"type":"mars_dust_storm_ended"}),
+        Event::MarsAtmosphereMilestone { level } => {
+            json!({"type":"mars_atmosphere_milestone","level":level})
+        }
+        Event::MarsGoalCompleted { player, goal } => {
+            json!({"type":"mars_goal_completed","player":player.0,"goal":goal.key()})
+        }
         Event::MarsFootholdEstablished { player } => {
             json!({"type":"mars_foothold_established","player":player.0})
+        }
+        Event::Phase2Completed { player } => {
+            json!({"type":"phase2_completed","player":player.0})
+        }
+        Event::MarsCampaignWon { player } => {
+            json!({"type":"mars_campaign_won","player":player.0})
         }
         Event::TurnAdvanced { turn } => json!({"type":"turn_advanced","turn":turn}),
     }
@@ -276,11 +317,17 @@ fn goals_done_json(done: &[Option<u32>; GoalId::COUNT]) -> Value {
     Value::Object(m)
 }
 
-fn view_to_json(v: &PlayerView) -> Value {
-    // Tiles: 5 numbers each (terrain, light, deposit kind + 1, deposit amount saturated, elevation);
-    // unknown hexes are encoded as 255 for terrain.
-    let mut tiles: Vec<i32> = Vec::with_capacity(v.tiles.len() * 5);
-    for t in &v.tiles {
+fn mars_goals_done_json(done: &[Option<u32>; MarsGoalId::COUNT]) -> Value {
+    let mut m = serde_json::Map::new();
+    for (g, d) in MarsGoalId::ALL.iter().zip(done.iter()) {
+        m.insert(g.key().to_string(), json!(d));
+    }
+    Value::Object(m)
+}
+
+fn tiles_to_flat(tiles: &[Option<ad2028_core::Tile>]) -> Vec<i32> {
+    let mut flat: Vec<i32> = Vec::with_capacity(tiles.len() * 5);
+    for t in tiles {
         match t {
             Some(t) => {
                 let (k, a) = t.deposit.map_or((0, 0), |d| {
@@ -289,7 +336,7 @@ fn view_to_json(v: &PlayerView) -> Value {
                         i32::from(u8::try_from(d.amount).unwrap_or(u8::MAX)),
                     )
                 });
-                tiles.extend([
+                flat.extend([
                     i32::from(t.terrain.code()),
                     i32::from(t.light.code()),
                     k,
@@ -297,9 +344,14 @@ fn view_to_json(v: &PlayerView) -> Value {
                     i32::from(t.elevation),
                 ]);
             }
-            None => tiles.extend([255, 0, 0, 0, 0]),
+            None => flat.extend([255, 0, 0, 0, 0]),
         }
     }
+    flat
+}
+
+fn view_to_json(v: &PlayerView) -> Value {
+    let tiles = tiles_to_flat(&v.tiles);
     let visible: String = v
         .visible
         .iter()
@@ -312,6 +364,7 @@ fn view_to_json(v: &PlayerView) -> Value {
         "viewer": v.viewer.0,
         "team": v.team.0,
         "turn": v.turn,
+        "victory_mode": v.victory_mode.key(),
         "radius": v.radius,
         "tiles": tiles,
         "visible": visible,
@@ -323,6 +376,10 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "cargo_cost_permille": own.superpower.cargo_cost_permille(),
                 "build_turns_bonus": own.superpower.build_turns_bonus(),
                 "solar_permille": own.superpower.solar_permille(),
+                "mars_cost_permille": own.mars_cost_permille,
+                "mars_supply_cost_permille": own.superpower.mars_supply_cost_permille(),
+                "mars_build_turns_bonus": own.superpower.mars_build_turns_bonus(),
+                "mars_ship_cost": stock_json(&own.mars_ship_cost),
             },
             "stock": stock_json(&own.stock),
             "phase": own.phase.key(),
@@ -336,7 +393,22 @@ fn view_to_json(v: &PlayerView) -> Value {
             "last_net": stock_json(&own.last_net),
             "in_shortage": own.in_shortage,
             "shade": own.shade,
-            "mars_foothold": {"streak": own.mars_streak, "done": own.mars_foothold},
+            "mars_arrival": own.mars_arrival,
+            "mars_life_stock": stock_json(&own.mars_life_stock),
+            "mars_last_net": stock_json(&own.mars_last_net),
+            "mars_in_shortage": own.mars_in_shortage,
+            "mars_supply_due": own.mars_supply_due,
+            "last_mars_supply_turn": own.last_mars_supply_turn,
+            "mars_goals": {
+                "done": mars_goals_done_json(&own.mars_goals.done),
+                "foothold_streak": own.mars_goals.foothold_streak,
+                "propellant_exported": own.mars_goals.propellant_exported,
+                "atmo_contributed": own.mars_goals.atmo_contributed,
+            },
+            "mars_foothold": {
+                "streak": own.mars_goals.foothold_streak,
+                "done": own.mars_goals.done[MarsGoalId::Foothold as usize],
+            },
             "quota": own.quota,
             "share_permille": own.share_permille,
         },
@@ -348,37 +420,29 @@ fn view_to_json(v: &PlayerView) -> Value {
             "arrival_turn": s.arrival_turn})).collect::<Vec<_>>(),
         "rivals": v.rivals.iter().map(|r| json!({
             "id": r.id.0, "team": r.team.0, "superpower": r.superpower.key(),
-            "phase": r.phase.key(), "goals_done": goals_done_json(&r.goals_done)})).collect::<Vec<_>>(),
+            "phase": r.phase.key(), "goals_done": goals_done_json(&r.goals_done),
+            "mars_goals_done": mars_goals_done_json(&r.mars_goals_done)})).collect::<Vec<_>>(),
         "climate": {
             "anomaly": v.anomaly, "level": v.climate_level, "penalty_permille": v.climate_penalty,
             "thresholds": climate_tables::THRESHOLDS,
         },
         "pioneers": v.pioneers.iter().map(|p| p.0).collect::<Vec<_>>(),
+        "mars_winners": v.mars_winners.iter().map(|p| p.0).collect::<Vec<_>>(),
         "mars": v.mars.as_ref().map(|m| {
-            let mut tiles: Vec<i32> = Vec::with_capacity(m.tiles.len() * 5);
-            for t in &m.tiles {
-                let (k, a) = t.deposit.map_or((0, 0), |d| {
-                    (
-                        i32::from(d.kind.code()) + 1,
-                        i32::from(u8::try_from(d.amount).unwrap_or(u8::MAX)),
-                    )
-                });
-                tiles.extend([
-                    i32::from(t.terrain.code()),
-                    i32::from(t.light.code()),
-                    k,
-                    a,
-                    i32::from(t.elevation),
-                ]);
-            }
+            let mars_vis: String = m.visible.iter().map(|b| if *b { '1' } else { '0' }).collect();
             json!({
                 "layer": ad2028_core::LayerId::Mars.key(),
                 "radius": m.radius,
-                "tiles": tiles,
+                "tiles": tiles_to_flat(&m.tiles),
+                "visible": mars_vis,
                 "colonies": m.colonies.iter().map(|(p, c)| json!({"owner": p.0, "q": c.q, "r": c.r})).collect::<Vec<_>>(),
                 "structures": m.structures.iter().map(|s| json!({
                     "kind": s.kind.key(), "owner": s.owner.0, "q": s.coord.q, "r": s.coord.r,
                     "build_left": s.build_left})).collect::<Vec<_>>(),
+                "dust_level": m.dust_level.key(),
+                "dust_turns_left": m.dust_turns_left,
+                "atmosphere": m.atmosphere,
+                "atmo_global_target": m.atmo_global_target,
             })
         }),
         "relations": v.relations.iter().map(|r| json!({
@@ -388,7 +452,7 @@ fn view_to_json(v: &PlayerView) -> Value {
     })
 }
 
-/// The rules tables the UI needs (costs, times, outputs, orbit), so TypeScript never duplicates them.
+/// The rules tables the UI needs (costs, times, outputs, orbit, Mars), so TypeScript never duplicates them.
 fn rules_json() -> Value {
     let buildings: Vec<Value> = buildings::ALL
         .iter()
@@ -396,6 +460,8 @@ fn rules_json() -> Value {
             json!({
                 "kind": k.key(),
                 "orderable": buildings::is_orderable(*k),
+                "lunar": buildings::available_on(*k, LayerId::Moon),
+                "mars": buildings::available_on(*k, LayerId::Mars),
                 "cost": stock_json(&buildings::cost(*k)),
                 "build_turns": buildings::build_turns(*k),
                 "output": stock_json(&buildings::output(*k)),
@@ -424,6 +490,14 @@ fn rules_json() -> Value {
         "mars_buildable": buildings::MARS_BUILDABLE.iter().map(|k| k.key()).collect::<Vec<_>>(),
         "mars_cost_permille": rules::MARS_COST_PERMILLE,
         "mars_foothold_turns": rules::MARS_FOOTHOLD_TURNS,
+        "mars_propellant_export_target": rules::MARS_PROPELLANT_EXPORT_TARGET,
+        "mars_atmo_player_target": mars_climate::MARS_ATMO_PLAYER_TARGET,
+        "mars_supply_cost": stock_json(&rules::MARS_SUPPLY_COST),
+        "mars_supply_content": stock_json(&rules::MARS_SUPPLY_CONTENT),
+        "mars_supply_delay": rules::MARS_SUPPLY_DELAY,
+        "mars_ship_cost": stock_json(&rules::MARS_SHIP_COST),
+        "mars_transit_turns": rules::MARS_TRANSIT_TURNS,
+        "reactor_he3_upkeep": rules::REACTOR_HE3_UPKEEP,
         "max_gift": rules::MAX_GIFT,
         "proposal_ttl": rules::PROPOSAL_TTL,
         "cargo_cost": stock_json(&rules::CARGO_COST),
@@ -438,6 +512,8 @@ fn rules_json() -> Value {
         "resources": ResourceKind::ALL.iter().map(|r| r.key()).collect::<Vec<_>>(),
         "superpowers": Superpower::ALL.iter().map(|s| s.key()).collect::<Vec<_>>(),
         "goals": GoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
+        "mars_goals": MarsGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
+        "victory_modes": VictoryMode::ALL.iter().map(|m| m.key()).collect::<Vec<_>>(),
     })
 }
 
@@ -537,6 +613,14 @@ impl GameHandle {
                 };
             }
         }
+        if let Some(vm) = v.get("victory_mode").and_then(Value::as_str) {
+            setup.victory_mode =
+                find_key(&VictoryMode::ALL, vm, |m| m.key()).ok_or("game.invalid_config")?;
+        }
+        if let Some(kit) = v.get("kit").and_then(Value::as_str) {
+            setup.kit =
+                Some(find_key(&ScenarioKit::ALL, kit, |k| k.key()).ok_or("game.invalid_config")?);
+        }
         let game = Game::new(setup).map_err(|e| match e {
             ad2028_core::SetupError::Map(m) => match m {
                 ad2028_core::MapGenError::InvalidRadius => "map_gen.invalid_radius",
@@ -635,30 +719,44 @@ impl GameHandle {
         Ok(out)
     }
 
-    /// Hexes on the Mars layer where `kind` could be built now by this player (needs a colony).
+    /// Hexes on the Mars layer where `kind` could be built now from this seat's view (respects fog of war).
     fn valid_sites_mars_for(&self, player: u8, kind: &str) -> Result<Vec<i32>, Code> {
         let kind = find_key(&buildings::ALL, kind, |k| k.key()).ok_or("game.bad_orders")?;
-        let id = PlayerId(player);
-        let state = self.game.state();
-        state.player(id).ok_or("game.unknown_player")?;
-        let (Some(map), Some(colony)) = (state.mars(), state.mars_colonies().get(&id)) else {
+        let view =
+            PlayerView::of(self.game.state(), PlayerId(player)).ok_or("game.unknown_player")?;
+        let Some(mars) = view.mars.as_ref() else {
             return Ok(Vec::new());
         };
-        if !buildings::MARS_BUILDABLE.contains(&kind) {
+        if !buildings::is_orderable(kind) || !buildings::available_on(kind, LayerId::Mars) {
             return Ok(Vec::new());
         }
-        let mine: Vec<HexCoord> = state
-            .mars_structures()
-            .values()
-            .filter(|s| s.owner == id)
+        let occupied: std::collections::BTreeSet<HexCoord> = mars
+            .structures
+            .iter()
             .map(|s| s.coord)
-            .chain([*colony])
+            .chain(mars.colonies.iter().map(|(_, c)| *c))
+            .collect();
+        let Some(colony) = mars
+            .colonies
+            .iter()
+            .find(|(p, _)| *p == view.viewer)
+            .map(|(_, c)| *c)
+        else {
+            return Ok(Vec::new());
+        };
+        let mine: Vec<HexCoord> = mars
+            .structures
+            .iter()
+            .filter(|s| s.owner == view.viewer)
+            .map(|s| s.coord)
+            .chain([colony])
             .collect();
         let mut out = Vec::new();
-        for c in map.coords() {
-            let free = !state.mars_structures().contains_key(&c)
-                && !state.mars_colonies().values().any(|x| *x == c);
-            let ok = map.get(c).is_some_and(|t| buildings::allowed_on(kind, t));
+        for c in mars.coords() {
+            let free = !occupied.contains(&c);
+            let ok = mars
+                .tile_at(c)
+                .is_some_and(|t| buildings::allowed_on(kind, t));
             let near = mine.iter().any(|m| m.distance(c) <= rules::BUILD_MAX_RANGE);
             if free && ok && near {
                 out.extend([c.q, c.r]);
@@ -1057,7 +1155,7 @@ mod tests {
             code(r#"{"protocol_version":99}"#),
             Some("protocol.version_mismatch")
         );
-        assert_eq!(code(r#"{"protocol_version":1}"#), Some("save.bad_format"));
+        assert_eq!(code(r#"{"protocol_version":2}"#), Some("save.bad_format"));
         let bad = handle().save().replace(
             &format!("ad2028-save {}", ad2028_core::data::rules::RULES_VERSION),
             "ad2028-save 1",

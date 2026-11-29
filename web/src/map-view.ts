@@ -15,6 +15,7 @@ import {
   stepToward,
   type ArrowKey,
 } from './projection';
+import type { DustLevelKey } from './protocol';
 import type { MapRenderer, Overlay, ViewState } from './renderer';
 
 const ANIMATION_MS = 260;
@@ -55,6 +56,8 @@ export class MapViewController {
   private readonly observer: ResizeObserver;
   private readonly canvas: HTMLElement;
   private terrainTextures = false;
+  private layer: 'moon' | 'mars' = 'moon';
+  private dustLevel: DustLevelKey = 'clear';
 
   constructor(
     private readonly container: HTMLElement,
@@ -85,6 +88,13 @@ export class MapViewController {
   updateMap(map: MapData, overlay: Overlay | undefined): void {
     this.map = map;
     this.overlay = overlay;
+    this.schedule();
+  }
+
+  /** Switches between lunar and Martian palette/climate overlay without refitting camera. */
+  setLayer(layer: 'moon' | 'mars', dustLevel: DustLevelKey = 'clear'): void {
+    this.layer = layer;
+    this.dustLevel = dustLevel;
     this.schedule();
   }
 
@@ -241,6 +251,8 @@ export class MapViewController {
         map: this.map,
         hover: this.hover ? { q: this.hover.q, r: this.hover.r } : null,
         terrainTextures: this.terrainTextures,
+        layer: this.layer,
+        dustLevel: this.dustLevel,
         ...(this.overlay ? { overlay: this.overlay } : {}),
       });
       if (animating) this.schedule();

@@ -12,6 +12,7 @@
  */
 import { Light, Terrain, indexOf, type MapData, type Tile } from './core';
 import terrainAtlasUrl from './assets/lunar-terrain.webp';
+import marsAtlasUrl from './assets/mars-terrain.webp?no-inline';
 import buildingAtlasUrl from './assets/building-materials.webp?no-inline';
 import { discBounds, hexToWorld, type Point } from './hexmath';
 import { shapeOf } from './building-shapes';
@@ -37,6 +38,7 @@ import {
   sideShade,
   slopeBrightness,
 } from './relief';
+import type { DustLevelKey } from './protocol';
 import type { MapRenderer, Scene, StructureMark, ViewState } from './renderer';
 
 const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
@@ -45,6 +47,14 @@ const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterFloor]: [58, 63, 78],
   [Terrain.CraterRim]: [108, 104, 104],
   [Terrain.Peak]: [214, 210, 200],
+};
+
+const MARS_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
+  [Terrain.Plain]: [166, 98, 68],
+  [Terrain.Highland]: [192, 126, 86],
+  [Terrain.CraterFloor]: [94, 58, 52],
+  [Terrain.CraterRim]: [134, 78, 58],
+  [Terrain.Peak]: [216, 166, 128],
 };
 
 /** Colour of each player's marker; the player number is always drawn next to it as well. */
@@ -60,7 +70,9 @@ export const PLAYER_COLORS = [
 ] as const;
 
 const BACKGROUND = '#07090f';
+const MARS_BACKGROUND = '#140907';
 const UNKNOWN_FILL = '#0d1019';
+const MARS_UNKNOWN_FILL = '#1d0e0b';
 const MIN_SCALE_FOR_DETAIL = 9;
 // The atlas has three cells across, in Terrain code order. Sample inside each cell so that
 // a coordinate-based offset can vary the crop without bleeding into the neighbouring material.
@@ -82,6 +94,7 @@ function rgb([r, g, b]: Rgb, delta: number, factor = 1): string {
 /** Per-map data the renderer derives once: heights, base colours, neighbours and slope light. */
 interface Prepared {
   map: MapData;
+  layer: 'moon' | 'mars';
   heights: Float64Array;
   base: Rgb[];
   /** Brightness offset from the slope towards the Sun; applied scaled by the relief. */
@@ -123,6 +136,7 @@ export class CanvasMapRenderer implements MapRenderer {
   private prepared: Prepared | undefined;
   private proj = new Projection(this.view, 0, 0);
   private terrainAtlas: HTMLImageElement | undefined;
+  private marsAtlas: HTMLImageElement | undefined;
   private buildingAtlas: HTMLImageElement | undefined;
   private readonly buildingShadows = new WeakMap<readonly Face[], Map<number, Path2D>>();
   private invalidate: (() => void) | undefined;
@@ -169,8 +183,9 @@ export class CanvasMapRenderer implements MapRenderer {
     return { cx: 0, cy: 0, scale, angle: 0, tilt };
   }
 
-  private prepare(map: MapData): Prepared {
-    if (this.prepared?.map === map) return this.prepared;
+  private prepare(map: MapData, layer: 'moon' | 'mars' = 'moon'): Prepared {
+    if (this.prepared?.map === map && this.prepared.layer === layer) return this.prepared;
+    const palette = layer === 'mars' ? MARS_TERRAIN_FILL : TERRAIN_FILL;
     const n = map.tiles.length;
     const heights = new Float64Array(n);
     const base: Rgb[] = [];
@@ -179,7 +194,7 @@ export class CanvasMapRenderer implements MapRenderer {
     const world: Point[] = [];
     for (const [i, t] of map.tiles.entries()) {
       heights[i] = elevationHeight(t.elevation, t.known);
-      base.push(TERRAIN_FILL[t.terrain]);
+      base.push(palette[t.terrain]);
       world.push(hexToWorld(t.q, t.r));
       for (const [e, off] of EDGE_NEIGHBOURS.entries()) {
         neighbours[i * 6 + e] = indexOf(map.radius, t.q + off.q, t.r + off.r);
@@ -194,7 +209,17 @@ export class CanvasMapRenderer implements MapRenderer {
       }
       slope[i] = slopeBrightness(diffs);
     }
-    this.prepared = { map, heights, base, slope, neighbours, world, order: [], orderAngle: NaN };
+    this.prepared = {
+      map,
+      layer,
+      heights,
+      base,
+      slope,
+      neighbours,
+      world,
+      order: [],
+      orderAngle: NaN,
+    };
     return this.prepared;
   }
 
@@ -236,7 +261,7 @@ export class CanvasMapRenderer implements MapRenderer {
   }
 
   pick(map: MapData, x: number, y: number): Tile | null {
-    const prep = this.prepare(map);
+    const prep = this.prepare(map, this.prepared?.map === map ? this.prepared.layer : 'moon');
     const order = this.orderFor(prep);
     const { scale, tilt } = this.view;
     const relief = reliefOf(tilt);
@@ -276,12 +301,14 @@ export class CanvasMapRenderer implements MapRenderer {
     const ctx = this.ctx;
     if (!ctx) return;
     const { map, hover, overlay } = scene;
-    const prep = this.prepare(map);
+    const layer = scene.layer ?? 'moon';
+    const isMars = layer === 'mars';
+    const prep = this.prepare(map, layer);
     const order = this.orderFor(prep);
     const { scale, tilt } = this.view;
     const relief = reliefOf(tilt);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = BACKGROUND;
+    ctx.fillStyle = isMars ? MARS_BACKGROUND : BACKGROUND;
     ctx.fillRect(0, 0, this.width, this.height);
 
     const margin = scale * 1.2;
@@ -289,7 +316,9 @@ export class CanvasMapRenderer implements MapRenderer {
     const textureStrength = Math.min(1, (scale - MIN_SCALE_FOR_DETAIL) / 9);
     const atlas =
       scene.terrainTextures && textureStrength > 0
-        ? (this.terrainAtlas ??= this.loadAtlas(terrainAtlasUrl))
+        ? isMars
+          ? (this.marsAtlas ??= this.loadAtlas(marsAtlasUrl))
+          : (this.terrainAtlas ??= this.loadAtlas(terrainAtlasUrl))
         : undefined;
     const inset = this.grid ? Math.max(0, scale * 0.04) : 0;
     const size = scale - inset;
@@ -336,12 +365,16 @@ export class CanvasMapRenderer implements MapRenderer {
           const quad = this.sideQuad(top, e, h - hn, scale);
           if (!quad) continue;
           this.polygon(ctx, quad);
-          ctx.fillStyle = unknown ? '#090b13' : rgb(rgbBase, delta, sideShade(e));
+          ctx.fillStyle = unknown
+            ? isMars
+              ? '#140a08'
+              : '#090b13'
+            : rgb(rgbBase, delta, sideShade(e));
           ctx.fill();
         }
       }
       this.polygon(ctx, top);
-      ctx.fillStyle = unknown ? UNKNOWN_FILL : rgb(rgbBase, delta);
+      ctx.fillStyle = unknown ? (isMars ? MARS_UNKNOWN_FILL : UNKNOWN_FILL) : rgb(rgbBase, delta);
       ctx.fill();
       if (!this.grid) {
         // Hides the hairline seams between neighbouring fills.
@@ -394,6 +427,7 @@ export class CanvasMapRenderer implements MapRenderer {
           scale,
           m,
           relief,
+          isMars,
           materials?.naturalWidth ? materials : undefined,
         );
       }
@@ -411,6 +445,10 @@ export class CanvasMapRenderer implements MapRenderer {
         );
         ctx.globalAlpha = 1;
       }
+    }
+
+    if (isMars && scene.dustLevel && scene.dustLevel !== 'clear') {
+      this.drawDustStorm(ctx, scene.dustLevel);
     }
 
     if (overlay) {
@@ -446,6 +484,23 @@ export class CanvasMapRenderer implements MapRenderer {
     }
   }
 
+  private drawDustStorm(
+    ctx: CanvasRenderingContext2D,
+    level: Exclude<DustLevelKey, 'clear'>,
+  ): void {
+    const global = level === 'global';
+    const veil = ctx.createLinearGradient(0, 0, this.width * 0.17, this.height);
+    veil.addColorStop(0, global ? '#c8875a55' : '#cb88552b');
+    for (const centre of [0.2, 0.48, 0.75]) {
+      veil.addColorStop(centre - 0.12, global ? '#ab613b30' : '#ab613b08');
+      veil.addColorStop(centre, global ? '#e0a67259' : '#e0a6722b');
+      veil.addColorStop(centre + 0.09, global ? '#a4542d38' : '#a4542d0b');
+    }
+    veil.addColorStop(1, global ? '#b1784e45' : '#b1784e12');
+    ctx.fillStyle = veil;
+    ctx.fillRect(0, 0, this.width, this.height);
+  }
+
   dispose(): void {
     this.canvas?.remove();
     this.canvas = undefined;
@@ -471,7 +526,7 @@ export class CanvasMapRenderer implements MapRenderer {
       if (!tile?.known || !origin) continue;
       const height = prep.heights[index] ?? 0;
       for (const mark of marks) {
-        const model = buildingModel(mark.kind);
+        const model = buildingModel(mark.kind, prep.layer === 'mars');
         if (!model || mark.ghost) continue;
         const modelHeight = Math.max(...model.flatMap((face) => face.vertices.map((v) => v[2])));
         // A hex and a building can overlap even when their centres are almost two radii apart.
@@ -740,10 +795,11 @@ export class CanvasMapRenderer implements MapRenderer {
     scale: number,
     m: StructureMark,
     relief: number,
+    isMars: boolean,
     materials?: HTMLImageElement,
   ): void {
     const color = PLAYER_COLORS[m.owner % PLAYER_COLORS.length] ?? '#fff';
-    const model = buildingModel(m.kind);
+    const model = buildingModel(m.kind, isMars);
     if (model && !m.ghost) {
       ctx.save();
       ctx.globalAlpha = m.building ? 0.55 : 1;

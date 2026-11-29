@@ -11,7 +11,7 @@ import {
   type MessageKey,
   type Translator,
 } from './i18n';
-import type { GameConfig, SeatConfig, SuperpowerKey } from './protocol';
+import type { GameConfig, SeatConfig, SuperpowerKey, VictoryModeKey } from './protocol';
 import { SUPERPOWER_KEYS } from './protocol';
 import { SCENARIOS, nextScenario } from './scenarios';
 import {
@@ -283,6 +283,13 @@ async function main(): Promise<void> {
         h('option', { value: k, selected: k === prevSp }, tr.t(`superpower.${k}.name`)),
       ),
     );
+    const mode = byId<HTMLSelectElement>('ng-mode');
+    const prevMode = mode.value || 'full_campaign';
+    mode.replaceChildren(
+      ...(['full_campaign', 'mars_scenario', 'phase1_only'] as const).map((k) =>
+        h('option', { value: k, selected: k === prevMode }, tr.t(`newgame.mode.${k}`)),
+      ),
+    );
   }
 
   function ngError(key: MessageKey | undefined): void {
@@ -311,12 +318,15 @@ async function main(): Promise<void> {
     );
     const level = byId<HTMLSelectElement>('ng-difficulty').value as SeatConfig;
     const chosen = byId<HTMLSelectElement>('ng-superpower').value;
+    const mode = byId<HTMLSelectElement>('ng-mode').value as VictoryModeKey;
     const players = opponents + 1;
     const config: GameConfig = {
       seed: seed.toString(),
       radius,
       players,
       seats: ['human', ...Array.from({ length: opponents }, () => level)],
+      victory_mode: mode,
+      ...(mode === 'mars_scenario' ? { kit: 'mars_start' } : {}),
     };
     if (chosen !== 'auto') {
       config.superpowers = [

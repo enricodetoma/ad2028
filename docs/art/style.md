@@ -15,7 +15,7 @@ license per file in `assets/LICENSES.md` and keep them compatible with an MIT pr
   (`building-shapes.ts`).
 - The **lunar terrain prototype** contains five static grayscale materials for the plain,
   highland, crater floor, crater rim and peak, in terrain code order. The renderer blends them into each known lunar hex's top face at playable zoom levels.
-  The textures follow the map camera in both perspective and top-down views. Settings → Lunar terrain textures (experimental) switches between the
+  The textures follow the map camera in both perspective and top-down views. Settings → Terrain textures (experimental) switches between the
   two looks during a game. [Texture atlas](../../web/src/assets/lunar-terrain.webp)
 - **Icons and emblems:** `web/src/art.ts` draws an emblem per superpower and an icon per resource as small SVGs.
 - **Sound effects:** `web/src/audio.ts`, short synthesised beeps.
@@ -46,6 +46,20 @@ The built-in ImageGen tool generated the prototype atlas with the prompt below. 
 The built-in ImageGen tool generated the material atlas, encoded as a 160 × 160 WebP. [Building atlas](../../web/src/assets/building-materials.webp)
 
 > Create one square 2×2 game-material atlas, four equal edge-to-edge swatches, no borders. Upper left is pale ceramic-coated aluminum with panel seams, flush rivets and subtle lunar abrasion. Upper right is dark desaturated graphite-blue crystalline photovoltaic silicon with tiny silver busbars. Lower left is medium gray rough cast steel, small scratches and machined ribs. Lower right is ochre industrial powder-coated metal with worn speckling. Orthographic straight-down flat albedo scans with even diffuse light, no cast shadows, no perspective, no text.
+
+## Mars surface and orbital art
+
+The Mars surface uses a separate, lazily loaded 480 × 320 WebP atlas with the same terrain order as the Moon.
+The landing colony, MOXIE, Sabatier plant, geothermal plant, reactor, launchpad and atmosphere processor use the existing building material atlas.
+Mars has a distinct geothermal outcrop and two static dust veils for regional and global storms.
+The orbital view displays a textured globe and a schematic transfer curve ending at the Mars orbit marker.
+
+The built-in ImageGen tool created the two original texture assets under the same license as the rest of the game.
+[Surface atlas](../../web/src/assets/mars-terrain.webp) · [Orbital globe texture](../../web/src/assets/mars-globe.webp)
+
+> Create one 3:2 square-cell texture atlas for an original Mars strategy game. Strict equal 3 columns by 2 rows, no gaps, no letters. In reading order: flat fine rusty windblown Martian sand with ripples; fractured rocky highlands and scattered basalt; dusty impact crater floor with compact grains and shallow pocks; broken layered crater rim with scree; exposed scoured summit bedrock with large facets; a neutral blank swatch. All are orthographic straight-down seamless-looking albedo samples, evenly illuminated, no strong cast shadows, no white borders. Aim for realistic broad visible textures for small hex tiles. Desaturated dusty red ochre to black-brown, not saturated orange.
+
+> Photorealistic stylized Mars planetary surface albedo map for a sphere in a strategy game, 2:1 equirectangular whole-planet texture, directly mapped from longitude and latitude. Flat rectangle filled edge to edge, no sphere, no black, no atmosphere or labels, diffuse neutral illumination, no baked global shadow. Rust-red desert with broad dark basalt provinces, soft pale polar caps at very top and bottom, subtle impact craters, hint of a great off-equator canyon system. Left and right edges match seamlessly. Grounded natural muted ochre and oxide colors; robust readable broad patches at small scale.
 
 ## Limits (honest)
 

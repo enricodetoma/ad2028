@@ -1,6 +1,6 @@
 # Phase 2 design sketch (Mars) — input for the next planning cycle
 
-This is a proposal, not a decision (no code depends on it).
+This is a proposal, not a decision (no code depends on it). The detailed development plan built from this sketch is in [`docs/mars-plan.md`](mars-plan.md).
 
 ## Premise
 

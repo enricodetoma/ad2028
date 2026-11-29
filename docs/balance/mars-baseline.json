@@ -1,0 +1,21 @@
+{
+  "config": {"games": 120, "players": 4, "seed": 2028, "radius": 24, "max_turns": 180, "difficulty": "normal", "mode": "mars"},
+  "tolerance_permille": 60,
+  "metrics": {
+    "dust_storms": 579,
+    "mars_finish_p50": 65,
+    "mars_finish_p90": 72,
+    "mars_finished_seats_permille": 1000,
+    "mars_games_with_winner_permille": 1000,
+    "mars_goal0_p50": 36,
+    "mars_goal1_p50": 61,
+    "mars_goal2_p50": 65,
+    "mars_shortages": 0,
+    "rejected_permille": 1,
+    "superpower0_mars_finish_mean": 68,
+    "superpower1_mars_finish_mean": 65,
+    "superpower2_mars_finish_mean": 67,
+    "superpower3_mars_finish_mean": 66,
+    "superpower4_mars_finish_mean": 0
+  }
+}

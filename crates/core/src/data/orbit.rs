@@ -18,17 +18,20 @@ pub enum OrbitalNode {
     L4 = 4,
     /// Lagrange point L5.
     L5 = 5,
+    /// Low Mars orbit (solar mirrors and interplanetary relays).
+    MarsOrbit = 6,
 }
 
 impl OrbitalNode {
     /// All nodes in code order.
-    pub const ALL: [OrbitalNode; 6] = [
+    pub const ALL: [OrbitalNode; 7] = [
         OrbitalNode::LunarOrbit,
         OrbitalNode::L1,
         OrbitalNode::L2,
         OrbitalNode::L3,
         OrbitalNode::L4,
         OrbitalNode::L5,
+        OrbitalNode::MarsOrbit,
     ];
 
     /// Stable snake_case key; locale keys are `orbit.<key>.name`.
@@ -40,6 +43,7 @@ impl OrbitalNode {
             OrbitalNode::L3 => "l3",
             OrbitalNode::L4 => "l4",
             OrbitalNode::L5 => "l5",
+            OrbitalNode::MarsOrbit => "mars_orbit",
         }
     }
 
@@ -57,6 +61,7 @@ impl OrbitalNode {
             3 => Some(OrbitalNode::L3),
             4 => Some(OrbitalNode::L4),
             5 => Some(OrbitalNode::L5),
+            6 => Some(OrbitalNode::MarsOrbit),
             _ => None,
         }
     }
@@ -68,6 +73,7 @@ impl OrbitalNode {
             OrbitalNode::L1 => 36,
             OrbitalNode::L2 => 12,
             OrbitalNode::L3 | OrbitalNode::L4 | OrbitalNode::L5 => 8,
+            OrbitalNode::MarsOrbit => 16,
         }
     }
 
@@ -77,7 +83,7 @@ impl OrbitalNode {
             OrbitalNode::LunarOrbit => 1,
             OrbitalNode::L1 | OrbitalNode::L2 => 2,
             OrbitalNode::L4 | OrbitalNode::L5 => 3,
-            OrbitalNode::L3 => 4,
+            OrbitalNode::L3 | OrbitalNode::MarsOrbit => 4,
         }
     }
 }
@@ -92,14 +98,20 @@ pub enum SatelliteKind {
     RelayPower = 1,
     /// Frame segment of the Mars colony ship (goal 4).
     ShipyardModule = 2,
+    /// Boosts Mars solar power and warms the Martian atmosphere when at `MarsOrbit`.
+    OrbitalMirror = 3,
+    /// Cuts Mars construction surcharge when at `MarsOrbit`.
+    MarsComms = 4,
 }
 
 impl SatelliteKind {
     /// All kinds in code order.
-    pub const ALL: [SatelliteKind; 3] = [
+    pub const ALL: [SatelliteKind; 5] = [
         SatelliteKind::SolarShade,
         SatelliteKind::RelayPower,
         SatelliteKind::ShipyardModule,
+        SatelliteKind::OrbitalMirror,
+        SatelliteKind::MarsComms,
     ];
 
     /// Stable snake_case key; locale keys are `satellite.<key>.name`.
@@ -108,6 +120,8 @@ impl SatelliteKind {
             SatelliteKind::SolarShade => "solar_shade",
             SatelliteKind::RelayPower => "relay_power",
             SatelliteKind::ShipyardModule => "shipyard_module",
+            SatelliteKind::OrbitalMirror => "orbital_mirror",
+            SatelliteKind::MarsComms => "mars_comms",
         }
     }
 
@@ -122,6 +136,8 @@ impl SatelliteKind {
             0 => Some(SatelliteKind::SolarShade),
             1 => Some(SatelliteKind::RelayPower),
             2 => Some(SatelliteKind::ShipyardModule),
+            3 => Some(SatelliteKind::OrbitalMirror),
+            4 => Some(SatelliteKind::MarsComms),
             _ => None,
         }
     }
@@ -135,15 +151,19 @@ impl SatelliteKind {
                 .with(R::Minerals, 170)
                 .with(R::Propellant, 50)
                 .with(R::Credits, 90),
+            SatelliteKind::OrbitalMirror => Stock::ZERO.with(R::Minerals, 90).with(R::Credits, 80),
+            SatelliteKind::MarsComms => Stock::ZERO.with(R::Minerals, 80).with(R::Credits, 70),
         }
     }
 
-    /// Per-turn upkeep while in orbit.
+    /// Per-turn upkeep while in orbit (charged on the Moon ledger).
     pub const fn upkeep(self) -> Stock {
         match self {
             SatelliteKind::SolarShade => Stock::ZERO.with(R::Energy, 1),
             SatelliteKind::RelayPower => Stock::ZERO.with(R::Energy, 3),
             SatelliteKind::ShipyardModule => Stock::ZERO,
+            SatelliteKind::OrbitalMirror => Stock::ZERO.with(R::Energy, 2),
+            SatelliteKind::MarsComms => Stock::ZERO.with(R::Energy, 1),
         }
     }
 }
@@ -162,3 +182,11 @@ pub const RELAY_CREDITS: i64 = 8;
 pub const SHADE_PER_SATELLITE: i64 = 2;
 /// Shipyard modules needed at lunar orbit or L2 for goal 4.
 pub const SHIPYARD_MODULES_REQUIRED: u32 = 3;
+/// Mars solar bonus (permille) per active `OrbitalMirror` at `MarsOrbit`.
+pub const MIRROR_SOLAR_BONUS_PM: i64 = 200;
+/// Cap on the `OrbitalMirror` Mars solar bonus (permille).
+pub const MIRROR_SOLAR_CAP_PM: i64 = 500;
+/// Mars construction surcharge reduction (permille) per active `MarsComms` at `MarsOrbit`.
+pub const MARS_COMMS_DISCOUNT_PM: i64 = 150;
+/// Cap on the `MarsComms` construction surcharge reduction (permille).
+pub const MARS_COMMS_DISCOUNT_CAP_PM: i64 = 300;

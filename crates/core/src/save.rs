@@ -6,13 +6,14 @@
 //! No dependencies, no panics: malformed input yields a keyed [`SaveError`].
 //!
 //! ```text
-//! ad2028-save 2          <- format = RULES_VERSION
-//! setup <seed> <radius> <players> <sp0> ... <sp7> <team0> ... <team7>   (255 = automatic / no team)
+//! ad2028-save 10         <- format = RULES_VERSION
+//! setup <seed> <radius> <players> <sp0> ... <sp7> <team0> ... <team7> <victory_mode> <kit>  (255 = auto / none)
 //! t                      <- starts a turn
-//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> X<kind>,<q>,<r> D<q>,<r> C M L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
+//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> X<kind>,<q>,<r> D<q>,<r> Y<q>,<r> C U M L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
 //! hash <u64>
 //! ```
 
+use crate::data::kits::{ScenarioKit, VictoryMode};
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
@@ -101,7 +102,11 @@ impl Game {
         for t in &self.setup.teams {
             out.push_str(&format!(" {}", t.unwrap_or(255)));
         }
-        out.push('\n');
+        out.push_str(&format!(
+            " {} {}\n",
+            self.setup.victory_mode.code(),
+            self.setup.kit.map_or(255, ScenarioKit::code)
+        ));
         for turn in &self.history {
             out.push_str("t\n");
             for sub in turn.iter().filter(|s| !s.orders.is_empty()) {
@@ -177,8 +182,10 @@ fn encode_order(o: &Order) -> String {
         Order::Build { kind, coord } => format!("B{},{},{}", kind.code(), coord.q, coord.r),
         Order::Demolish { coord } => format!("D{},{}", coord.q, coord.r),
         Order::RequestCargo => "C".to_string(),
+        Order::SendMarsSupply => "U".to_string(),
         Order::LaunchColonyShip => "M".to_string(),
         Order::BuildMars { kind, coord } => format!("X{},{},{}", kind.code(), coord.q, coord.r),
+        Order::DemolishMars { coord } => format!("Y{},{}", coord.q, coord.r),
         Order::Launch { kind, to } => format!("L{},{}", kind.code(), to.code()),
         Order::ProposeTreaty { to, kind } => format!("P{},{}", to.0, kind.code()),
         Order::AcceptTreaty { from } => format!("A{}", from.0),
@@ -207,10 +214,14 @@ fn parse_order(tok: &str) -> Option<Order> {
             coord: HexCoord::new(i32::try_from(n(0)?).ok()?, i32::try_from(n(1)?).ok()?),
         }),
         ("C", 0) => Some(Order::RequestCargo),
+        ("U", 0) => Some(Order::SendMarsSupply),
         ("M", 0) => Some(Order::LaunchColonyShip),
         ("X", 3) => Some(Order::BuildMars {
             kind: StructureKind::from_code(u8::try_from(n(0)?).ok()?)?,
             coord: HexCoord::new(i32::try_from(n(1)?).ok()?, i32::try_from(n(2)?).ok()?),
+        }),
+        ("Y", 2) => Some(Order::DemolishMars {
+            coord: HexCoord::new(i32::try_from(n(0)?).ok()?, i32::try_from(n(1)?).ok()?),
         }),
         ("L", 2) => Some(Order::Launch {
             kind: SatelliteKind::from_code(u8::try_from(n(0)?).ok()?)?,
@@ -264,12 +275,22 @@ fn parse_setup(line: &str) -> Result<GameSetup, SaveError> {
         let code = u8::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
         *slot = (code != 255).then_some(code);
     }
+    let vm_code = u8::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
+    let victory_mode = VictoryMode::from_code(vm_code).ok_or(SaveError::BadFormat)?;
+    let kit_code = u8::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
+    let kit = if kit_code == 255 {
+        None
+    } else {
+        Some(ScenarioKit::from_code(kit_code).ok_or(SaveError::BadFormat)?)
+    };
     Ok(GameSetup {
         seed,
         radius,
         players,
         superpowers,
         teams,
+        victory_mode,
+        kit,
     })
 }
 
@@ -332,6 +353,43 @@ mod tests {
     }
 
     #[test]
+    fn mars_scenario_round_trips_identically() {
+        let mut g = Game::new(GameSetup::mars_scenario(2028, 2)).expect("mars");
+        let site = g.state().mars_colonies()[&PlayerId(0)];
+        let hex = site
+            .spiral(2)
+            .into_iter()
+            .find(|c| {
+                *c != site
+                    && g.state()
+                        .mars()
+                        .and_then(|m| m.get(*c))
+                        .is_some_and(|t| buildings::allowed_on(StructureKind::MoxiePlant, t))
+            })
+            .expect("hex");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![
+                Order::BuildMars {
+                    kind: StructureKind::MoxiePlant,
+                    coord: hex,
+                },
+                Order::SendMarsSupply,
+            ],
+        }])
+        .expect("turn");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![Order::DemolishMars { coord: hex }],
+        }])
+        .expect("demolish");
+        let text = g.save();
+        let loaded = Game::load(&text).expect("load");
+        assert_eq!(loaded.state(), g.state());
+        assert_eq!(loaded.state().state_hash(), g.state().state_hash());
+    }
+
+    #[test]
     fn explicit_superpowers_survive_the_round_trip() {
         let mut setup = GameSetup::standard(5, 2);
         setup.superpowers[1] = Some(Superpower::Eu);
@@ -374,19 +432,18 @@ mod tests {
             "ad2028-save x".into(),
             "ad2028-save 4\n".into(),
             "ad2028-save 4\nsetup 1 2".into(),
-            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\ns 0 C\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 Zzz\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 B99,1,1\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 L1\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\nweird\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 9 C\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 C\nhash x".into(),
-            "ad2028-save 4\nsetup 1 24 2 9 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
-            "ad2028-save 4\nsetup 1 24 200 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\ns 0 C\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 Zzz\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 B99,1,1\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 L1\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\nweird\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 9 C\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 C\nhash x".into(),
+            "ad2028-save 10\nsetup 1 24 2 9 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
+            "ad2028-save 10\nsetup 1 24 200 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
             "\u{1F680}ünï".into(),
         ];
-        // Every prefix and a few single-byte corruptions of a real save.
         for i in (0..good.len()).step_by(7) {
             if good.is_char_boundary(i) {
                 cases.push(good[..i].to_string());

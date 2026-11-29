@@ -18,12 +18,16 @@ import {
   MeshStandardMaterial,
   OctahedronGeometry,
   PerspectiveCamera,
+  QuadraticBezierCurve3,
+  SRGBColorSpace,
   Scene,
   SphereGeometry,
+  TextureLoader,
   Vector3,
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import marsGlobeUrl from './assets/mars-globe.webp?no-inline';
 import { PLAYER_COLORS } from './canvas-renderer';
 import type { NodeKey, PlayerViewMsg } from './protocol';
 
@@ -42,6 +46,7 @@ export const NODE_POSITIONS: Record<NodeKey, [number, number, number]> = {
   l3: [0, 0, -7],
   l4: [-3.5, 0, -6.06],
   l5: [-3.5, 0, 6.06],
+  mars_orbit: [7.52, 0.3, -3.2],
 };
 
 export function webglAvailable(): boolean {
@@ -81,6 +86,40 @@ export function createOrbitView(
     new MeshStandardMaterial({ color: 0x2f6fb5, roughness: 0.8 }),
   );
   scene.add(earth);
+  const marsBody = new Mesh(
+    new SphereGeometry(0.48, 24, 16),
+    new MeshStandardMaterial({ color: 0xc2623c, roughness: 0.9 }),
+  );
+  marsBody.position.set(6.8, 0.3, -3.2);
+  marsBody.rotation.z = 0.44;
+  let disposed = false;
+  const marsTexture = new TextureLoader().load(marsGlobeUrl, (texture) => {
+    if (disposed) return;
+    texture.colorSpace = SRGBColorSpace;
+    marsBody.material.map = texture;
+    marsBody.material.color.set(0xffffff);
+    marsBody.material.needsUpdate = true;
+  });
+  scene.add(marsBody);
+  const marsRing = Array.from({ length: 49 }, (_, i) => {
+    const angle = (i / 48) * Math.PI * 2;
+    return new Vector3(Math.cos(angle) * 0.72, 0, Math.sin(angle) * 0.72).add(marsBody.position);
+  });
+  const marsOrbit = new Line(
+    new BufferGeometry().setFromPoints(marsRing),
+    new LineBasicMaterial({ color: 0x986048 }),
+  );
+  scene.add(marsOrbit);
+  const marsRoute = new QuadraticBezierCurve3(
+    new Vector3(...NODE_POSITIONS.lunar_orbit),
+    new Vector3(6.1, 0.7, 3.8),
+    new Vector3(...NODE_POSITIONS.mars_orbit),
+  );
+  const transfer = new Line(
+    new BufferGeometry().setFromPoints(marsRoute.getPoints(30)),
+    new LineBasicMaterial({ color: 0x6e3a28 }),
+  );
+  scene.add(transfer);
   const moonPivot = new Group();
   const moon = new Mesh(
     new SphereGeometry(0.28, 24, 16),
@@ -147,7 +186,7 @@ export function createOrbitView(
       );
       mesh.position.set(
         base[0] + Math.cos(angle) * radius,
-        0.05 * (i % 3),
+        base[1] + 0.05 * (i % 3),
         base[2] + Math.sin(angle) * radius,
       );
       satellites.add(mesh);
@@ -201,9 +240,17 @@ export function createOrbitView(
   return {
     update,
     dispose(): void {
+      disposed = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
       controls.dispose();
+      marsTexture.dispose();
+      marsBody.material.dispose();
+      marsBody.geometry.dispose();
+      marsOrbit.material.dispose();
+      marsOrbit.geometry.dispose();
+      transfer.material.dispose();
+      transfer.geometry.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       for (const el of labels.values()) el.remove();

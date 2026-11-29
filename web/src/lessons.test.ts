@@ -35,6 +35,22 @@ async function ordersFor(
     const outpost = (await session.validSites('outpost')).find(([q, r]) => !taken.has(`${q},${r}`));
     return outpost ? [{ type: 'build', kind: 'outpost', q: outpost[0], r: outpost[1] }] : [];
   };
+  const mineMars = (kind: BuildingKey): number =>
+    (view.mars?.structures.filter((x) => x.owner === view.viewer && x.kind === kind).length ?? 0) +
+    queued.filter((o) => o.type === 'build_mars' && o.kind === kind).length;
+  const buildMars = async (kind: BuildingKey): Promise<Order[]> => {
+    const taken = new Set(
+      queued
+        .filter((o) => o.type === 'build_mars')
+        .map((o) => `${(o as { q: number }).q},${(o as { r: number }).r}`),
+    );
+    const site = (await session.validSites(kind, 'mars')).find(([q, r]) => !taken.has(`${q},${r}`));
+    if (site) return [{ type: 'build_mars', kind, q: site[0], r: site[1] }];
+    const outpost = (await session.validSites('outpost', 'mars')).find(
+      ([q, r]) => !taken.has(`${q},${r}`),
+    );
+    return outpost ? [{ type: 'build_mars', kind: 'outpost', q: outpost[0], r: outpost[1] }] : [];
+  };
   switch (until.type) {
     case 'building_count':
     case 'draft_has_build':
@@ -43,6 +59,13 @@ async function ordersFor(
         : [];
     case 'building_exists':
       return mine(until.kind) < 1 ? build(until.kind) : [];
+    case 'mars_building_exists':
+    case 'mars_building_operational':
+      return mineMars(until.kind) < 1 ? buildMars(until.kind) : [];
+    case 'mars_supply_in_flight':
+      return queued.some((o) => o.type === 'send_mars_supply')
+        ? []
+        : [{ type: 'send_mars_supply' }];
     case 'draft_has_cargo':
     case 'cargo_in_flight':
       return queued.some((o) => o.type === 'request_cargo') ? [] : [{ type: 'request_cargo' }];

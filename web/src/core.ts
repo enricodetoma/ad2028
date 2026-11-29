@@ -29,6 +29,7 @@ export const DepositKind = {
   WaterIce: 0,
   Helium3: 1,
   Minerals: 2,
+  Geothermal: 3,
 } as const;
 export type DepositKind = (typeof DepositKind)[keyof typeof DepositKind];
 
@@ -105,7 +106,7 @@ export function loadCore(module?: BufferSource): Promise<void> {
 function assertCodeTable(): void {
   const table = Array.from(code_table());
   const expected = [
-    ...[5, 3, 3],
+    ...[5, 3, 4],
     ...Object.values(Terrain),
     ...Object.values(Light),
     ...Object.values(DepositKind),

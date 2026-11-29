@@ -3,17 +3,19 @@
 use std::collections::BTreeMap;
 
 use crate::data::climate;
+use crate::data::kits::{apply_kit, ScenarioKit, VictoryMode};
 use crate::data::mapgen as mk;
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
 use crate::diplomacy::{pair, Proposal, Relation};
-use crate::goals::{GoalProgress, PlayerPhase};
+use crate::goals::{GoalProgress, MarsGoalProgress, PlayerPhase};
 use crate::hash::Fnv1a64;
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
 use crate::map::LunarMap;
 use crate::mapgen::{generate, MapGenError, MapParams};
+use crate::mars_climate::DustLevel;
 use crate::resources::Stock;
 use crate::rng::Pcg32;
 
@@ -27,9 +29,9 @@ pub enum StructureKind {
     Outpost = 1,
     /// Houses crew (consumes life support).
     Habitat = 2,
-    /// Produces energy (doubled on eternal light).
+    /// Produces energy (doubled on eternal light, reduced during Mars dust storms).
     SolarArray = 3,
-    /// Mines water ice (built on a deposit in a crater floor).
+    /// Mines water ice.
     IceMiner = 4,
     /// Turns water into oxygen and propellant.
     Electrolyzer = 5,
@@ -47,6 +49,18 @@ pub enum StructureKind {
     MassDriver = 11,
     /// Assembles Mars ship modules.
     Shipyard = 12,
+    /// Extracts oxygen from Mars's CO₂ atmosphere.
+    MoxiePlant = 13,
+    /// Synthesizes rocket propellant from water and Martian CO₂.
+    SabatierPlant = 14,
+    /// Taps Martian geothermal vents for storm-proof energy.
+    GeothermalPlant = 15,
+    /// Burns lunar Helium-3 for high-output storm-proof energy on Mars.
+    Reactor = 16,
+    /// Launches propellant exports from Mars into orbit.
+    MarsLaunchpad = 17,
+    /// Thickens the Martian atmosphere for terraforming.
+    AtmoProcessor = 18,
 }
 
 impl StructureKind {
@@ -71,6 +85,12 @@ impl StructureKind {
             StructureKind::Launchpad => "launchpad",
             StructureKind::MassDriver => "mass_driver",
             StructureKind::Shipyard => "shipyard",
+            StructureKind::MoxiePlant => "moxie_plant",
+            StructureKind::SabatierPlant => "sabatier_plant",
+            StructureKind::GeothermalPlant => "geothermal_plant",
+            StructureKind::Reactor => "reactor",
+            StructureKind::MarsLaunchpad => "mars_launchpad",
+            StructureKind::AtmoProcessor => "atmo_processor",
         }
     }
 
@@ -83,7 +103,7 @@ impl StructureKind {
     }
 }
 
-/// A structure on the lunar surface.
+/// A structure on a planetary surface (Moon or Mars).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Structure {
     /// What it is.
@@ -125,30 +145,40 @@ pub struct PlayerState {
     pub team: TeamId,
     /// Chosen superpower.
     pub superpower: Superpower,
-    /// Stockpile.
+    /// Strategic and lunar stockpile.
     pub stock: Stock,
     /// Campaign phase.
     pub phase: PlayerPhase,
-    /// Goal progress.
+    /// Phase 1 goal progress.
     pub goals: GoalProgress,
     /// Delivery turns of Earth cargo in flight, ascending.
     pub cargo_due: Vec<u32>,
     /// Last turn an Earth cargo arrived.
     pub last_cargo_turn: Option<u32>,
-    /// Net production minus upkeep of the last resolved turn (before clamping).
+    /// Net production minus upkeep of the last resolved turn on the Moon/orbit ledger.
     pub last_net: Stock,
-    /// Whether a life-support resource ran dry on the last resolved turn.
+    /// Whether a lunar life-support resource ran dry on the last resolved turn.
     pub in_shortage: bool,
     /// Active shade the player contributed on the last resolved turn.
     pub shade: i64,
     /// Turn on which the colony ship reaches Mars, once launched.
     pub mars_arrival: Option<u32>,
-    /// Consecutive turns the Mars foothold conditions held.
-    pub mars_streak: u8,
-    /// Turn on which the Mars foothold (the Phase 2 goal) was established.
-    pub mars_foothold: Option<u32>,
-    /// Hexes ever seen, indexed like the map tiles.
+    /// Mars-local life-support buffer (`Oxygen`, `Water`, `Food`, `Energy`).
+    pub mars_life_stock: Stock,
+    /// Net Mars production minus upkeep of the last resolved turn.
+    pub mars_last_net: Stock,
+    /// Whether Mars life support ran dry on the last resolved turn.
+    pub mars_in_shortage: bool,
+    /// Delivery turns of Mars supply pods in flight, ascending.
+    pub mars_supply_due: Vec<u32>,
+    /// Last turn a Mars supply pod arrived.
+    pub last_mars_supply_turn: Option<u32>,
+    /// Phase 2 (Mars) goal progress.
+    pub mars_goals: MarsGoalProgress,
+    /// Hexes ever seen on the Moon, indexed like `map.tiles()`.
     pub explored: Vec<bool>,
+    /// Hexes ever seen on Mars, indexed like `mars.tiles()`.
+    pub mars_explored: Vec<bool>,
 }
 
 /// Parameters for a new game.
@@ -164,10 +194,14 @@ pub struct GameSetup {
     pub superpowers: [Option<Superpower>; rules::MAX_PLAYERS],
     /// Lobby team per seat; seats with the same number are permanent teammates, `None` stands alone.
     pub teams: [Option<u8>; rules::MAX_PLAYERS],
+    /// Victory condition for the match.
+    pub victory_mode: VictoryMode,
+    /// Optional deterministic scenario starting kit (ADR 0006).
+    pub kit: Option<ScenarioKit>,
 }
 
 impl GameSetup {
-    /// Default-size game with automatic superpowers.
+    /// Default-size game with automatic superpowers and full campaign victory.
     pub const fn standard(seed: u64, players: u8) -> GameSetup {
         GameSetup {
             seed,
@@ -175,6 +209,30 @@ impl GameSetup {
             players,
             superpowers: [None; rules::MAX_PLAYERS],
             teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::FullCampaign,
+            kit: None,
+        }
+    }
+
+    /// Standalone Mars scenario starting directly on Mars with balanced lunar infrastructure.
+    pub const fn mars_scenario(seed: u64, players: u8) -> GameSetup {
+        GameSetup {
+            seed,
+            radius: mk::DEFAULT_RADIUS,
+            players,
+            superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::MarsScenario,
+            kit: Some(ScenarioKit::MarsStart),
+        }
+    }
+
+    /// Effective starting kit (`MarsScenario` defaults to `MarsStart` if `kit` is `None`).
+    pub const fn effective_kit(&self) -> Option<ScenarioKit> {
+        match (self.kit, self.victory_mode) {
+            (Some(k), _) => Some(k),
+            (None, VictoryMode::MarsScenario) => Some(ScenarioKit::MarsStart),
+            (None, _) => None,
         }
     }
 }
@@ -192,6 +250,8 @@ pub enum SetupError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameState {
     pub(crate) turn: u32,
+    pub(crate) victory_mode: VictoryMode,
+    pub(crate) kit: Option<ScenarioKit>,
     pub(crate) players: Vec<PlayerState>,
     pub(crate) structures: BTreeMap<HexCoord, Structure>,
     pub(crate) satellites: BTreeMap<u32, Satellite>,
@@ -200,14 +260,20 @@ pub struct GameState {
     pub(crate) climate_level: u8,
     pub(crate) climate_penalty: i64,
     pub(crate) pioneers: Vec<PlayerId>,
+    pub(crate) mars_winners: Vec<PlayerId>,
     pub(crate) relations: BTreeMap<(TeamId, TeamId), Relation>,
     pub(crate) proposals: Vec<Proposal>,
     pub(crate) map: LunarMap,
-    /// The Mars surface (stub layer), generated from the seed; `None` if no fair map existed.
+    /// The Mars surface, generated from the seed; `None` if no fair map existed.
     pub(crate) mars: Option<LunarMap>,
     /// Colony of each player whose ship has arrived on Mars.
     pub(crate) mars_colonies: BTreeMap<PlayerId, HexCoord>,
     pub(crate) mars_structures: BTreeMap<HexCoord, Structure>,
+    pub(crate) mars_dust_level: DustLevel,
+    pub(crate) mars_dust_turns_left: u8,
+    pub(crate) mars_dust_cooldown: u8,
+    pub(crate) mars_active_turns: u32,
+    pub(crate) mars_atmosphere: i64,
     pub(crate) rng: Pcg32,
 }
 
@@ -223,8 +289,10 @@ impl GameState {
             players: setup.players,
         })
         .map_err(SetupError::Map)?;
+        let mars = crate::layer::generate_mars(setup.seed, setup.players);
 
         let tiles = map.len();
+        let mars_tiles = mars.as_ref().map_or(0, LunarMap::len);
         let players = map
             .starts()
             .iter()
@@ -253,9 +321,14 @@ impl GameState {
                     in_shortage: false,
                     shade: 0,
                     mars_arrival: None,
-                    mars_streak: 0,
-                    mars_foothold: None,
+                    mars_life_stock: Stock::ZERO,
+                    mars_last_net: Stock::ZERO,
+                    mars_in_shortage: false,
+                    mars_supply_due: Vec::new(),
+                    last_mars_supply_turn: None,
+                    mars_goals: MarsGoalProgress::default(),
                     explored: vec![false; tiles],
+                    mars_explored: vec![false; mars_tiles],
                 }
             })
             .collect();
@@ -275,8 +348,11 @@ impl GameState {
             })
             .collect();
 
+        let effective_kit = setup.effective_kit();
         let mut state = GameState {
             turn: 1,
+            victory_mode: setup.victory_mode,
+            kit: effective_kit,
             players,
             structures,
             satellites: BTreeMap::new(),
@@ -285,19 +361,29 @@ impl GameState {
             climate_level: 0,
             climate_penalty: 0,
             pioneers: Vec::new(),
+            mars_winners: Vec::new(),
             relations: BTreeMap::new(),
             proposals: Vec::new(),
-            mars: crate::layer::generate_mars(setup.seed, setup.players),
+            mars,
             mars_colonies: BTreeMap::new(),
             mars_structures: BTreeMap::new(),
+            mars_dust_level: DustLevel::Clear,
+            mars_dust_turns_left: 0,
+            mars_dust_cooldown: 0,
+            mars_active_turns: 0,
+            mars_atmosphere: 0,
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
         };
-        state.update_vision();
+        if let Some(kit) = effective_kit {
+            apply_kit(&mut state, kit);
+        } else {
+            state.update_vision();
+        }
         Ok(state)
     }
 
-    /// Marks every hex within vision of an own structure as explored.
+    /// Marks every hex within vision of an own/allied structure (or Mars colony) as explored.
     pub(crate) fn update_vision(&mut self) {
         let radius = rules::VISION_RADIUS;
         for pi in 0..self.players.len() {
@@ -311,9 +397,33 @@ impl GameState {
                 .flat_map(|s| s.coord.spiral(radius))
                 .filter_map(|c| self.map.index_of(c))
                 .collect();
+            let mars_seen: Vec<usize> = self
+                .mars
+                .as_ref()
+                .map(|mars_map| {
+                    self.mars_colonies
+                        .iter()
+                        .filter(|(p, _)| **p == owner || self.shares_vision(owner, **p))
+                        .map(|(_, c)| *c)
+                        .chain(
+                            self.mars_structures
+                                .values()
+                                .filter(|s| s.owner == owner || self.shares_vision(owner, s.owner))
+                                .map(|s| s.coord),
+                        )
+                        .flat_map(|c| c.spiral(radius))
+                        .filter_map(|c| mars_map.index_of(c))
+                        .collect()
+                })
+                .unwrap_or_default();
             if let Some(p) = self.players.get_mut(pi) {
                 for i in seen {
                     if let Some(slot) = p.explored.get_mut(i) {
+                        *slot = true;
+                    }
+                }
+                for i in mars_seen {
+                    if let Some(slot) = p.mars_explored.get_mut(i) {
                         *slot = true;
                     }
                 }
@@ -324,6 +434,16 @@ impl GameState {
     /// Current turn number (starts at 1).
     pub fn turn(&self) -> u32 {
         self.turn
+    }
+
+    /// Victory mode.
+    pub fn victory_mode(&self) -> VictoryMode {
+        self.victory_mode
+    }
+
+    /// Applied scenario kit, if any.
+    pub fn kit(&self) -> Option<ScenarioKit> {
+        self.kit
     }
 
     /// Players in id order.
@@ -390,12 +510,17 @@ impl GameState {
         &self.pioneers
     }
 
+    /// Players on the winning team of the Mars campaign.
+    pub fn mars_winners(&self) -> &[PlayerId] {
+        &self.mars_winners
+    }
+
     /// The lunar map.
     pub fn map(&self) -> &LunarMap {
         &self.map
     }
 
-    /// The Mars surface (stub layer), if one could be generated for this game.
+    /// The Mars surface, if one could be generated for this game.
     pub fn mars(&self) -> Option<&LunarMap> {
         self.mars.as_ref()
     }
@@ -410,11 +535,28 @@ impl GameState {
         &self.mars_colonies
     }
 
+    /// Current Mars dust storm intensity.
+    pub fn mars_dust_level(&self) -> DustLevel {
+        self.mars_dust_level
+    }
+
+    /// Remaining turns of the current Mars dust storm (0 when clear).
+    pub fn mars_dust_turns_left(&self) -> u8 {
+        self.mars_dust_turns_left
+    }
+
+    /// Global Mars terraforming atmosphere progress.
+    pub fn mars_atmosphere(&self) -> i64 {
+        self.mars_atmosphere
+    }
+
     /// Hash of the whole state, including rules version and PRNG position.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv1a64::new();
         h.write_u32(rules::RULES_VERSION);
         h.write_u32(self.turn);
+        h.write_u8(self.victory_mode.code());
+        h.write_u8(self.kit.map_or(255, ScenarioKit::code));
         h.write_u64(self.map.state_hash());
         self.rng.hash_into(&mut h);
         h.write_i64(self.anomaly);
@@ -436,9 +578,18 @@ impl GameState {
             h.write_u8(u8::from(p.in_shortage));
             h.write_i64(p.shade);
             h.write_u32(p.mars_arrival.unwrap_or(0));
-            h.write_u8(p.mars_streak);
-            h.write_u32(p.mars_foothold.unwrap_or(0));
+            p.mars_life_stock.hash_into(&mut h);
+            p.mars_last_net.hash_into(&mut h);
+            h.write_u8(u8::from(p.mars_in_shortage));
+            for d in &p.mars_supply_due {
+                h.write_u32(*d);
+            }
+            h.write_u32(p.last_mars_supply_turn.unwrap_or(0));
+            p.mars_goals.hash_into(&mut h);
             for e in &p.explored {
+                h.write_u8(u8::from(*e));
+            }
+            for e in &p.mars_explored {
                 h.write_u8(u8::from(*e));
             }
         }
@@ -458,6 +609,9 @@ impl GameState {
         for p in &self.pioneers {
             h.write_u8(p.0);
         }
+        for p in &self.mars_winners {
+            h.write_u8(p.0);
+        }
         h.write_u64(self.mars.as_ref().map_or(0, LunarMap::state_hash));
         for (p, c) in &self.mars_colonies {
             h.write_u8(p.0);
@@ -469,6 +623,11 @@ impl GameState {
             h.write_u8(s.build_left);
             s.coord.hash_into(&mut h);
         }
+        h.write_u8(self.mars_dust_level.code());
+        h.write_u8(self.mars_dust_turns_left);
+        h.write_u8(self.mars_dust_cooldown);
+        h.write_u32(self.mars_active_turns);
+        h.write_i64(self.mars_atmosphere);
         for ((a, b), r) in &self.relations {
             h.write_u8(a.0);
             h.write_u8(b.0);

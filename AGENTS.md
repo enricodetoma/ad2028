@@ -15,13 +15,13 @@ Read this file before making changes. Keep it up to date when decisions change.
 **Where we are (2026-11-29):** Stages 1–3 are implemented and Stages 4–5 partly (see §7 and the *Status* block at the top of each `docs/stage-N-plan.md` for exactly what
 is done, partial and not done). A human can play the whole Phase 1 loop against AI opponents in the browser, or online with friends (host a room, share the invite link,
 simultaneous turns, reconnection, turn timers, diplomacy and teams in the engine). The site is deployed by the CI `deploy` job on every push to `main`
-([`docs/deploy.md`](docs/deploy.md)); the relay deploys from CI too and **was deployed on 2026-11-29** after PR #6 merged (`relay.ad2028.com/api/health` answers `ok`); a full online game against the real relay has **not** been played or verified. Art includes original vector icons, procedural shapes and a prototype lunar texture atlas. **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; a Mars-specific surface pass (`martianize`) but no dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
+([`docs/deploy.md`](docs/deploy.md)); the relay deploys from CI too and **was deployed on 2026-11-29** after PR #6 merged (`relay.ad2028.com/api/health` answers `ok`); a full online game against the real relay has **not** been played or verified. Art includes original vector icons, procedural shapes and a prototype lunar texture atlas. **Full Phase 2 (Mars) is implemented** (`RULES_VERSION` = 10, `PROTOCOL_VERSION` = 2): standalone Mars scenario + full Moon → Mars campaigns, dedicated Mars mapgen with `Geothermal` vents, Mars fog of war, deterministic dust storms, atmosphere terraforming, isolated Mars life support with `SendMarsSupply` pods, `Reactor` lunar He-3 sink, `MarsOrbit` satellites, 3 Mars victory goals, Mars AI, UI + procedural Mars visuals, `en`/`it` copy, Mars tutorial lesson, and tuned sim baseline ([`docs/balance/mars.md`](docs/balance/mars.md), [`docs/balance/mars-baseline.json`](docs/balance/mars-baseline.json)). Human playtesting on the Mars loop and Playwright online E2E specs for Mars are still pending ([`docs/mars-plan.md`](docs/mars-plan.md)).
 Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 113 core + 7 ai + 5 sim + 17 wasm Rust tests, 88 web tests, 19 relay unit tests (+5 integration) and 31 e2e tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 114 core + 8 ai + 6 sim + 17 wasm Rust tests, 115 web tests, 19 relay unit tests (+5 integration) and 31 e2e tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
@@ -49,7 +49,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `superpowers`, `mapgen` (`RULES_VERSION` = 9) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 10) |
 | `tests.rs` | rule tests and the golden scripted game |
 
 **Other code:**
@@ -58,7 +58,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 |------|---------------|
 | `crates/ai/src/lib.rs`, `selfplay.rs` | `decide(&PlayerView, &AiParams)`; `play_game` self-play with statistics (used by tests and the sim) |
 | `crates/sim/src/` | `run_batch`/`summarize` (deterministic for any `--jobs`) and the `sim` CLI (text/json/csv) |
-| `crates/wasm/src/game.rs` | `GameHandle`: JSON messages tagged by `type` (`protocol_version` 1), AI seats, saves, `valid_sites`, `rules()`; logic is native-testable, wasm-bindgen wrappers are thin |
+| `crates/wasm/src/game.rs` | `GameHandle`: JSON messages tagged by `type` (`protocol_version` 2), AI seats, saves, `valid_sites`, `rules()`; logic is native-testable, wasm-bindgen wrappers are thin |
 | `crates/wasm/src/lib.rs` | the older `MapView` map-preview API and `code_table()` |
 | `web/src/protocol.ts` | wire types mirroring the JSON (reused by the relay in Stage 3) |
 | `web/src/core.ts`, `core-game.ts` | the only modules that touch the WASM glue (`Engine`, `EngineError`) |
@@ -76,7 +76,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `tests/e2e/` | Playwright specs against the production build |
 | `web/src/net-protocol.ts`, `host-coordinator.ts`, `net-session.ts`, `relay-client.ts`, `online.ts`, `cloud-save.ts` | online play: game messages, the host's turn coordinator (orders, timers, AI takeover, per-seat views), `HostSession`/`GuestSession`, WebSocket link with reconnection, lobby UI flows, encrypted cloud saves |
 | `server/src/` | `protocol.ts` (relay envelope), `room.ts` (`RoomCore`: pure room logic, tested without a runtime), `room-do.ts`/`limiter-do.ts`/`index.ts` (Cloudflare adapters), integration tests against `wrangler dev` |
-| `docs/adr/`, `docs/balance/`, `docs/ops/` | ADRs 0001–0003, balance notes and baseline, soak results and runbook |
+| `docs/adr/`, `docs/balance/`, `docs/ops/` | ADRs 0001–0006, Phase 1 and Mars balance notes/baselines (`baseline.json`, `mars-baseline.json`), soak results and runbook |
 | `docs/protocol.md`, `architecture.md`, `translating.md`, `extending.md`, `performance.md`, `phase-2-design.md` | reference documents |
 
 **Things a new session must know (caveats, not bugs we hid):**
@@ -225,12 +225,15 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 /locales/en.json, it.json          ✅ [1.5] en is the source of truth
 /web/                              ✅ [1.4] TypeScript client (Vite); wrangler.jsonc + public/_headers = production hosting config [1.6]
 /web/src/assets/lunar-terrain.webp  ✅ [4.9] prototype lunar terrain texture atlas
-/web/src/assets/building-materials.webp ✅ [4.9] material atlas for the three prototype building models
+/web/src/assets/building-materials.webp ✅ [4.9] shared surface building material atlas
+/web/src/assets/mars-terrain.webp   ✅ [P2.12] Mars terrain texture atlas
+/web/src/assets/mars-globe.webp     ✅ [P2.13] Mars globe texture for the orbital view
 /server/                           ✅ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler), pure `RoomCore` + adapters + tests
 /tests/e2e/                        ✅ [2.13] Playwright specs against the production build
 /docs/
   stage-2-plan.md                  ✅ concrete Stage 2 steps, acceptance criteria, open questions
   stage-3-plan.md … stage-5-plan.md ✅ same for multiplayer, polish & balance, open source launch & Mars bridge
+  mars-plan.md                     ✅ detailed Phase 2 / Mars scenario development plan (`P2.1`–`P2.16`)
   deploy.md                        ✅ how ad2028.com and the relay are deployed, secrets, manual deploy
   adr/                             ✅ architecture decision records (0001 replay-based saves)
   balance/                         ✅ [2.11] tuning notes and sim summaries (`stage-2.md`)
@@ -478,6 +481,29 @@ Open: T.7–T.9 (starting kits for lessons that need a mid-game state, and the l
 | T.13 | Clarity playtests with real people, en and it | T.8, T.12 |
 | T.14 | Text style guide and an automated check of quoted UI labels (done) | T.5 |
 
+### Mars scenario track (detail: [`docs/mars-plan.md`](docs/mars-plan.md))
+
+Status: `P2.1`–`P2.15` implemented and verified against Rust, WASM, Web unit/lesson tests, and `ad2028-sim` matrices ([`docs/balance/mars.md`](docs/balance/mars.md)); `P2.16` manual playthrough + Mars Playwright E2E specs remain open.
+
+| Step | Deliverable | Needs |
+|---|---|---|
+| P2.1 | ADRs 0004–0006, unlock catch-up launches, Mars demolish | — |
+| P2.2 | Dedicated Mars surface generator & Martian deposits | P2.1 |
+| P2.3 | Mars fog of war (`mars_explored`, filtered `MarsView` & events) | P2.2 |
+| P2.4 | Mars climate (deterministic dust storms & atmosphere meter) | P2.2 |
+| P2.5 | Per-layer building availability, Mars buildings, He-3 sink, local life support | P2.1, P2.4 |
+| P2.6 | Phase 2 goals (3), Pioneer & superpower perks, campaign victory mode | P2.4, P2.5 |
+| P2.7 | Interplanetary supply orders, Mars orbit node, Phase 1↔2 interaction | P2.5, P2.6 |
+| P2.8 | Scenario starting kits (`T.7`) & standalone Mars Scenario | P2.1, P2.6 |
+| P2.9 | Phase 2 AI (`PlayerView`-only, exploration, storms, 3 goals) | P2.3, P2.7, P2.8 |
+| P2.10 | Sim CLI Phase 2 mode, metrics & Mars balance pass | P2.9 |
+| P2.11 | `RULES_VERSION` & `protocol_version` bump, saves, WASM `rules()`, TS protocol | P2.7, P2.8 |
+| P2.12 | Mars palette, terrain atlas, 3D building models, dust overlay | P2.11 |
+| P2.13 | Mars HUD, dust/atmosphere & goals panels, Three.js Mars/transit view | P2.11, P2.12 |
+| P2.14 | Complete `en`/`it` locales, Mars Web Audio cues, WCAG 2.2 AA pass | P2.13 |
+| P2.15 | Mars tutorial lesson (`T.8`) & Playwright E2E specs (single + online) | P2.8, P2.14 |
+| P2.16 | Phase 2 acceptance, manual playthrough & docs update | all |
+
 ## 8. Decisions log
 
 Record decisions here (or link an ADR). Add the date.
@@ -509,6 +535,7 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Relay: a separate Worker (`relay.ad2028.com`) with one Durable Object per room, WebSocket Hibernation, tokens stored as SHA-256 hashes, cloud saves encrypted by the host. No accounts, no public room list, no text chat, no end-to-end payload encryption, no host migration (a returning host resumes from its autosave or the cloud save). |
 | 2026-11-29 | Versioning and compatibility: ADR 0003. Open question 'contribution workflow after going public' (PRs from forks, maintainer pushes to `main`) is *proposed* in `CONTRIBUTING.md` and not yet an owner decision. |
 | 2026-11-29 | Tutorial: a first-class track with its own goals (`docs/tutorial-plan.md`). Lessons teach what, why and how; numbers come from the engine's rules, never typed into texts; a step is done when the game state says so; every lesson must be finishable by `lessons.test.ts`. Lessons that need a mid-game state wait for scenario starting kits (T.7, an ADR). |
+| 2026-11-29 | Mars Phase 2 decisions (ADRs 0004–0006, `docs/mars-plan.md` §5): hybrid economy (shared strategic `Stock` + isolated Mars life support with `SendMarsSupply`), `Reactor` as the lunar `Helium3` sink on Mars, `OrbitalNode::MarsOrbit` with `OrbitalMirror`/`MarsComms`, catch-up Mars launches unlocked alongside concrete Pioneer discounts/head start, 3 Mars goals deciding campaign victory (`VictoryMode::{FullCampaign, Phase1Only, MarsScenario}`), and `ScenarioKit` enabling standalone Mars matches and Mars tutorials. |
 | _open_ | Stage 2 design questions (serialization, turn length, shade quota, goal-3 hold time, vision, climate randomness): see `docs/stage-2-plan.md` table. |
 | _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
 | _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |

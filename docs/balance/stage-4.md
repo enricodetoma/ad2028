@@ -71,3 +71,26 @@ which is a design decision for the owner, not a number to nudge. The experiment 
 Smaller maps make every case worse (more crowding, yet earlier finishes); larger maps help eight players up to about radius 30 and then flatten at roughly 55 %.
 A bigger map alone cannot reach 95 % at eight players. What remains to try is a lever that scales with the number of players (for example per-seat costs or slot scarcity) combined
 with a larger default radius for large tables; both change the rules and need an owner decision and a new baseline.
+
+## Early-game friendliness pass (`RULES_VERSION` 9, 2026-11-29)
+
+Goal: make the opening gentler for a human player without breaking mid/late-game pacing.
+
+Changes:
+- **Start accessibility (`crates/core/src/data/mapgen.rs`):** `START_ICE_RADIUS` 4 → 3 and `START_MINERALS_RADIUS` 5 → 3 (matching `BUILD_MAX_RANGE = 3`). Golden hash `GOLDEN_MAP_2028_4P` updated to `9_264_584_364_685_894_764`.
+- **Early economy & late-milestone offset (`crates/core/src/data/rules.rs`, `buildings.rs`):** starting `Minerals` 200 → 240, `IceMiner` Water output 6 → 8 (so one of each life-support building yields positive net Water `+1/turn`), `MassDriver` cost 420/560 → 480/600, `Shipyard` cost 350/420 → 400/460.
+- **Climate grace (`crates/core/src/data/climate.rs`):** `THRESHOLDS` `[600, 1500, 3000]` → `[700, 1600, 3100]` (with no shade, disaster levels arrive at turns 43 / 71 / 103). Golden hash `GOLDEN_SCRIPTED_GAME` updated to `15_722_497_380_145_160_739`.
+- **AI `easy` & client UX (`crates/ai/src/lib.rs`, `web/`):** added `AiParams::opening_delay` (10 turns for `easy`, 0 for `normal`/`hard`), tuned `easy` (`idle_permille` 250, `mine_bonus` -1, `emergency_cargo` true, `shade_lookahead` 6), defaulted single-player new games to `easy`, added Turn-1 projected net balance (`projectedNet`) in the Colony panel, and updated the `lifesupport` tutorial to require 1 Ice Miner.
+
+Sim matrix (`--games 50 --players 2,4 --difficulty easy,normal,hard --seed 2028 --jobs auto`):
+
+| Players / Difficulty | Finished seats | Finish turn min / p50 / p90 | First finisher p50 | Climate level 0/1/2/3 games |
+| -------------------- | -------------- | --------------------------- | ------------------ | --------------------------- |
+| 2 / `easy`           | 100 %          | 128 / 184 / 194             | 173                | 0 / 0 / 49 / 1              |
+| 4 / `easy`           | 100 %          | 112 / 161 / 172             | 147                | 0 / 32 / 18 / 0             |
+| 2 / `normal`         | 99 %           | 105 / 144 / 156             | 134                | 0 / 45 / 5 / 0              |
+| 4 / `normal`         | 100 %          | 84 / 122 / 148              | 107                | 0 / 50 / 0 / 0              |
+| 2 / `hard`           | 99 %           | 82 / 94 / 144               | 91                 | 23 / 26 / 1 / 0             |
+| 4 / `hard`           | 92 %           | 70 / 80 / 110               | 75                 | 46 / 4 / 0 / 0              |
+
+Refreshed `docs/balance/baseline.json` (300 games, 4 players, `--seed 7000`, `normal`): 98.5 % seats finished, `finish_p50` 122, `finish_p90` 132, pioneer share per superpower 23 / 30 / 20 / 28 %, `anomaly_peak_mean` 928, 0 shortages, `--check` passes.

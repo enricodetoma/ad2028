@@ -67,8 +67,8 @@ pub const fn cost(kind: K) -> Stock {
         K::He3Extractor => Stock::ZERO.with(R::Minerals, 70).with(R::Credits, 60),
         K::Factory => Stock::ZERO.with(R::Minerals, 100).with(R::Credits, 80),
         K::Launchpad => Stock::ZERO.with(R::Minerals, 80).with(R::Credits, 100),
-        K::MassDriver => Stock::ZERO.with(R::Minerals, 420).with(R::Credits, 560),
-        K::Shipyard => Stock::ZERO.with(R::Minerals, 350).with(R::Credits, 420),
+        K::MassDriver => Stock::ZERO.with(R::Minerals, 480).with(R::Credits, 600),
+        K::Shipyard => Stock::ZERO.with(R::Minerals, 400).with(R::Credits, 460),
     }
 }
 
@@ -93,7 +93,7 @@ pub const fn output(kind: K) -> Stock {
             .with(R::Energy, 10),
         K::Outpost => Stock::ZERO.with(R::Minerals, 3),
         K::SolarArray => Stock::ZERO.with(R::Energy, 10),
-        K::IceMiner => Stock::ZERO.with(R::Water, 6),
+        K::IceMiner => Stock::ZERO.with(R::Water, 8),
         K::Electrolyzer => Stock::ZERO.with(R::Oxygen, 6).with(R::Propellant, 2),
         K::Greenhouse => Stock::ZERO.with(R::Food, 6),
         K::RegolithMine => Stock::ZERO.with(R::Minerals, 6),

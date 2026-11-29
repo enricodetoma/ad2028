@@ -565,5 +565,5 @@ mod tests {
         assert_eq!(gen(2028, 4).state_hash(), GOLDEN_MAP_2028_4P);
     }
 
-    const GOLDEN_MAP_2028_4P: u64 = 16_293_618_562_200_897_078;
+    const GOLDEN_MAP_2028_4P: u64 = 9_264_584_364_685_894_764;
 }

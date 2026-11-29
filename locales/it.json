@@ -347,7 +347,7 @@
   "tutorial.cargo.title": "Cargo dalla Terra",
   "tutorial.orbit.title": "Il tuo primo lancio",
   "tutorial.lifesupport.solar": "Prima l'energia: costruisci un pannello solare. Gli esagoni in luce eterna rendono il doppio.",
-  "tutorial.lifesupport.ice": "L'acqua viene dal ghiaccio sul fondo dei crateri. Costruisci due estrattori di ghiaccio. Se il ghiaccio è fuori portata, costruisci prima un avamposto per allungare il raggio.",
+  "tutorial.lifesupport.ice": "L'acqua viene dal ghiaccio sul fondo dei crateri. Costruisci un estrattore di ghiaccio. Se il ghiaccio è fuori portata, costruisci prima un avamposto per allungare il raggio.",
   "tutorial.lifesupport.air": "L'ossigeno si ricava dall'acqua: costruisci un elettrolizzatore.",
   "tutorial.lifesupport.food": "Costruisci una serra per il cibo.",
   "tutorial.lifesupport.balance": "Premi {ui_end_turn} finché energia, acqua, ossigeno e cibo sono tutti positivi per turno nel pannello {ui_colony}.",

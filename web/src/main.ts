@@ -32,7 +32,7 @@ import { clampSettings, loadSettings, saveSettings } from './settings';
 import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
 
 const U64_MAX = 2n ** 64n - 1n;
-const DEFAULTS = { seed: '2028', opponents: 3, radius: 24, difficulty: 'normal' as SeatConfig };
+const DEFAULTS = { seed: '2028', opponents: 3, radius: 24, difficulty: 'easy' as SeatConfig };
 const LANG_STORAGE_KEY = 'ad2028.lang';
 
 function storedLocale(): Locale | undefined {

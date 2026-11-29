@@ -91,10 +91,10 @@ pub const START_MIN_SEP_DIV: u32 = 3;
 /// See [`START_MIN_SEP_DIV`].
 pub const START_MIN_SEP_FLOOR: u32 = 6;
 /// A start site needs water ice within this many hexes...
-pub const START_ICE_RADIUS: u32 = 4;
+pub const START_ICE_RADIUS: u32 = 3;
 /// ...Helium-3 within this many...
 pub const START_HE3_RADIUS: u32 = 6;
 /// ...minerals within this many...
-pub const START_MINERALS_RADIUS: u32 = 5;
+pub const START_MINERALS_RADIUS: u32 = 3;
 /// ...and eternal light within this many.
 pub const START_LIGHT_RADIUS: u32 = 8;

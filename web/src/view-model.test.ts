@@ -13,6 +13,7 @@ import {
   nodeUsage,
   orderCost,
   overlayFromView,
+  projectedNet,
   zeroStock,
 } from './view-model';
 
@@ -125,5 +126,20 @@ describe('view model', () => {
       },
     };
     expect(marsMapFromView(withMars)?.radius).toBe(3);
+  });
+
+  it('projects Turn 1 net balance matching the resolved Turn 1 idle balance', async () => {
+    const s = await session();
+    const [v, rules] = [await s.view(), await s.rules()];
+    const proj = projectedNet(v, rules);
+    expect(proj.oxygen).toBe(-2);
+    expect(proj.water).toBe(-2);
+    expect(proj.food).toBe(-2);
+    expect(proj.energy).toBe(10);
+    expect(proj.credits).toBe(20);
+    expect(proj.minerals).toBe(4);
+    await s.endTurn([]);
+    const after = await s.view();
+    expect(proj).toEqual(after.own.last_net);
   });
 });

@@ -1226,7 +1226,7 @@ mod tests {
             .find(|b| b["kind"] == "mass_driver")
             .expect("md")
             .clone();
-        assert_eq!(md["cost"]["minerals"], 420);
+        assert_eq!(md["cost"]["minerals"], 480);
     }
 
     #[test]

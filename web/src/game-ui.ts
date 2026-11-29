@@ -45,6 +45,7 @@ import {
   orderCost,
   overlayFromView,
   ownStructures,
+  projectedNet,
 } from './view-model';
 import type { MapData } from './core';
 
@@ -593,8 +594,9 @@ export class GameScreen {
 
   private renderColony(v: PlayerViewMsg, rules: RulesMsg): void {
     const left = budgetAfter(v, rules, this.draft);
+    const netStock = v.turn === 1 ? projectedNet(v, rules) : v.own.last_net;
     const rows = RESOURCE_KEYS.map((k: ResourceKey) => {
-      const net = v.own.last_net[k];
+      const net = netStock[k];
       const deficit = (LIFE_SUPPORT_KEYS as readonly string[]).includes(k) && net < 0;
       return h(
         'tr',

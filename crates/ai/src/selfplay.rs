@@ -258,6 +258,7 @@ mod tests {
                     orders: decide(
                         &v,
                         &AiParams {
+                            opening_delay: 0,
                             idle_permille: 0,
                             ..params
                         },

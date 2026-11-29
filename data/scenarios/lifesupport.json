@@ -44,7 +44,7 @@
       "until": {
         "type": "building_count",
         "kind": "ice_miner",
-        "count": 2
+        "count": 1
       }
     },
     {

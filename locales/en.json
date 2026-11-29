@@ -347,7 +347,7 @@
   "tutorial.cargo.title": "Earth cargo",
   "tutorial.orbit.title": "Your first launch",
   "tutorial.lifesupport.solar": "Energy first: build a solar array. Hexes in eternal light give twice as much.",
-  "tutorial.lifesupport.ice": "Water comes from ice in crater floors. Build two ice miners. If the ice is out of range, build an outpost first to extend your reach.",
+  "tutorial.lifesupport.ice": "Water comes from ice in crater floors. Build an ice miner. If the ice is out of range, build an outpost first to extend your reach.",
   "tutorial.lifesupport.air": "Oxygen is made from water: build an electrolyzer.",
   "tutorial.lifesupport.food": "Build a greenhouse for food.",
   "tutorial.lifesupport.balance": "Press {ui_end_turn} until energy, water, oxygen and food are all positive per turn in the {ui_colony} panel.",

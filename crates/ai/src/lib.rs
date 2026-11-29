@@ -38,6 +38,8 @@ use ad2028_core::{
 pub struct AiParams {
     /// Mixed into the per-turn PRNG.
     pub seed: u64,
+    /// Turns at the start of the game during which the AI submits no orders.
+    pub opening_delay: u32,
     /// Chance (permille) to do nothing on a turn.
     pub idle_permille: u32,
     /// Maximum construction orders per turn.
@@ -59,11 +61,12 @@ impl AiParams {
     pub const fn easy(seed: u64) -> AiParams {
         AiParams {
             seed,
-            idle_permille: 300,
+            opening_delay: 10,
+            idle_permille: 250,
             max_builds: 1,
             shade_margin: 0,
-            emergency_cargo: false,
-            shade_lookahead: 0,
+            emergency_cargo: true,
+            shade_lookahead: 6,
             mine_bonus: -1,
             accepts_treaties: false,
         }
@@ -73,6 +76,7 @@ impl AiParams {
     pub const fn normal(seed: u64) -> AiParams {
         AiParams {
             seed,
+            opening_delay: 0,
             idle_permille: 50,
             max_builds: 2,
             shade_margin: 1,
@@ -87,6 +91,7 @@ impl AiParams {
     pub const fn hard(seed: u64) -> AiParams {
         AiParams {
             seed,
+            opening_delay: 0,
             idle_permille: 0,
             max_builds: 3,
             shade_margin: 2,
@@ -342,6 +347,9 @@ fn producer_for(resource: R) -> K {
 
 /// Decides one turn of orders for the viewer of `view`.
 pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
+    if view.turn <= params.opening_delay {
+        return Vec::new();
+    }
     let mut rng = Pcg32::new(
         params.seed ^ (u64::from(view.turn) << 8) ^ u64::from(view.viewer.0),
         0x4149,

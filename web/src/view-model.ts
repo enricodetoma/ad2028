@@ -2,8 +2,7 @@
  * Pure helpers that turn engine messages into what the UI draws and shows. No DOM, no WASM:
  * everything here is unit-tested against the real engine through the loopback transport.
  */
-import type { DepositKind, Light, MapData, Terrain, Tile } from './core';
-import { indexOf } from './core';
+import { Light, indexOf, type DepositKind, type MapData, type Terrain, type Tile } from './core';
 import {
   RESOURCE_KEYS,
   type BuildingKey,
@@ -273,4 +272,46 @@ export function overlayFromView(v: PlayerViewMsg, map: MapData, draft: DraftView
 /** Net balance per turn of a resource and whether it is a life-support deficit. */
 export function netOf(v: PlayerViewMsg, key: ResourceKey): number {
   return v.own.last_net[key];
+}
+
+/**
+ * Expected per-turn net balance from currently operational structures and satellites.
+ * Used on Turn 1 before the first turn has resolved so initial upkeep deficits are visible.
+ */
+export function projectedNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
+  let net = zeroStock();
+  const byKind = new Map(rules.buildings.map((b) => [b.kind, b]));
+  const layers = [
+    { radius: v.radius, tiles: v.tiles, structures: v.structures },
+    ...(v.mars
+      ? [{ radius: v.mars.radius, tiles: v.mars.tiles, structures: v.mars.structures }]
+      : []),
+  ];
+  for (const layer of layers) {
+    for (const s of layer.structures) {
+      if (s.owner !== v.viewer || s.build_left !== 0) continue;
+      const rule = byKind.get(s.kind);
+      if (!rule) continue;
+      let out = rule.output;
+      if (s.kind === 'solar_array') {
+        const idx = indexOf(layer.radius, s.q, s.r);
+        const light = idx >= 0 ? layer.tiles[idx * 5 + 1] : 0;
+        const tilePermille = light === Light.EternalLight ? 2000 : 1000;
+        out = scale(out, Math.trunc((tilePermille * v.own.perks.solar_permille) / 1000));
+      }
+      net = add(net, out);
+      net = sub(net, rule.upkeep);
+    }
+  }
+  const satByKind = new Map(rules.satellites.map((s) => [s.kind, s]));
+  for (const sat of v.satellites) {
+    if (sat.owner !== v.viewer || sat.arrival_turn > v.turn) continue;
+    const satRule = satByKind.get(sat.kind);
+    if (satRule) net = sub(net, satRule.upkeep);
+  }
+  if (net.credits > 0) {
+    const penalty = Math.max(0, Math.min(1000, v.climate.penalty_permille));
+    net = { ...net, credits: Math.trunc((net.credits * (1000 - penalty)) / 1000) };
+  }
+  return net;
 }

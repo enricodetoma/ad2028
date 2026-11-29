@@ -5,7 +5,7 @@ pub const ANOMALY_START: i64 = 100;
 /// The anomaly never exceeds this.
 pub const ANOMALY_MAX: i64 = 6000;
 /// Anomaly values at which disaster levels 1, 2, 3 begin.
-pub const THRESHOLDS: [i64; 3] = [600, 1500, 3000];
+pub const THRESHOLDS: [i64; 3] = [700, 1600, 3100];
 /// Credits income reduction (permille) per disaster level.
 pub const PENALTY_PER_LEVEL: i64 = 150;
 /// Extra reduction range (permille, exclusive upper bound) drawn once when a level is crossed.

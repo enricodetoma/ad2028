@@ -341,13 +341,10 @@ fn budget_is_spent_in_command_order() {
         .iter()
         .filter(|e| matches!(e, Event::ConstructionStarted { .. }))
         .count();
-    assert_eq!(started, 5, "200 minerals / 40 each");
+    assert_eq!(started, 6, "240 minerals / 40 each");
     let r = rejects(&events);
-    assert!(
-        r.contains(&(5, RejectReason::CannotAfford))
-            && r.contains(&(6, RejectReason::CannotAfford))
-    );
-    for t in &targets[..5] {
+    assert!(r.contains(&(6, RejectReason::CannotAfford)));
+    for t in &targets[..6] {
         assert!(g.structures().contains_key(t));
     }
 }
@@ -1363,7 +1360,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 16_278_529_435_694_849_974;
+const GOLDEN_SCRIPTED_GAME: u64 = 15_722_497_380_145_160_739;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 

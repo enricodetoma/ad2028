@@ -4,7 +4,7 @@
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 8;
+pub const RULES_VERSION: u32 = 9;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -19,7 +19,7 @@ pub const STARTING_STOCK: Stock = Stock::ZERO
     .with(ResourceKind::Food, 100)
     .with(ResourceKind::Energy, 100)
     .with(ResourceKind::Credits, 500)
-    .with(ResourceKind::Minerals, 200)
+    .with(ResourceKind::Minerals, 240)
     .with(ResourceKind::Propellant, 50);
 
 /// A structure must be within this many hexes of a structure the player already owns.

@@ -155,6 +155,43 @@ mod tests {
     }
 
     #[test]
+    fn a_lone_ai_reaches_mars_and_establishes_a_foothold() {
+        for seed in [2028u64, 7] {
+            let mut game = Game::new(GameSetup::standard(seed, 1)).expect("game");
+            let par = AiParams::normal(seed);
+            let (mut arrived, mut foothold) = (None, None);
+            for turn in 0..260u32 {
+                let Some(view) = PlayerView::of(game.state(), PlayerId(0)) else {
+                    break;
+                };
+                let subs = [Submission {
+                    player: PlayerId(0),
+                    orders: decide(&view, &par),
+                }];
+                let report = game.resolve(&subs).expect("resolve");
+                for e in &report.events {
+                    match e {
+                        Event::MarsArrived { .. } => arrived = arrived.or(Some(turn)),
+                        Event::MarsFootholdEstablished { .. } => foothold = foothold.or(Some(turn)),
+                        _ => {}
+                    }
+                }
+                if foothold.is_some() {
+                    break;
+                }
+            }
+            assert!(
+                arrived.is_some(),
+                "seed {seed}: the colony ship never arrived"
+            );
+            assert!(
+                foothold.is_some(),
+                "seed {seed}: no foothold (arrived {arrived:?})"
+            );
+        }
+    }
+
+    #[test]
     fn ai_rarely_submits_invalid_orders() {
         let setup = GameSetup::standard(5, 4);
         let o = play_game(&setup, &[AiParams::normal(5)], 250).expect("game");

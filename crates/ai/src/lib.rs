@@ -28,8 +28,9 @@ use ad2028_core::data::buildings;
 use ad2028_core::data::climate as climate_tables;
 use ad2028_core::data::orbit::{self, OrbitalNode, SatelliteKind};
 use ad2028_core::data::rules;
+use ad2028_core::goals::PlayerPhase;
 use ad2028_core::{
-    HexCoord, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock, StructureKind as K,
+    HexCoord, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock, StructureKind as K, Tile,
 };
 
 /// Tunables of the AI. They change decision quality only, never rules, costs or vision.
@@ -352,6 +353,7 @@ pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
 
     diplomacy(&mut plan, params);
     emergency_cargo(&mut plan, params);
+    mars(&mut plan, params);
     launches(&mut plan, params);
     builds(&mut plan, params);
     plan.orders
@@ -465,6 +467,108 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
             SatelliteKind::ShipyardModule => modules += 1,
             _ => shades += 1,
         }
+    }
+}
+
+/// Mars kinds in the order the AI wants them: the three foothold buildings, then growth.
+const MARS_BUILD_ORDER: &[(K, usize)] = &[
+    (K::SolarArray, 1),
+    (K::IceMiner, 1),
+    (K::Greenhouse, 1),
+    (K::SolarArray, 2),
+    (K::Habitat, 1),
+];
+
+/// Phase 2: once a pioneer, send the colony ship; once the colony exists, build the foothold.
+fn mars(plan: &mut Plan<'_>, params: &AiParams) {
+    let view = plan.view;
+    let me = view.viewer;
+    if view.own.phase == PlayerPhase::Phase1Complete
+        && view.pioneers.contains(&me)
+        && plan.operational(K::Shipyard) > 0
+        && plan.affordable(&rules::MARS_SHIP_COST)
+    {
+        plan.spend(&rules::MARS_SHIP_COST);
+        plan.orders.push(Order::LaunchColonyShip);
+        return;
+    }
+    let Some(mars) = view.mars.as_ref() else {
+        return;
+    };
+    let Some(colony) = mars
+        .colonies
+        .iter()
+        .find(|(p, _)| *p == me)
+        .map(|(_, c)| *c)
+    else {
+        return;
+    };
+    let rr = i32::try_from(mars.radius).unwrap_or(0);
+    // Tiles are row-major over the hex disc (same layout as `PlayerView::coords`).
+    let tile_at = |c: HexCoord| -> Option<&Tile> {
+        if c.r < -rr || c.r > rr {
+            return None;
+        }
+        let qmin = (-rr).max(-rr - c.r);
+        let qmax = rr.min(rr - c.r);
+        if c.q < qmin || c.q > qmax {
+            return None;
+        }
+        let mut index = 0usize;
+        for r in -rr..c.r {
+            let width = rr.min(rr - r) - (-rr).max(-rr - r) + 1;
+            index += usize::try_from(width).ok()?;
+        }
+        mars.tiles.get(index + usize::try_from(c.q - qmin).ok()?)
+    };
+    let mut taken: BTreeSet<HexCoord> = mars
+        .structures
+        .iter()
+        .map(|s| s.coord)
+        .chain(mars.colonies.iter().map(|(_, c)| *c))
+        .collect();
+    let own: Vec<(K, HexCoord)> = mars
+        .structures
+        .iter()
+        .filter(|s| s.owner == me)
+        .map(|s| (s.kind, s.coord))
+        .collect();
+    let mut placed = 0;
+    for (kind, target) in MARS_BUILD_ORDER {
+        if placed >= params.max_builds.min(2) {
+            return;
+        }
+        let have = own.iter().filter(|(k, _)| k == kind).count()
+            + plan
+                .orders
+                .iter()
+                .filter(|o| matches!(o, Order::BuildMars { kind: k, .. } if k == kind))
+                .count();
+        if have >= *target {
+            continue;
+        }
+        let cost = buildings::cost(*kind)
+            .scaled_permille(view.own.superpower.build_cost_permille())
+            .scaled_permille(rules::MARS_COST_PERMILLE);
+        if !plan.affordable(&cost) {
+            return;
+        }
+        let site = std::iter::once(colony)
+            .chain(own.iter().map(|(_, c)| *c))
+            .flat_map(|a| a.spiral(rules::BUILD_MAX_RANGE))
+            .filter(|h| !taken.contains(h))
+            .filter(|h| tile_at(*h).is_some_and(|t| buildings::allowed_on(*kind, t)))
+            .min_by_key(|h| (h.distance(colony), h.q, h.r));
+        let Some(site) = site else {
+            continue;
+        };
+        plan.spend(&cost);
+        taken.insert(site);
+        plan.orders.push(Order::BuildMars {
+            kind: *kind,
+            coord: site,
+        });
+        placed += 1;
     }
 }
 

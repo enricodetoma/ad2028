@@ -16,13 +16,13 @@ Read this file before making changes. Keep it up to date when decisions change.
 is done, partial and not done). A human can play the whole Phase 1 loop against AI opponents in the browser, or online with friends (host a room, share the invite link,
 simultaneous turns, reconnection, turn timers, diplomacy and teams in the engine). The site is deployed by the CI `deploy` job on every push to `main`
 ([`docs/deploy.md`](docs/deploy.md)); the relay is configured to deploy from CI too but **has never been deployed**, and nothing here has been verified against the real
-Cloudflare account. There is **no illustrated art** (original vector icons and procedural shapes; sound and music are synthesised) and **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; no Mars-specific generator, dust storms or AI use). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
+Cloudflare account. There is **no illustrated art** (original vector icons and procedural shapes; sound and music are synthesised) and **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; no Mars-specific generator, dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
 Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 112 core + 6 ai + 5 sim + 17 wasm Rust tests, 67 web tests, 19 relay unit tests (+5 integration) and 25 e2e tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 112 core + 7 ai + 5 sim + 17 wasm Rust tests, 67 web tests, 19 relay unit tests (+5 integration) and 25 e2e tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
@@ -101,7 +101,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
   the production CSP with the relay origin and a module worker, and play across real networks. There is a soak test (`docs/ops/soak.md`) with local numbers only.
 - **Online gaps:** (teams are assigned in the host's lobby; map pings reach teammates only, 1 per second) no manual save hand-off, the AI never proposes treaties or declares war, and
   `AGENTS.md` §4.3's "never replay previously sent orders" is honoured (a returning guest only gets a fresh view).
-- **Not implemented:** He-3 sink, illustrated art (the game draws original vector shapes and icons), Mars beyond the first slice (`Order::LaunchColonyShip` then `Order::BuildMars` on the Mars layer: colony at arrival, `MARS_BUILDABLE` kinds at ×1.5 cost and +1 build turn, the `MarsFootholdEstablished` goal; still missing: a Mars-specific generator, dust storms, Mars resources, AI that goes to Mars, Mars scenarios; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
+- **Not implemented:** He-3 sink, illustrated art (the game draws original vector shapes and icons), Mars beyond the first slice (`Order::LaunchColonyShip` then `Order::BuildMars` on the Mars layer: colony at arrival, `MARS_BUILDABLE` kinds at ×1.5 cost and +1 build turn, the `MarsFootholdEstablished` goal; still missing: a Mars-specific generator, dust storms, Mars resources, Mars scenarios, Mars balance; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). **Workflow (owner's rule, 2026-11-29): commit and push directly to `main`; no feature branches,
   no pull requests** (§10). If a cloud session's own instructions name a different branch, follow the session and tell the owner (this session worked on `ccr-ecc812c1-1bmv7z`).
 

@@ -377,6 +377,7 @@
   "settings.scale": "Dimensione dell'interfaccia",
   "settings.perspective": "Mappa in prospettiva (rilievo, con rotazione)",
   "settings.grid": "Mostra la griglia esagonale",
+  "settings.terrain_textures": "Texture del terreno lunare (sperimentali)",
   "help.rotate": "Ruota la vista della mappa di 60° (Q in senso antiorario, E in senso orario)",
   "map.rotate_left": "Ruota la mappa in senso antiorario",
   "map.rotate_right": "Ruota la mappa in senso orario",

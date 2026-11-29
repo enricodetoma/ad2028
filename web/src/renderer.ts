@@ -41,11 +41,12 @@ export interface Scene {
   map: MapData;
   hover: { q: number; r: number } | null;
   overlay?: Overlay;
+  terrainTextures?: boolean;
 }
 
 export interface MapRenderer {
-  /** Attaches the renderer's DOM element to `container` and returns it (the pointer event target). */
-  mount(container: HTMLElement): HTMLElement;
+  /** Attaches the pointer event target. The renderer requests a redraw when an asset loads. */
+  mount(container: HTMLElement, invalidate: () => void): HTMLElement;
   /** Viewport size in CSS pixels. */
   resize(width: number, height: number): void;
   setView(view: ViewState): void;

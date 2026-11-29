@@ -11,8 +11,11 @@
  * light has a bright inner outline, and deposits use distinct shapes.
  */
 import { DepositKind, Light, Terrain, indexOf, type MapData, type Tile } from './core';
+import terrainAtlasUrl from './assets/lunar-terrain.webp';
+import buildingAtlasUrl from './assets/building-materials.webp?no-inline';
 import { discBounds, hexToWorld, type Point } from './hexmath';
 import { shapeOf } from './building-shapes';
+import { BUILDING_SUN_HEIGHT, SILICON, buildingModel, type Face } from './building-models';
 import {
   EDGE_NEIGHBOURS,
   PERSPECTIVE_TILT,
@@ -20,7 +23,14 @@ import {
   relief as reliefOf,
   type Camera,
 } from './projection';
-import { SKIRT_DEPTH, SUN, elevationHeight, sideShade, slopeBrightness } from './relief';
+import {
+  MAX_HEIGHT,
+  SKIRT_DEPTH,
+  SUN,
+  elevationHeight,
+  sideShade,
+  slopeBrightness,
+} from './relief';
 import type { MapRenderer, Scene, StructureMark, ViewState } from './renderer';
 
 const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
@@ -46,6 +56,10 @@ export const PLAYER_COLORS = [
 const BACKGROUND = '#07090f';
 const UNKNOWN_FILL = '#0d1019';
 const MIN_SCALE_FOR_DETAIL = 9;
+// The atlas has three cells across, in Terrain code order. Sample inside each cell so that
+// a coordinate-based offset can vary the crop without bleeding into the neighbouring material.
+const ATLAS_CELL = 160;
+const ATLAS_SAMPLE = 120;
 
 type Rgb = [number, number, number];
 
@@ -102,14 +116,19 @@ export class CanvasMapRenderer implements MapRenderer {
   private grid = true;
   private prepared: Prepared | undefined;
   private proj = new Projection(this.view, 0, 0);
+  private terrainAtlas: HTMLImageElement | undefined;
+  private buildingAtlas: HTMLImageElement | undefined;
+  private readonly buildingShadows = new WeakMap<readonly Face[], Map<number, Path2D>>();
+  private invalidate: (() => void) | undefined;
 
-  mount(container: HTMLElement): HTMLElement {
+  mount(container: HTMLElement, invalidate: () => void): HTMLElement {
     const canvas = document.createElement('canvas');
     canvas.style.display = 'block';
     canvas.style.touchAction = 'none';
     container.appendChild(canvas);
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d') ?? undefined;
+    this.invalidate = invalidate;
     return canvas;
   }
 
@@ -261,6 +280,11 @@ export class CanvasMapRenderer implements MapRenderer {
 
     const margin = scale * 1.2;
     const detail = scale >= MIN_SCALE_FOR_DETAIL;
+    const textureStrength = Math.min(1, (scale - MIN_SCALE_FOR_DETAIL) / 9);
+    const atlas =
+      scene.terrainTextures && textureStrength > 0
+        ? (this.terrainAtlas ??= this.loadAtlas(terrainAtlasUrl))
+        : undefined;
     const inset = this.grid ? Math.max(0, scale * 0.04) : 0;
     const size = scale - inset;
 
@@ -271,6 +295,11 @@ export class CanvasMapRenderer implements MapRenderer {
       if (list) list.push(m);
       else structuresAt.set(i, [m]);
     }
+    const materials =
+      detail && structuresAt.size
+        ? (this.buildingAtlas ??= this.loadAtlas(buildingAtlasUrl))
+        : undefined;
+    const shadows = relief > 0 ? this.shadowsByHex(prep, structuresAt) : undefined;
 
     const markers: { i: number; sx: number; sy: number }[] = [];
     for (const i of order) {
@@ -315,6 +344,17 @@ export class CanvasMapRenderer implements MapRenderer {
         ctx.stroke();
       }
       if (!unknown) {
+        if (atlas?.naturalWidth) this.textureTop(ctx, atlas, tile, sx, sy, size, textureStrength);
+        for (const { path, origin, opacity } of shadows?.get(i) ?? []) {
+          const [x, y] = this.proj.toScreen(origin.x, origin.y, h);
+          ctx.save();
+          ctx.clip();
+          const right = this.proj.rotate(scale, 0);
+          ctx.transform(right.x, right.y * tilt, -right.y, right.x * tilt, x, y);
+          ctx.fillStyle = `rgba(5, 8, 13, ${opacity * relief})`;
+          ctx.fill(path);
+          ctx.restore();
+        }
         if (tile.light === Light.PermanentShadow) this.hatch(ctx, sx, sy, size, detail);
         if (tile.light === Light.EternalLight) {
           this.hexPath(ctx, sx, sy, size * 0.72);
@@ -346,7 +386,17 @@ export class CanvasMapRenderer implements MapRenderer {
         ctx.globalAlpha = 1;
       }
       if (overlay?.highlights.has(i)) this.highlight(ctx, sx, sy, scale);
-      for (const m of structuresAt.get(i) ?? []) this.structure(ctx, sx, sy, scale, m, relief);
+      for (const m of structuresAt.get(i) ?? []) {
+        this.structure(
+          ctx,
+          sx,
+          sy,
+          scale,
+          m,
+          relief,
+          materials?.naturalWidth ? materials : undefined,
+        );
+      }
     }
 
     if (overlay) {
@@ -386,7 +436,135 @@ export class CanvasMapRenderer implements MapRenderer {
     this.canvas?.remove();
     this.canvas = undefined;
     this.ctx = undefined;
+    this.invalidate = undefined;
     this.prepared = undefined;
+  }
+
+  /** Request the atlas only when it can be drawn. The base fill covers loading and errors. */
+  private loadAtlas(url: string): HTMLImageElement {
+    const atlas = new Image();
+    atlas.onload = () => this.invalidate?.();
+    atlas.src = url;
+    return atlas;
+  }
+
+  private shadowsByHex(prep: Prepared, structures: ReadonlyMap<number, StructureMark[]>) {
+    const receivers = new Map<number, { path: Path2D; origin: Point; opacity: number }[]>();
+    const { tiles, radius } = prep.map;
+    for (const [index, marks] of structures) {
+      const tile = tiles[index];
+      const origin = prep.world[index];
+      if (!tile?.known || !origin) continue;
+      const height = prep.heights[index] ?? 0;
+      for (const mark of marks) {
+        const model = buildingModel(mark.kind);
+        if (!model || mark.ghost) continue;
+        const modelHeight = Math.max(...model.flatMap((face) => face.vertices.map((v) => v[2])));
+        // A hex and a building can overlap even when their centres are almost two radii apart.
+        const padding = 1.85;
+        const reach = (modelHeight + height + MAX_HEIGHT) / BUILDING_SUN_HEIGHT;
+        const range = Math.ceil((reach + padding) / 1.5);
+        for (let dr = -range; dr <= range; dr++) {
+          for (let dq = -range; dq <= range; dq++) {
+            const target = indexOf(radius, tile.q + dq, tile.r + dr);
+            const centre = prep.world[target];
+            if (!tiles[target]?.known || !centre) continue;
+            const rise = (prep.heights[target] ?? 0) - height;
+            if (rise >= modelHeight) continue;
+            const dx = centre.x - origin.x;
+            const dy = centre.y - origin.y;
+            const along = -dx * SUN.x - dy * SUN.y;
+            if (
+              Math.abs(dx * SUN.y - dy * SUN.x) > padding ||
+              along < -padding ||
+              along > (modelHeight - rise) / BUILDING_SUN_HEIGHT + padding
+            )
+              continue;
+            const entry = {
+              path: this.buildingShadow(model, rise),
+              origin,
+              opacity: mark.building ? 0.18 : 0.38,
+            };
+            const list = receivers.get(target);
+            if (list) list.push(entry);
+            else receivers.set(target, [entry]);
+          }
+        }
+      }
+    }
+    return receivers;
+  }
+
+  /** Project only the portions above the receiving surface, so uphill shadows cannot travel backwards. */
+  private buildingShadow(model: readonly Face[], rise: number): Path2D {
+    const planes = this.buildingShadows.get(model) ?? new Map<number, Path2D>();
+    const key = Math.round(rise * 1000);
+    let shadow = planes.get(key);
+    if (!shadow) {
+      shadow = new Path2D();
+      for (const { vertices } of model) {
+        const ground: Point[] = [];
+        const project = (x: number, y: number, z: number) => {
+          const distance = (z - rise) / BUILDING_SUN_HEIGHT;
+          ground.push({ x: x - SUN.x * distance, y: y - SUN.y * distance });
+        };
+        let previous = vertices.at(-1);
+        for (const vertex of vertices) {
+          if (previous && previous[2] < rise !== vertex[2] < rise) {
+            const t = (rise - previous[2]) / (vertex[2] - previous[2]);
+            project(
+              previous[0] + (vertex[0] - previous[0]) * t,
+              previous[1] + (vertex[1] - previous[1]) * t,
+              rise,
+            );
+          }
+          if (vertex[2] >= rise) project(...vertex);
+          previous = vertex;
+        }
+        if (ground.length < 3) continue;
+        // Give every projected face the same winding so overlaps fill as one shadow.
+        let area = 0;
+        for (let i = 0, j = ground.length - 1; i < ground.length; j = i++) {
+          const a = ground[j];
+          const b = ground[i];
+          if (a && b) area += a.x * b.y - a.y * b.x;
+        }
+        if (Math.abs(area) < 1e-8) continue;
+        if (area < 0) ground.reverse();
+        for (const [i, point] of ground.entries()) {
+          if (i === 0) shadow.moveTo(point.x, point.y);
+          else shadow.lineTo(point.x, point.y);
+        }
+        shadow.closePath();
+      }
+      planes.set(key, shadow);
+      this.buildingShadows.set(model, planes);
+    }
+    return shadow;
+  }
+
+  /** Blend material detail into the lit top face, using the current hex path as a clip. */
+  private textureTop(
+    ctx: CanvasRenderingContext2D,
+    atlas: HTMLImageElement,
+    tile: Tile,
+    x: number,
+    y: number,
+    size: number,
+    strength: number,
+  ): void {
+    const hash = Math.imul(tile.q, 0x9e3779b1) ^ Math.imul(tile.r, 0x85ebca77);
+    const sourceX = (tile.terrain % 3) * ATLAS_CELL + 4 + (hash & 31);
+    const sourceY = Math.floor(tile.terrain / 3) * ATLAS_CELL + 4 + ((hash >>> 8) & 31);
+    const { x: cos, y: sin } = this.proj.rotate(1, 0);
+    const vertical = size * this.view.tilt;
+    ctx.save();
+    ctx.clip();
+    ctx.transform(size * cos, vertical * sin, -size * sin, vertical * cos, x, y);
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.globalAlpha = strength;
+    ctx.drawImage(atlas, sourceX, sourceY, ATLAS_SAMPLE, ATLAS_SAMPLE, -1, -1, 2, 2);
+    ctx.restore();
   }
 
   private polygon(
@@ -488,7 +666,7 @@ export class CanvasMapRenderer implements MapRenderer {
     ctx.setLineDash([]);
   }
 
-  /** A structure: its own silhouette in the owner's colour; dashed when unfinished or only drafted. */
+  /** A model or a silhouette, with the owner and construction state drawn above the terrain. */
   private structure(
     ctx: CanvasRenderingContext2D,
     x: number,
@@ -496,8 +674,92 @@ export class CanvasMapRenderer implements MapRenderer {
     scale: number,
     m: StructureMark,
     relief: number,
+    materials?: HTMLImageElement,
   ): void {
     const color = PLAYER_COLORS[m.owner % PLAYER_COLORS.length] ?? '#fff';
+    const model = buildingModel(m.kind);
+    if (model && !m.ghost) {
+      const project = ([vx, vy, vz]: Face['vertices'][number]): [number, number] => {
+        const rotated = this.proj.rotate(vx, vy);
+        return [x + rotated.x * scale, y + (rotated.y * this.view.tilt - vz * relief) * scale];
+      };
+      const faces = model.map((face) => ({
+        face,
+        depth:
+          face.vertices.reduce((sum, [vx, vy, vz]) => {
+            return sum + this.proj.rotate(vx, vy).y * relief + vz * this.view.tilt;
+          }, 0) / face.vertices.length,
+      }));
+      faces.sort((a, b) => a.depth - b.depth);
+      let roofY = y;
+      ctx.save();
+      ctx.globalAlpha = m.building ? 0.55 : 1;
+      if (m.building) ctx.setLineDash([Math.max(2, scale * 0.15), Math.max(2, scale * 0.1)]);
+      for (const { face } of faces) {
+        const [a, b, c] = [
+          project(face.mapping[0]),
+          project(face.mapping[1]),
+          project(face.mapping[2]),
+        ] as const;
+        const [ux, uy, vx, vy] = [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]];
+        if (ux * vy - uy * vx <= 0.01) continue;
+        const points = face.vertices.map(project);
+        for (const [, py] of points) roofY = Math.min(py, roofY);
+        this.polygon(ctx, points);
+        ctx.fillStyle = face.color;
+        ctx.fill();
+        if (materials) {
+          ctx.save();
+          ctx.clip();
+          ctx.transform(ux, uy, vx, vy, a[0], a[1]);
+          ctx.globalCompositeOperation = 'soft-light';
+          const cell = materials.naturalWidth / 2;
+          const tx = (face.material % 2) * cell + 1;
+          const ty = Math.floor(face.material / 2) * cell + 1;
+          // Choose a stable swatch crop in model space. Photovoltaic cells retain the full grid.
+          const [ox, oy, oz] = face.mapping[0];
+          const hash =
+            Math.imul(m.q + Math.round(ox * 97), 0x9e3779b1) ^
+            Math.imul(m.r + Math.round(oy * 97 + oz * 173), 0x85ebca77);
+          const variation = face.material === SILICON ? 0 : cell * 0.32;
+          const span = cell - 2 - variation;
+          ctx.globalAlpha *= 0.75 + (hash & 7) * 0.035;
+          ctx.drawImage(
+            materials,
+            tx + (variation * ((hash >>> 5) & 15)) / 15,
+            ty + (variation * ((hash >>> 9) & 15)) / 15,
+            span,
+            span,
+            0,
+            0,
+            1,
+            1,
+          );
+          ctx.restore();
+        }
+        ctx.strokeStyle = 'rgba(23, 30, 35, 0.42)';
+        ctx.lineWidth = m.building ? 0.9 : 0.45;
+        ctx.stroke();
+      }
+      ctx.restore();
+      const markerRadius = Math.max(3, scale * 0.13);
+      const markerY = roofY - markerRadius - 2;
+      ctx.beginPath();
+      ctx.arc(x, markerY, markerRadius, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.strokeStyle = '#0b0e16';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      if (m.kind === 'base' && scale >= 12) {
+        ctx.fillStyle = '#fff';
+        ctx.font = `700 ${Math.max(8, Math.round(scale * 0.2))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(m.owner + 1), x, markerY);
+      }
+      return;
+    }
     const poly = shapeOf(m.kind);
     const size = scale * (m.kind === 'base' ? 0.66 : 0.58);
     if (relief > 0.05) {

@@ -54,13 +54,14 @@ export class MapViewController {
   private frame = 0;
   private readonly observer: ResizeObserver;
   private readonly canvas: HTMLElement;
+  private terrainTextures = false;
 
   constructor(
     private readonly container: HTMLElement,
     private readonly renderer: MapRenderer,
     private readonly options: MapViewOptions,
   ) {
-    const canvas = renderer.mount(container);
+    const canvas = renderer.mount(container, () => this.schedule());
     this.canvas = canvas;
     canvas.addEventListener('pointerdown', this.onDown);
     canvas.addEventListener('pointermove', this.onMove);
@@ -110,7 +111,8 @@ export class MapViewController {
 
   /** Turns the view by whole steps of 60° (positive = clockwise). */
   rotate(steps: number): void {
-    this.target = { ...this.target, angle: this.target.angle + steps * ROTATION_STEP };
+    const currentStep = Math.round(this.target.angle / ROTATION_STEP);
+    this.target = { ...this.target, angle: (currentStep + steps) * ROTATION_STEP };
     this.startAnimation();
   }
 
@@ -124,6 +126,12 @@ export class MapViewController {
 
   setGrid(on: boolean): void {
     this.renderer.setGrid(on);
+    this.schedule();
+  }
+
+  setTerrainTextures(on: boolean): void {
+    if (this.terrainTextures === on) return;
+    this.terrainTextures = on;
     this.schedule();
   }
 
@@ -232,6 +240,7 @@ export class MapViewController {
       this.renderer.draw({
         map: this.map,
         hover: this.hover ? { q: this.hover.q, r: this.hover.r } : null,
+        terrainTextures: this.terrainTextures,
         ...(this.overlay ? { overlay: this.overlay } : {}),
       });
       if (animating) this.schedule();

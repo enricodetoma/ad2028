@@ -15,7 +15,7 @@ Read this file before making changes. Keep it up to date when decisions change.
 **Where we are (2026-11-29):** Stages 1–3 are implemented and Stages 4–5 partly (see §7 and the *Status* block at the top of each `docs/stage-N-plan.md` for exactly what
 is done, partial and not done). A human can play the whole Phase 1 loop against AI opponents in the browser, or online with friends (host a room, share the invite link,
 simultaneous turns, reconnection, turn timers, diplomacy and teams in the engine). The site is deployed by the CI `deploy` job on every push to `main`
-([`docs/deploy.md`](docs/deploy.md)); the relay deploys from CI too and **was deployed on 2026-11-29** after PR #6 merged (`relay.ad2028.com/api/health` answers `ok`); a full online game against the real relay has **not** been played or verified. There is **no illustrated art** (original vector icons and procedural shapes; sound and music are synthesised) and **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; a Mars-specific surface pass (`martianize`) but no dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
+([`docs/deploy.md`](docs/deploy.md)); the relay deploys from CI too and **was deployed on 2026-11-29** after PR #6 merged (`relay.ad2028.com/api/health` answers `ok`); a full online game against the real relay has **not** been played or verified. Art includes original vector icons, procedural shapes and a prototype lunar texture atlas. **Mars is a first playable slice** (a colony at arrival, six buildable kinds with Mars costs, and a foothold goal; a Mars-specific surface pass (`martianize`) but no dust storms; the AI launches the ship and builds the foothold but is untuned). Balance is tuned against our own AI only ([`docs/balance/stage-2.md`](docs/balance/stage-2.md)).
 Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [`docs/stage-5-plan.md`](docs/stage-5-plan.md).
 
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
@@ -66,6 +66,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `web/src/view-model.ts`, `events.ts` | pure helpers: map from view, order prices with perks, goal progress, overlay; event → locale key |
 | `web/src/game-ui.ts`, `main.ts`, `dom.ts` | the game screen, the page controller and DOM helpers |
 | `web/src/canvas-renderer.ts`, `renderer.ts`, `map-view.ts`, `building-shapes.ts` | `MapRenderer` interface, Canvas 2D backend (oblique prisms with walls, fog, upright structures, highlights), pan/zoom/rotate/click controller |
+| `web/src/building-models.ts` | Prototype textured, faceted 3D geometry for every building kind, projected by the surface renderer |
 | `web/src/projection.ts`, `relief.ts` | camera maths (rotation in 60° steps, tilt, ground/lifted round trips, screen-relative arrow steps) and relief (quantised heights, low-sun slope and wall light); plan in `docs/map-view-plan.md` |
 | `web/src/orbit-view.ts` | Three.js orbit view, loaded only through `import()` |
 | `web/src/saves.ts` | IndexedDB saves |
@@ -97,13 +98,13 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
   WASM, the lazy Three.js chunk) with zero violations; it caught a real bug (inline `style` attributes are blocked by `style-src 'self'`, so `dom.ts` now sets styles through the CSSOM).
   **Rule: never set a `style` attribute with `setAttribute` or in HTML; use the CSSOM.**
 - **Map view:** the oblique default was checked with screenshots, unit tests (projection, picking with occlusion, relief) and Playwright specs (rotation, arrow keys follow the screen, the setting persists), never on a real GPU/display or a phone; touch rotation is by the two buttons only. Cast shadows are slope darkening, not drawn bands, and there is no chunk cache yet.
-- **Audio and art:** sound effects (`audio.ts`) and ambient music (`music.ts`) are synthesised with Web Audio, off by default, started only after a gesture, never the only signal; emblems and icons are original SVG (`art.ts`). There are no audio or image assets.
+- **Audio and art:** sound effects (`audio.ts`) and ambient music (`music.ts`) are synthesised with Web Audio, off by default, started only after a gesture, never the only signal; emblems and icons are original SVG (`art.ts`). The lunar map has an experimental WebP texture atlas that can be toggled in Settings ([`docs/art/style.md`](docs/art/style.md)).
 - Web dependencies are pinned to majors that pass `npm audit` (vitest 5, vite 7, TypeScript 5.9, ESLint 9, three 0.181, @playwright/test 1.63).
 - **Online play was verified against `wrangler dev` (workerd) and an in-memory relay, never against real Cloudflare.** Not verified: the deployed relay and custom domains, Durable Object cost/CPU,
   the production CSP with the relay origin and a module worker, and play across real networks. There is a soak test (`docs/ops/soak.md`) with local numbers only.
 - **Online gaps:** (teams are assigned in the host's lobby; map pings reach teammates only, 1 per second) no manual save hand-off, the AI never proposes treaties or declares war, and
   `AGENTS.md` §4.3's "never replay previously sent orders" is honoured (a returning guest only gets a fresh view).
-- **Not implemented:** He-3 sink, illustrated art (the game draws original vector shapes and icons), Mars beyond the first slice (`Order::LaunchColonyShip` then `Order::BuildMars` on the Mars layer: colony at arrival, `MARS_BUILDABLE` kinds at ×1.5 cost and +1 build turn, the `MarsFootholdEstablished` goal; still missing: dust storms and a Mars climate, Mars-only resources, Mars scenarios, Mars balance; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
+- **Not implemented:** He-3 sink, final illustrated art, Mars beyond the first slice (`Order::LaunchColonyShip` then `Order::BuildMars` on the Mars layer: colony at arrival, `MARS_BUILDABLE` kinds at ×1.5 cost and +1 build turn, the `MarsFootholdEstablished` goal; still missing: dust storms and a Mars climate, Mars-only resources, Mars scenarios, Mars balance; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). Work on the branch the session names; changes reach `main` through a pull request (§10).
 
 **Recommended next actions (pick with the owner):**
@@ -223,6 +224,8 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 /data/scenarios/                   ✅ [2.16] tutorial scenarios (JSON); AI params are Rust presets for now; rules tables are Rust consts in crates/core/src/data/
 /locales/en.json, it.json          ✅ [1.5] en is the source of truth
 /web/                              ✅ [1.4] TypeScript client (Vite); wrangler.jsonc + public/_headers = production hosting config [1.6]
+/web/src/assets/lunar-terrain.webp  ✅ [4.9] prototype lunar terrain texture atlas
+/web/src/assets/building-materials.webp ✅ [4.9] material atlas for the three prototype building models
 /server/                           ✅ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler), pure `RoomCore` + adapters + tests
 /tests/e2e/                        ✅ [2.13] Playwright specs against the production build
 /docs/

@@ -13,6 +13,7 @@ describe('settings', () => {
       scale: 80,
       perspective: true,
       grid: true,
+      terrainTextures: true,
     });
     expect(clampSettings({ volume: Number.NaN, sound: 'yes' as unknown as boolean }).sound).toBe(
       false,
@@ -32,6 +33,7 @@ describe('settings', () => {
       scale: 120,
       perspective: false,
       grid: false,
+      terrainTextures: false,
     };
     saveSettings(custom, storage);
     expect(loadSettings(storage)).toEqual(custom);

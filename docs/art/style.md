@@ -7,7 +7,15 @@ license per file in `assets/LICENSES.md` and keep them compatible with an MIT pr
 ## What exists
 
 - **Map:** hexes drawn on Canvas 2D (`canvas-renderer.ts`); terrain by grey ramps and elevation shading, permanent shadow hatched, eternal light a bright inner ring, deposits as
-  distinct shapes (diamond ice, triangle He-3, square minerals), structures as one silhouette per kind (`building-shapes.ts`) in the owner's colour.
+  distinct shapes (diamond ice, triangle He-3, square minerals). All building kinds use prototype faceted 3D geometry
+  (`building-models.ts`) projected with the map camera. Ceramic, photovoltaic silicon, cast steel and painted metal follow the model faces.
+  Each metal or ceramic face samples a stable area of its material. Solar panels use the full photovoltaic pattern.
+  A fixed world-space light shades the faces and casts shadows onto explored hex tops at their respective elevations. Drafted orders use silhouettes
+  (`building-shapes.ts`).
+- The **lunar terrain prototype** contains five static grayscale materials for the plain,
+  highland, crater floor, crater rim and peak, in terrain code order. The renderer blends them into each known lunar hex's top face at playable zoom levels.
+  The textures follow the map camera in both perspective and top-down views. Settings → Lunar terrain textures (experimental) switches between the
+  two looks during a game. [Texture atlas](../../web/src/assets/lunar-terrain.webp)
 - **Icons and emblems:** `web/src/art.ts` draws an emblem per superpower and an icon per resource as small SVGs.
 - **Sound effects:** `web/src/audio.ts`, short synthesised beeps.
 - **Music:** `web/src/music.ts`, a generative ambient loop (four slow pad chords).
@@ -17,10 +25,28 @@ license per file in `assets/LICENSES.md` and keep them compatible with an MIT pr
 - **Meaning never rests on colour alone:** every colour cue has a shape, a pattern or text (climate meter hatched and numeric, buildings by silhouette, sounds repeated in the log).
 - Lunar palette: cold greys for regolith, deep blue-black for shadow, warm yellow (`#ffe066`) for light and emphasis, one hue per player (`PLAYER_COLORS`).
 - Icons live on a 24×24 grid, 1 px dark outline, simple geometry; they are decorative (`aria-hidden`) and always sit next to their text.
-- Everything is vector or synthesised, so it scales to any UI size and costs no download.
+- Icons and emblems are vector, audio is synthesised, and the lunar terrain prototype is a compact WebP downloaded when the renderer can use it.
+
+## Lunar texture source
+
+The built-in ImageGen tool generated the prototype atlas with the prompt below. The WebP asset was resized to 480 × 320 pixels.
+
+> Use case: stylized-concept. Create a single prototype texture atlas for a lunar hex strategy game: five distinct grayscale terrain materials in a
+> strict 3-column by 2-row equal-cell grid, landscape 3:2. Top row left to right: fine dusty regolith plain with scattered rounded pebbles and small impact
+> pocks; coarse highland with clusters of broken angular rock; compact shadowed crater floor with fine dust and subtle shallow micro-impacts. Bottom row
+> left to right: crater rim with striated, fractured bedrock and scree; exposed summit with broad sharp interlocking rock facets; unused cell flat medium
+> gray. Exact straight cuts at x thirds and y halfway, no borders or gutters. Each swatch fills its entire cell, photographed directly overhead at the same
+> scale, texture maps with diffuse neutral lighting, no dominant directional shadows or strong gradients. Aim for realistic lunar geology with readable
+> broad features at small game tile sizes. No ground plane perspective, no hexagons, no sky, no horizon, no vegetation, no text or graphic labels.
+> The game supplies its own palette, elevation, lighting, and resource icons.
+
+## Building texture source
+
+The built-in ImageGen tool generated the material atlas, encoded as a 160 × 160 WebP. [Building atlas](../../web/src/assets/building-materials.webp)
+
+> Create one square 2×2 game-material atlas, four equal edge-to-edge swatches, no borders. Upper left is pale ceramic-coated aluminum with panel seams, flush rivets and subtle lunar abrasion. Upper right is dark desaturated graphite-blue crystalline photovoltaic silicon with tiny silver busbars. Lower left is medium gray rough cast steel, small scratches and machined ribs. Lower right is ochre industrial powder-coated metal with worn speckling. Orthographic straight-down flat albedo scans with even diffuse light, no cast shadows, no perspective, no text.
 
 ## Limits (honest)
 
-This is a coherent original set made by an engineer, not the work of an artist: the terrain has no textures or illustrations, there are no animations beyond the
-tutorial highlight, no character or key art, and the music is a minimal drone loop. Replacing any piece with commissioned work only needs to keep the same
-function and licensing rules above.
+The lunar materials and building models are for visual playtesting. The raised side walls use procedural shading, and the music is a
+minimal drone loop. Replacing any piece with commissioned work only needs to keep the same function and licensing rules above.

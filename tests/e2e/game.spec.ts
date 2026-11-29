@@ -1,6 +1,9 @@
+import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 const START = "/#seed=2028&opponents=2&radius=24";
+const LUNAR_ATLAS = "**/lunar-terrain-*.webp";
+const BUILDING_ATLAS = "**/building-materials-*.webp";
 
 async function ready(page: Page): Promise<void> {
   await expect(page.locator("#turn-label")).toHaveText(/\S/, {
@@ -336,18 +339,39 @@ async function cursor(page: Page): Promise<{ q: number; r: number }> {
   return { q: Number(m[1]), r: Number(m[2]) };
 }
 
-const mapPixels = (page: Page): Promise<string> =>
-  page.evaluate(
+const mapPixels = async (page: Page): Promise<string> => {
+  const image = await page.evaluate(
     () =>
       document.querySelector<HTMLCanvasElement>("#map canvas")?.toDataURL() ??
       "",
   );
+  return createHash("sha256").update(image).digest("hex");
+};
+
+async function waitForMapImages(page: Page, urls: string[]): Promise<void> {
+  await page.evaluate(async (urls) => {
+    await Promise.all(
+      urls.map(async (url) => {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+      }),
+    );
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  }, urls);
+}
 
 test("the map view rotates with Q, E and the buttons, and the arrow keys follow the screen", async ({
   page,
 }) => {
+  const atlases = Promise.all(
+    [LUNAR_ATLAS, BUILDING_ATLAS].map((url) => page.waitForResponse(url)),
+  );
   await page.goto(START);
   await ready(page);
+  await waitForMapImages(page, (await atlases).map((response) => response.url()));
   await page.locator("#map").focus();
   await page.keyboard.press("ArrowRight");
   const a = await cursor(page);
@@ -389,4 +413,45 @@ test("the flat top-down view is a setting, remembered across reloads", async ({
   await page.locator("#btn-settings").click();
   await expect(page.locator("#set-perspective")).not.toBeChecked();
   await expect(page.locator("#set-grid")).toBeChecked();
+});
+
+test("lunar textures draw after loading and can be turned off for comparison", async ({
+  page,
+}) => {
+  let releaseAtlas = () => {};
+  const atlasGate = new Promise<void>((resolve) => {
+    releaseAtlas = resolve;
+  });
+  await page.route(
+    LUNAR_ATLAS,
+    async (route) => {
+      await atlasGate;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  try {
+    const requested = page.waitForRequest(LUNAR_ATLAS);
+    const buildings = page.waitForResponse(BUILDING_ATLAS);
+    await page.goto(START, { waitUntil: "domcontentloaded" });
+    await Promise.all([ready(page), requested]);
+    await waitForMapImages(page, [(await buildings).url()]);
+    const plain = await mapPixels(page);
+    releaseAtlas();
+    await expect.poll(() => mapPixels(page)).not.toBe(plain);
+
+    await page.locator("#btn-settings").click();
+    const textures = page.locator("#set-terrain-textures");
+    await expect(textures).toBeChecked();
+    await textures.uncheck();
+    await page.locator("#settings-close").click();
+    await expect.poll(() => mapPixels(page)).toBe(plain);
+
+    await page.reload();
+    await ready(page);
+    await page.locator("#btn-settings").click();
+    await expect(textures).not.toBeChecked();
+  } finally {
+    releaseAtlas();
+  }
 });

@@ -243,5 +243,13 @@
   "error.storage": "Il salvataggio non è disponibile in questo browser.",
   "save.saved": "Partita salvata.",
   "save.none": "Non c'è ancora nessuna partita salvata.",
-  "save.loaded": "Partita caricata."
+  "save.loaded": "Partita caricata.",
+  "tutorial.title": "Tutorial",
+  "tutorial.step": "Passo {current} di {total}",
+  "tutorial.skip": "Salta il tutorial",
+  "tutorial.done": "Tutorial completato. La Luna è tua: buona fortuna!",
+  "tutorial.basics.pick": "Scegli un edificio nel pannello Costruisci.",
+  "tutorial.basics.queue": "Clicca un esagono evidenziato sulla mappa per mettere in coda dei pannelli solari.",
+  "tutorial.basics.end": "Premi Termina turno: gli ordini di tutti i giocatori vengono risolti nello stesso momento.",
+  "tutorial.basics.built": "I tuoi pannelli solari sono in costruzione. Aggiungeranno energia alla colonia."
 }

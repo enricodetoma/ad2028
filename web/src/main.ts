@@ -13,6 +13,8 @@ import {
 } from './i18n';
 import type { GameConfig, SeatConfig, SuperpowerKey } from './protocol';
 import { SUPERPOWER_KEYS } from './protocol';
+import basics from '../../data/scenarios/basics.json';
+import { TutorialRunner, parseScenario, type Step } from './tutorial';
 import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
 import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
 
@@ -92,7 +94,42 @@ async function main(): Promise<void> {
   const orbitDialog = byId<HTMLDialogElement>('orbit-dialog');
   let orbit: { dispose(): void } | undefined;
 
+  let tutorial: TutorialRunner | undefined;
+  let tutorialStep: { step: Step | null; index: number; total: number } | undefined;
+
+  function renderTutorial(): void {
+    const box = byId('tutorial');
+    const t = tutorialStep;
+    box.hidden = !tutorial || !t;
+    if (!tutorial || !t) return;
+    box.replaceChildren(
+      h('strong', {}, tr.t('tutorial.title')),
+      h(
+        'span',
+        {},
+        t.step
+          ? ` · ${tr.t('tutorial.step', { current: t.index + 1, total: t.total })}: ${tr.t(t.step.text)}`
+          : ` · ${tr.t('tutorial.done')}`,
+      ),
+      ' ',
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'secondary',
+          onclick: () => {
+            tutorial?.skip();
+            tutorial = undefined;
+            renderTutorial();
+          },
+        },
+        tr.t('tutorial.skip'),
+      ),
+    );
+  }
+
   const screen = new GameScreen(tr, {
+    onUpdate: (view, draft, kindSelected) => tutorial?.update({ view, draft, kindSelected }),
     onTurnResolved: async (session) => {
       try {
         await putSave(AUTOSAVE_SLOT, await session.save());
@@ -119,6 +156,7 @@ async function main(): Promise<void> {
     );
     fillNewGameSelects();
     screen.setTranslator(tr);
+    renderTutorial();
   }
 
   function fillNewGameSelects(): void {
@@ -268,6 +306,20 @@ async function main(): Promise<void> {
     void startNew(config).then((ok) => {
       if (ok) newGame.close();
       else ngError('error.game.invalid_config');
+    });
+  });
+  byId('btn-tutorial').addEventListener('click', () => {
+    const scenario = parseScenario(basics);
+    if (!scenario) return;
+    void startNew(scenario.config).then((ok) => {
+      if (!ok) return;
+      tutorial = new TutorialRunner(scenario, {
+        onStep: (step, index, total) => {
+          tutorialStep = { step, index, total };
+          renderTutorial();
+        },
+      });
+      renderTutorial();
     });
   });
   byId('btn-continue').addEventListener('click', () => {

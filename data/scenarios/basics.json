@@ -1,0 +1,10 @@
+{
+  "id": "basics",
+  "config": { "seed": "2028", "radius": 24, "players": 2, "seats": ["human", "easy"], "superpowers": ["usa", null] },
+  "steps": [
+    { "id": "pick", "text": "tutorial.basics.pick", "highlight": "#panel-build", "until": { "type": "kind_selected" } },
+    { "id": "queue", "text": "tutorial.basics.queue", "highlight": "#map", "until": { "type": "draft_has_build", "kind": "solar_array" } },
+    { "id": "end", "text": "tutorial.basics.end", "highlight": "#end-turn", "until": { "type": "turn_at_least", "turn": 2 } },
+    { "id": "built", "text": "tutorial.basics.built", "highlight": "#panel-colony", "until": { "type": "building_exists", "kind": "solar_array" } }
+  ]
+}

@@ -7,6 +7,12 @@
 > Estimated 3–4 months for a small team. Durations are ordering hints, not promises.
 > Every number below (costs, thresholds, turn counts) is a **placeholder** to be tuned with the sim CLI (step 2.12).
 
+## Status (2026-11-29)
+
+Steps 2.1–2.16 are implemented; see `AGENTS.md` §0 and §7. Deviations from this plan: saves are replays instead of serde JSON (ADR 0001);
+the AI has Rust presets instead of JSON params; the acceptance checklist in 2.17 is met at engine level and by Playwright UI flows but **not**
+by a manually played full game, and the balance criterion (≥ 90 % of seeds in the window) is only partly met (`docs/balance/stage-2.md`).
+
 ## 0. Where Stage 2 starts
 
 Done in Stage 1 (see `AGENTS.md` §7 and the handoff section): deterministic primitives, seeded lunar map generator,

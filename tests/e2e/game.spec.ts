@@ -146,3 +146,14 @@ test('the new game dialog starts a different game', async ({ page }) => {
   await page.locator('#ng-start').click();
   await expect(page.locator('#ng-error')).toBeVisible();
 });
+
+test('the tutorial scenario guides a first building and completes', async ({ page }) => {
+  await page.goto(START);
+  await ready(page);
+  await page.locator('#btn-tutorial').click();
+  await expect(page.locator('#tutorial')).toContainText('Step 1 of 4');
+  await queueBuildNextToBase(page, /Solar array/);
+  await expect(page.locator('#tutorial')).toContainText('Step 3 of 4');
+  await page.locator('#end-turn').click();
+  await expect(page.locator('#tutorial')).toContainText('Tutorial complete', { timeout: 15_000 });
+});

@@ -243,5 +243,13 @@
   "error.storage": "Saving is not available in this browser.",
   "save.saved": "Game saved.",
   "save.none": "There is no saved game yet.",
-  "save.loaded": "Game loaded."
+  "save.loaded": "Game loaded.",
+  "tutorial.title": "Tutorial",
+  "tutorial.step": "Step {current} of {total}",
+  "tutorial.skip": "Skip tutorial",
+  "tutorial.done": "Tutorial complete. The Moon is yours: good luck!",
+  "tutorial.basics.pick": "Pick a building in the Build panel.",
+  "tutorial.basics.queue": "Click a highlighted hex on the map to queue a solar array there.",
+  "tutorial.basics.end": "Press End turn: every player's orders are resolved at the same time.",
+  "tutorial.basics.built": "Your solar array is being built. It will add energy to your colony."
 }

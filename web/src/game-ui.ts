@@ -64,6 +64,8 @@ const LOG_TURNS = 12;
 export interface GameScreenHooks {
   /** Called after every resolved turn (autosave). Failures are shown, never fatal. */
   onTurnResolved(session: GameSession): Promise<void>;
+  /** Called after every render with what a tutorial may observe. */
+  onUpdate?(view: PlayerViewMsg, draft: readonly Order[], kindSelected: boolean): void;
   /** Opens the lazily loaded 3D orbit view. */
   onOpenOrbit(view: PlayerViewMsg): void;
 }
@@ -125,7 +127,9 @@ export class GameScreen {
     this.log = restoredLog ?? [];
     await this.refresh(true);
     // Start the keyboard cursor on the player's own base.
-    const base = this.view?.structures.find((x) => x.owner === this.view?.viewer && x.kind === 'base');
+    const base = this.view?.structures.find(
+      (x) => x.owner === this.view?.viewer && x.kind === 'base',
+    );
     if (base) {
       this.selected = { q: base.q, r: base.r };
       this.renderAll();
@@ -295,6 +299,7 @@ export class GameScreen {
     this.renderDraft(v, rules);
     this.renderLog(v);
     this.renderLegend();
+    this.hooks.onUpdate?.(v, this.draft, this.kind !== null);
   }
 
   private name(id: number): string {

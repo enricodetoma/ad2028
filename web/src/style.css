@@ -515,3 +515,21 @@ dialog::backdrop {
     overflow: visible;
   }
 }
+
+.tutorial-highlight {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    outline-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-highlight {
+    animation: none;
+  }
+}

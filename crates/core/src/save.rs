@@ -7,15 +7,16 @@
 //!
 //! ```text
 //! ad2028-save 2          <- format = RULES_VERSION
-//! setup <seed> <radius> <players> <sp0> ... <sp7>   (255 = automatic superpower)
+//! setup <seed> <radius> <players> <sp0> ... <sp7> <team0> ... <team7>   (255 = automatic / no team)
 //! t                      <- starts a turn
-//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> D<q>,<r> C L<kind>,<node>
+//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> D<q>,<r> C L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
 //! hash <u64>
 //! ```
 
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
+use crate::diplomacy::TreatyKind;
 use crate::hex::HexCoord;
 use crate::ids::PlayerId;
 use crate::orders::{Order, Submission};
@@ -97,6 +98,9 @@ impl Game {
         for sp in &self.setup.superpowers {
             out.push_str(&format!(" {}", sp.map_or(255, |s| s.code())));
         }
+        for t in &self.setup.teams {
+            out.push_str(&format!(" {}", t.map_or(255, |x| x)));
+        }
         out.push('\n');
         for turn in &self.history {
             out.push_str("t\n");
@@ -174,6 +178,11 @@ fn encode_order(o: &Order) -> String {
         Order::Demolish { coord } => format!("D{},{}", coord.q, coord.r),
         Order::RequestCargo => "C".to_string(),
         Order::Launch { kind, to } => format!("L{},{}", kind.code(), to.code()),
+        Order::ProposeTreaty { to, kind } => format!("P{},{}", to.0, kind.code()),
+        Order::AcceptTreaty { from } => format!("A{}", from.0),
+        Order::DeclareWar { on } => format!("W{}", on.0),
+        Order::Sabotage { satellite } => format!("S{satellite}"),
+        Order::GiftCredits { to, amount } => format!("G{},{amount}", to.0),
     }
 }
 
@@ -199,6 +208,23 @@ fn parse_order(tok: &str) -> Option<Order> {
         ("L", 2) => Some(Order::Launch {
             kind: SatelliteKind::from_code(u8::try_from(n(0)?).ok()?)?,
             to: OrbitalNode::from_code(u8::try_from(n(1)?).ok()?)?,
+        }),
+        ("P", 2) => Some(Order::ProposeTreaty {
+            to: PlayerId(u8::try_from(n(0)?).ok()?),
+            kind: TreatyKind::from_code(u8::try_from(n(1)?).ok()?)?,
+        }),
+        ("A", 1) => Some(Order::AcceptTreaty {
+            from: PlayerId(u8::try_from(n(0)?).ok()?),
+        }),
+        ("W", 1) => Some(Order::DeclareWar {
+            on: PlayerId(u8::try_from(n(0)?).ok()?),
+        }),
+        ("S", 1) => Some(Order::Sabotage {
+            satellite: u32::try_from(n(0)?).ok()?,
+        }),
+        ("G", 2) => Some(Order::GiftCredits {
+            to: PlayerId(u8::try_from(n(0)?).ok()?),
+            amount: n(1)?,
         }),
         _ => None,
     }
@@ -226,11 +252,17 @@ fn parse_setup(line: &str) -> Result<GameSetup, SaveError> {
             Some(Superpower::from_code(code).ok_or(SaveError::BadFormat)?)
         };
     }
+    let mut teams = [None; rules::MAX_PLAYERS];
+    for slot in &mut teams {
+        let code = u8::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
+        *slot = (code != 255).then_some(code);
+    }
     Ok(GameSetup {
         seed,
         radius,
         players,
         superpowers,
+        teams,
     })
 }
 
@@ -303,9 +335,11 @@ mod tests {
 
     #[test]
     fn a_save_from_another_rules_version_is_refused() {
-        let text = played()
-            .save()
-            .replacen("ad2028-save 2", "ad2028-save 1", 1);
+        let text = played().save().replacen(
+            &format!("ad2028-save {}", rules::RULES_VERSION),
+            "ad2028-save 1",
+            1,
+        );
         assert_eq!(Game::load(&text).err(), Some(SaveError::VersionMismatch(1)));
         assert_eq!(
             SaveError::VersionMismatch(1).code(),
@@ -331,18 +365,18 @@ mod tests {
             "garbage".into(),
             "ad2028-save".into(),
             "ad2028-save x".into(),
-            "ad2028-save 2\n".into(),
-            "ad2028-save 2\nsetup 1 2".into(),
-            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\ns 0 C\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 Zzz\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 B99,1,1\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 L1\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\nweird\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 9 C\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 24 2 0 0 0 0 0 0 0 0\nt\ns 0 C\nhash x".into(),
-            "ad2028-save 2\nsetup 1 24 2 9 0 0 0 0 0 0 0\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0\nhash 1".into(),
-            "ad2028-save 2\nsetup 1 24 200 0 0 0 0 0 0 0 0\nhash 1".into(),
+            "ad2028-save 3\n".into(),
+            "ad2028-save 3\nsetup 1 2".into(),
+            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\ns 0 C\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 Zzz\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 B99,1,1\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 L1\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\nweird\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 9 C\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nt\ns 0 C\nhash x".into(),
+            "ad2028-save 3\nsetup 1 24 2 9 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
+            "ad2028-save 3\nsetup 1 24 200 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255\nhash 1".into(),
             "\u{1F680}ünï".into(),
         ];
         // Every prefix and a few single-byte corruptions of a real save.
@@ -360,7 +394,10 @@ mod tests {
         }
         for c in cases {
             if let Ok(g) = Game::load(&c) {
-                assert_eq!(g.save().lines().next(), Some("ad2028-save 2"));
+                assert_eq!(
+                    g.save().lines().next(),
+                    Some(format!("ad2028-save {}", rules::RULES_VERSION).as_str())
+                );
             }
         }
     }

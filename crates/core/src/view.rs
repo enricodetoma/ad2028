@@ -11,6 +11,7 @@
 use crate::climate::{quota, shadow_share_permille};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
+use crate::diplomacy::{Proposal, Relation};
 use crate::goals::{GoalId, GoalProgress, PlayerPhase};
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
@@ -61,11 +62,24 @@ pub struct RivalView {
     pub goals_done: [Option<u32>; GoalId::COUNT],
 }
 
+/// A relation between two different teams (public information).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RelationView {
+    /// Lower team id.
+    pub a: TeamId,
+    /// Higher team id.
+    pub b: TeamId,
+    /// How they stand.
+    pub relation: Relation,
+}
+
 /// One seat's filtered view of the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerView {
     /// The seat this view is for.
     pub viewer: PlayerId,
+    /// The viewer's team.
+    pub team: TeamId,
     /// Current turn.
     pub turn: u32,
     /// Map radius.
@@ -92,11 +106,19 @@ pub struct PlayerView {
     pub climate_penalty: i64,
     /// Who unlocked Mars first.
     pub pioneers: Vec<PlayerId>,
+    /// Every relation that differs from the default `Peace` (public).
+    pub relations: Vec<RelationView>,
+    /// Open treaty proposals made by or to the viewer's team.
+    pub proposals: Vec<Proposal>,
 }
 
 fn visible_set(state: &GameState, viewer: PlayerId) -> Vec<bool> {
     let mut seen = vec![false; state.map.len()];
-    for s in state.structures.values().filter(|s| s.owner == viewer) {
+    for s in state
+        .structures
+        .values()
+        .filter(|s| s.owner == viewer || state.shares_vision(viewer, s.owner))
+    {
         for c in s.coord.spiral(rules::VISION_RADIUS) {
             if let Some(slot) = state.map.index_of(c).and_then(|i| seen.get_mut(i)) {
                 *slot = true;
@@ -136,6 +158,7 @@ impl PlayerView {
         let n = state.players.len();
         Some(PlayerView {
             viewer,
+            team: me.team,
             turn: state.turn,
             radius: state.map.radius(),
             tiles,
@@ -172,6 +195,21 @@ impl PlayerView {
             climate_level: state.climate_level,
             climate_penalty: state.climate_penalty,
             pioneers: state.pioneers.clone(),
+            relations: state
+                .relations
+                .iter()
+                .map(|((a, b), r)| RelationView {
+                    a: *a,
+                    b: *b,
+                    relation: *r,
+                })
+                .collect(),
+            proposals: state
+                .proposals
+                .iter()
+                .filter(|p| p.from == me.team || p.to == me.team)
+                .copied()
+                .collect(),
         })
     }
 
@@ -237,7 +275,22 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::StructureDemolished { player, coord, .. } => {
                 *player == viewer || is_visible(state, &visible, *coord)
             }
-            Event::SatelliteLaunched { .. }
+            Event::TreatyProposed { from, to, .. } => {
+                let mine = state.player(viewer).map(|p| p.team);
+                mine.is_some()
+                    && (mine == state.player(*from).map(|p| p.team)
+                        || mine == state.player(*to).map(|p| p.team))
+            }
+            Event::GiftSent { from, to, .. } => {
+                let mine = state.player(viewer).map(|p| p.team);
+                mine.is_some()
+                    && (mine == state.player(*from).map(|p| p.team)
+                        || mine == state.player(*to).map(|p| p.team))
+            }
+            Event::TreatyConcluded { .. }
+            | Event::WarDeclared { .. }
+            | Event::SatelliteDestroyed { .. }
+            | Event::SatelliteLaunched { .. }
             | Event::SatelliteArrived { .. }
             | Event::ClimateThreshold { .. }
             | Event::ClimateEased { .. }

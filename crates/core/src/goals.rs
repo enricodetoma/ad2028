@@ -195,10 +195,26 @@ pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
             finishers.push(id);
         }
     }
+    let _ = finishers;
+    // The Mars unlock belongs to a *team*: it is granted when every member has completed Phase 1.
+    // Teams that complete on the same turn all receive it; solo players are teams of one.
     if state.pioneers.is_empty() {
-        for id in finishers {
-            state.pioneers.push(id);
-            events.push(Event::MartianPioneer { player: id });
+        let mut teams: Vec<_> = state.players.iter().map(|p| p.team).collect();
+        teams.sort();
+        teams.dedup();
+        for team in teams {
+            let members: Vec<_> = state.players.iter().filter(|p| p.team == team).collect();
+            if !members.is_empty()
+                && members
+                    .iter()
+                    .all(|p| p.phase == PlayerPhase::Phase1Complete)
+            {
+                for m in members {
+                    state.pioneers.push(m.id);
+                    events.push(Event::MartianPioneer { player: m.id });
+                }
+            }
         }
+        state.pioneers.sort();
     }
 }

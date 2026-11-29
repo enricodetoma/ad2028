@@ -14,7 +14,7 @@ use ad2028_core::data::orbit;
 use ad2028_core::data::rules;
 use ad2028_core::{
     visible_events, Event, Game, GameSetup, GoalId, HexCoord, OrbitalNode, Order, PlayerId,
-    PlayerView, ResourceKind, SatelliteKind, Stock, Submission, Superpower,
+    PlayerView, ResourceKind, SatelliteKind, Stock, Submission, Superpower, TreatyKind,
 };
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
@@ -79,6 +79,10 @@ fn hex_of(v: &Value) -> Option<HexCoord> {
     Some(HexCoord::new(q, r))
 }
 
+fn player_of(v: &Value, key: &str) -> Option<PlayerId> {
+    Some(PlayerId(u8::try_from(v.get(key)?.as_u64()?).ok()?))
+}
+
 /// Parses one order object; `None` for anything malformed.
 fn order_from_json(v: &Value) -> Option<Order> {
     match v.get("type")?.as_str()? {
@@ -88,6 +92,27 @@ fn order_from_json(v: &Value) -> Option<Order> {
         }),
         "demolish" => Some(Order::Demolish { coord: hex_of(v)? }),
         "request_cargo" => Some(Order::RequestCargo),
+        "propose_treaty" => Some(Order::ProposeTreaty {
+            to: player_of(v, "to")?,
+            kind: match v.get("kind")?.as_str()? {
+                "peace" => TreatyKind::Peace,
+                "alliance" => TreatyKind::Alliance,
+                _ => return None,
+            },
+        }),
+        "accept_treaty" => Some(Order::AcceptTreaty {
+            from: player_of(v, "from")?,
+        }),
+        "declare_war" => Some(Order::DeclareWar {
+            on: player_of(v, "on")?,
+        }),
+        "sabotage" => Some(Order::Sabotage {
+            satellite: u32::try_from(v.get("satellite")?.as_u64()?).ok()?,
+        }),
+        "gift_credits" => Some(Order::GiftCredits {
+            to: player_of(v, "to")?,
+            amount: v.get("amount")?.as_i64()?,
+        }),
         "launch" => Some(Order::Launch {
             kind: find_key(&SatelliteKind::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
             to: find_key(&OrbitalNode::ALL, v.get("to")?.as_str()?, |k| k.key())?,
@@ -110,6 +135,15 @@ fn order_to_json(o: &Order) -> Value {
         Order::Demolish { coord } => json!({"type":"demolish","q":coord.q,"r":coord.r}),
         Order::RequestCargo => json!({"type":"request_cargo"}),
         Order::Launch { kind, to } => json!({"type":"launch","kind":kind.key(),"to":to.key()}),
+        Order::ProposeTreaty { to, kind } => {
+            json!({"type":"propose_treaty","to":to.0,"kind":kind.key()})
+        }
+        Order::AcceptTreaty { from } => json!({"type":"accept_treaty","from":from.0}),
+        Order::DeclareWar { on } => json!({"type":"declare_war","on":on.0}),
+        Order::Sabotage { satellite } => json!({"type":"sabotage","satellite":satellite}),
+        Order::GiftCredits { to, amount } => {
+            json!({"type":"gift_credits","to":to.0,"amount":amount})
+        }
     }
 }
 
@@ -182,6 +216,24 @@ fn event_to_json(e: &Event) -> Value {
         }
         Event::Phase1Completed { player } => json!({"type":"phase1_completed","player":player.0}),
         Event::MartianPioneer { player } => json!({"type":"martian_pioneer","player":player.0}),
+        Event::TreatyProposed { from, to, kind } => {
+            json!({"type":"treaty_proposed","from":from.0,"to":to.0,"kind":kind.key()})
+        }
+        Event::TreatyConcluded { a, b, kind } => {
+            json!({"type":"treaty_concluded","a":a.0,"b":b.0,"kind":kind.key()})
+        }
+        Event::WarDeclared { by, on } => json!({"type":"war_declared","by":by.0,"on":on.0}),
+        Event::SatelliteDestroyed {
+            by,
+            owner,
+            id,
+            node,
+        } => {
+            json!({"type":"satellite_destroyed","by":by.0,"owner":owner.0,"id":id,"node":node.key()})
+        }
+        Event::GiftSent { from, to, amount } => {
+            json!({"type":"gift_sent","from":from.0,"to":to.0,"amount":amount})
+        }
         Event::TurnAdvanced { turn } => json!({"type":"turn_advanced","turn":turn}),
     }
 }
@@ -228,6 +280,7 @@ fn view_to_json(v: &PlayerView) -> Value {
         "type": "player_view",
         "protocol_version": PROTOCOL_VERSION,
         "viewer": v.viewer.0,
+        "team": v.team.0,
         "turn": v.turn,
         "radius": v.radius,
         "tiles": tiles,
@@ -270,6 +323,10 @@ fn view_to_json(v: &PlayerView) -> Value {
             "thresholds": climate_tables::THRESHOLDS,
         },
         "pioneers": v.pioneers.iter().map(|p| p.0).collect::<Vec<_>>(),
+        "relations": v.relations.iter().map(|r| json!({
+            "a": r.a.0, "b": r.b.0, "relation": r.relation.key()})).collect::<Vec<_>>(),
+        "proposals": v.proposals.iter().map(|p| json!({
+            "from": p.from.0, "to": p.to.0, "kind": p.kind.key(), "turn": p.turn})).collect::<Vec<_>>(),
     })
 }
 
@@ -305,6 +362,9 @@ fn rules_json() -> Value {
         "nodes": nodes,
         "build_max_range": rules::BUILD_MAX_RANGE,
         "vision_radius": rules::VISION_RADIUS,
+        "sabotage_cost": stock_json(&rules::SABOTAGE_COST),
+        "max_gift": rules::MAX_GIFT,
+        "proposal_ttl": rules::PROPOSAL_TTL,
         "cargo_cost": stock_json(&rules::CARGO_COST),
         "cargo_content": stock_json(&rules::CARGO_CONTENT),
         "cargo_delay": rules::CARGO_DELAY,
@@ -398,6 +458,20 @@ impl GameHandle {
                     None => None,
                     Some(k) => Some(
                         find_key(&Superpower::ALL, k, |x| x.key()).ok_or("game.invalid_config")?,
+                    ),
+                };
+            }
+        }
+        if let Some(arr) = v.get("teams").and_then(Value::as_array) {
+            for (slot, t) in setup.teams.iter_mut().zip(arr) {
+                *slot = match t {
+                    Value::Null => None,
+                    other => Some(
+                        other
+                            .as_u64()
+                            .and_then(|x| u8::try_from(x).ok())
+                            .filter(|x| *x < ad2028_core::data::rules::SOLO_TEAM_BASE)
+                            .ok_or("game.invalid_config")?,
                     ),
                 };
             }
@@ -521,6 +595,23 @@ impl GameHandle {
         })
     }
 
+    fn set_seat_kind(&mut self, player: u8, kind: &str) -> Result<(), Code> {
+        let seat = match kind {
+            "human" => Seat::Human,
+            "easy" => Seat::Ai(Level::Easy),
+            "normal" => Seat::Ai(Level::Normal),
+            "hard" => Seat::Ai(Level::Hard),
+            _ => return Err("game.invalid_config"),
+        };
+        let slot = self
+            .seats
+            .get_mut(usize::from(player))
+            .ok_or("game.unknown_player")?;
+        *slot = seat;
+        self.pending.remove(&player);
+        Ok(())
+    }
+
     /// Whether a seat is human.
     fn is_human(&self, player: u8) -> bool {
         self.seats.get(usize::from(player)) == Some(&Seat::Human)
@@ -577,6 +668,12 @@ impl GameHandle {
         self.submit_orders(player, orders).map_err(js)
     }
 
+    /// Changes who controls a seat (`human`, `easy`, `normal`, `hard`), e.g. when a player drops out
+    /// and the AI takes over. Saves are unaffected: they store the orders actually played.
+    pub fn set_seat(&mut self, player: u8, kind: &str) -> Result<(), JsValue> {
+        self.set_seat_kind(player, kind).map_err(js)
+    }
+
     /// Flat `[q0, r0, q1, r1, ...]` of the hexes where `kind` (a building key) may be placed now.
     pub fn valid_sites(&self, player: u8, kind: &str) -> Result<Vec<i32>, JsValue> {
         self.valid_sites_for(player, kind).map_err(js)
@@ -590,6 +687,12 @@ impl GameHandle {
 
     /// Serialises the session (core save + seat configuration) as JSON.
     pub fn save(&self) -> String {
+        self.save_text()
+    }
+}
+
+impl GameHandle {
+    fn save_text(&self) -> String {
         json!({
             "type": "session_save",
             "protocol_version": PROTOCOL_VERSION,
@@ -599,7 +702,10 @@ impl GameHandle {
         })
         .to_string()
     }
+}
 
+#[wasm_bindgen]
+impl GameHandle {
     /// Restores a session saved by `save`. Rejects with `save.*` / `protocol.*` codes.
     pub fn load(text: &str) -> Result<GameHandle, JsValue> {
         GameHandle::load_session(text).map_err(js)
@@ -652,6 +758,17 @@ mod tests {
             Order::Launch {
                 kind: SatelliteKind::SolarShade,
                 to: OrbitalNode::L1,
+            },
+            Order::ProposeTreaty {
+                to: PlayerId(2),
+                kind: TreatyKind::Alliance,
+            },
+            Order::AcceptTreaty { from: PlayerId(1) },
+            Order::DeclareWar { on: PlayerId(3) },
+            Order::Sabotage { satellite: 12 },
+            Order::GiftCredits {
+                to: PlayerId(1),
+                amount: 250,
             },
         ];
         let text = Value::Array(orders.iter().map(order_to_json).collect()).to_string();
@@ -776,7 +893,10 @@ mod tests {
             Some("protocol.version_mismatch")
         );
         assert_eq!(code(r#"{"protocol_version":1}"#), Some("save.bad_format"));
-        let bad = handle().save().replace("ad2028-save 2", "ad2028-save 1");
+        let bad = handle().save().replace(
+            &format!("ad2028-save {}", ad2028_core::data::rules::RULES_VERSION),
+            "ad2028-save 1",
+        );
         assert_eq!(code(&bad), Some("save.version_mismatch"));
     }
 
@@ -833,6 +953,68 @@ mod tests {
         assert_eq!(
             g.valid_sites_for(9, "habitat").err(),
             Some("game.unknown_player")
+        );
+    }
+
+    #[test]
+    fn teams_diplomacy_and_seat_changes_work_through_the_api() {
+        let mut g = GameHandle::create(
+            r#"{"seed":"2028","players":3,"seats":["human","human","normal"],"teams":[1,1,null]}"#,
+        )
+        .expect("game");
+        let v = json_of(&g.view_json(0).expect("view"));
+        assert_eq!(v["team"], 1);
+        assert_eq!(v["rivals"][0]["team"], 1);
+        // Teammates see each other's structures from turn 1 (shared vision).
+        assert!(v["structures"]
+            .as_array()
+            .expect("s")
+            .iter()
+            .any(|s| s["owner"] == 1));
+        g.submit_orders(
+            0,
+            r#"[{"type":"gift_credits","to":1,"amount":50},{"type":"declare_war","on":2}]"#,
+        )
+        .expect("submit");
+        g.submit_orders(1, "[]").expect("submit");
+        let msg = json_of(&g.resolve_turn().expect("resolve"));
+        let mine = msg["events"]["0"].as_array().expect("events");
+        assert!(mine
+            .iter()
+            .any(|e| e["type"] == "gift_sent" && e["amount"] == 50));
+        assert!(mine.iter().any(|e| e["type"] == "war_declared"));
+        assert_eq!(
+            msg["events"].as_object().expect("o").len(),
+            2,
+            "two human seats"
+        );
+        let v = json_of(&g.view_json(0).expect("view"));
+        assert_eq!(v["relations"][0]["relation"], "war");
+        // The AI takes over seat 1; the other seat can no longer be submitted for.
+        g.set_seat_kind(1, "normal").expect("seat");
+        assert_eq!(
+            g.submit_orders(1, "[]").err(),
+            Some("game.not_a_human_seat")
+        );
+        assert_eq!(
+            g.set_seat_kind(9, "normal").err(),
+            Some("game.unknown_player")
+        );
+        assert_eq!(
+            g.set_seat_kind(1, "robot").err(),
+            Some("game.invalid_config")
+        );
+        let msg = json_of(&g.resolve_turn().expect("resolve"));
+        assert_eq!(msg["events"].as_object().expect("o").len(), 1);
+        // Teams survive a save/load round trip.
+        let loaded = GameHandle::load_session(&g.save_text()).expect("load");
+        assert_eq!(
+            loaded.game.state().players()[0].team,
+            loaded.game.state().players()[1].team
+        );
+        assert_eq!(
+            GameHandle::create(r#"{"seed":"1","players":2,"teams":[250,null]}"#).err(),
+            Some("game.invalid_config")
         );
     }
 

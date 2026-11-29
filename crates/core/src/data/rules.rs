@@ -4,7 +4,7 @@
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 2;
+pub const RULES_VERSION: u32 = 3;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -60,3 +60,17 @@ pub const LIFE_SUPPORT: [ResourceKind; 4] = [
 
 /// Maximum players supported (superpower override array size).
 pub const MAX_PLAYERS: usize = 8;
+
+/// Price of sabotaging one enemy satellite.
+pub const SABOTAGE_COST: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 150)
+    .with(ResourceKind::Propellant, 20);
+
+/// A treaty proposal stays open this many turns.
+pub const PROPOSAL_TTL: u32 = 3;
+
+/// Largest Credits gift in one order.
+pub const MAX_GIFT: i64 = 100_000;
+
+/// Team id given to a player without a lobby team (`200 + seat`): never collides with lobby teams.
+pub const SOLO_TEAM_BASE: u8 = 200;

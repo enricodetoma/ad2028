@@ -1,6 +1,7 @@
 //! Player orders. A turn is resolved from every player's submission at once.
 
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
+use crate::diplomacy::TreatyKind;
 use crate::hex::HexCoord;
 use crate::ids::PlayerId;
 use crate::state::StructureKind;
@@ -13,6 +14,8 @@ pub enum OrderPhase {
     Construction = 0,
     /// Earth cargo and launches.
     Logistics = 1,
+    /// Treaties, war, sabotage and gifts.
+    Diplomacy = 2,
 }
 
 /// Something a player asks for during a turn.
@@ -39,6 +42,35 @@ pub enum Order {
         /// Where it goes.
         to: OrbitalNode,
     },
+    /// Offer a treaty to the team of `to`.
+    ProposeTreaty {
+        /// A player of the receiving team.
+        to: PlayerId,
+        /// What is offered.
+        kind: TreatyKind,
+    },
+    /// Accept a proposal made to your team by the team of `from`.
+    AcceptTreaty {
+        /// A player of the proposing team.
+        from: PlayerId,
+    },
+    /// Declare war on the team of `on`.
+    DeclareWar {
+        /// A player of the target team.
+        on: PlayerId,
+    },
+    /// Destroy an enemy satellite (needs war and an operational launcher).
+    Sabotage {
+        /// Satellite id.
+        satellite: u32,
+    },
+    /// Give Credits to a teammate.
+    GiftCredits {
+        /// Receiving teammate.
+        to: PlayerId,
+        /// Amount.
+        amount: i64,
+    },
 }
 
 impl Order {
@@ -47,6 +79,11 @@ impl Order {
         match self {
             Order::Build { .. } | Order::Demolish { .. } => OrderPhase::Construction,
             Order::RequestCargo | Order::Launch { .. } => OrderPhase::Logistics,
+            Order::ProposeTreaty { .. }
+            | Order::AcceptTreaty { .. }
+            | Order::DeclareWar { .. }
+            | Order::Sabotage { .. }
+            | Order::GiftCredits { .. } => OrderPhase::Diplomacy,
         }
     }
 }
@@ -98,6 +135,14 @@ pub enum RejectReason {
     SlotsFull = 15,
     /// Too many cargo deliveries already in flight.
     CargoPending = 16,
+    /// Another player won the contested hex.
+    LostContest = 17,
+    /// Unknown player or satellite, own team, or a relation that does not fit the order.
+    BadTarget = 18,
+    /// Sabotage needs a state of war with the owner.
+    NotAtWar = 19,
+    /// No open proposal from that team.
+    NoProposal = 20,
 }
 
 impl RejectReason {
@@ -121,6 +166,10 @@ impl RejectReason {
             RejectReason::LauncherBusy => "launcher_busy",
             RejectReason::SlotsFull => "slots_full",
             RejectReason::CargoPending => "cargo_pending",
+            RejectReason::LostContest => "lost_contest",
+            RejectReason::BadTarget => "bad_target",
+            RejectReason::NotAtWar => "not_at_war",
+            RejectReason::NoProposal => "no_proposal",
         }
     }
 

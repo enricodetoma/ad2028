@@ -18,6 +18,7 @@
 
 pub mod climate;
 pub mod data;
+pub mod diplomacy;
 pub mod economy;
 pub mod fixed;
 pub mod goals;
@@ -39,6 +40,7 @@ mod tests;
 
 pub use data::orbit::{OrbitalNode, SatelliteKind};
 pub use data::superpowers::Superpower;
+pub use diplomacy::{Proposal, Relation, TreatyKind};
 pub use fixed::Permille;
 pub use goals::{GoalId, GoalProgress, PlayerPhase};
 pub use hash::Fnv1a64;

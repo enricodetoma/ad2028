@@ -7,6 +7,7 @@ use crate::data::mapgen as mk;
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
+use crate::diplomacy::{pair, Proposal, Relation};
 use crate::goals::{GoalProgress, PlayerPhase};
 use crate::hash::Fnv1a64;
 use crate::hex::HexCoord;
@@ -155,6 +156,8 @@ pub struct GameSetup {
     pub players: u8,
     /// Superpower per seat; `None` assigns them round-robin by seat.
     pub superpowers: [Option<Superpower>; rules::MAX_PLAYERS],
+    /// Lobby team per seat; seats with the same number are permanent teammates, `None` stands alone.
+    pub teams: [Option<u8>; rules::MAX_PLAYERS],
 }
 
 impl GameSetup {
@@ -165,6 +168,7 @@ impl GameSetup {
             radius: mk::DEFAULT_RADIUS,
             players,
             superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
         }
     }
 }
@@ -190,6 +194,8 @@ pub struct GameState {
     pub(crate) climate_level: u8,
     pub(crate) climate_penalty: i64,
     pub(crate) pioneers: Vec<PlayerId>,
+    pub(crate) relations: BTreeMap<(TeamId, TeamId), Relation>,
+    pub(crate) proposals: Vec<Proposal>,
     pub(crate) map: LunarMap,
     pub(crate) rng: Pcg32,
 }
@@ -222,7 +228,10 @@ impl GameState {
                     .unwrap_or(Superpower::Usa);
                 PlayerState {
                     id: s.player,
-                    team: s.player.solo_team(),
+                    team: setup.teams.get(i).copied().flatten().map_or_else(
+                        || TeamId(rules::SOLO_TEAM_BASE.saturating_add(s.player.0)),
+                        TeamId,
+                    ),
                     superpower,
                     stock: rules::STARTING_STOCK.saturating_add(&superpower.starting_bonus()),
                     phase: PlayerPhase::Phase1,
@@ -262,6 +271,8 @@ impl GameState {
             climate_level: 0,
             climate_penalty: 0,
             pioneers: Vec::new(),
+            relations: BTreeMap::new(),
+            proposals: Vec::new(),
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
         };
@@ -273,11 +284,13 @@ impl GameState {
     pub(crate) fn update_vision(&mut self) {
         let radius = rules::VISION_RADIUS;
         for pi in 0..self.players.len() {
-            let owner = self.players.get(pi).map(|p| p.id);
+            let Some(owner) = self.players.get(pi).map(|p| p.id) else {
+                continue;
+            };
             let seen: Vec<usize> = self
                 .structures
                 .values()
-                .filter(|s| Some(s.owner) == owner)
+                .filter(|s| s.owner == owner || self.shares_vision(owner, s.owner))
                 .flat_map(|s| s.coord.spiral(radius))
                 .filter_map(|c| self.map.index_of(c))
                 .collect();
@@ -329,6 +342,30 @@ impl GameState {
     /// Current Credits income reduction in permille.
     pub fn climate_penalty(&self) -> i64 {
         self.climate_penalty
+    }
+
+    /// Relation between two teams (`Peace` unless changed; a team's relation to itself is an alliance).
+    pub fn relation(&self, a: TeamId, b: TeamId) -> Relation {
+        if a == b {
+            return Relation::Alliance;
+        }
+        self.relations
+            .get(&pair(a, b))
+            .copied()
+            .unwrap_or(Relation::Peace)
+    }
+
+    /// Open treaty proposals.
+    pub fn proposals(&self) -> &[Proposal] {
+        &self.proposals
+    }
+
+    /// Whether `a` and `b` share vision (same team or allied teams).
+    pub fn shares_vision(&self, a: PlayerId, b: PlayerId) -> bool {
+        match (self.player(a), self.player(b)) {
+            (Some(x), Some(y)) => self.relation(x.team, y.team) == Relation::Alliance,
+            _ => false,
+        }
     }
 
     /// Players who unlocked Mars first (the "Martian Pioneer" perk).
@@ -385,6 +422,17 @@ impl GameState {
         }
         for p in &self.pioneers {
             h.write_u8(p.0);
+        }
+        for ((a, b), r) in &self.relations {
+            h.write_u8(a.0);
+            h.write_u8(b.0);
+            h.write_u8(r.code());
+        }
+        for p in &self.proposals {
+            h.write_u8(p.from.0);
+            h.write_u8(p.to.0);
+            h.write_u8(p.kind.code());
+            h.write_u32(p.turn);
         }
         h.finish()
     }

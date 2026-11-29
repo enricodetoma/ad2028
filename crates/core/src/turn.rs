@@ -7,15 +7,15 @@
 //! 2. Each order is validated in that order. Affordability, launcher capacity and cargo limits are
 //!    judged against the turn-start state minus what the same player's earlier accepted orders
 //!    reserve (bounces in step 3 do *not* retroactively free budget).
-//! 3. **Conflict rules (placeholder, see `docs/stage-3-plan.md` step 3.11):**
-//!    * different players building on the same hex in the same turn: *all* of those orders bounce;
-//!    * launches to a node with fewer free slots than requested: if two or more players asked,
-//!      *all* requests for that node bounce; if only one player asked, the first ones in canonical
-//!      order get the slots and the rest are rejected as `SlotsFull`.
+//! 3. **Conflict rules (ADR `docs/adr/0002-conflict-rules.md`):**
+//!    * different players building on the same hex: the one whose nearest own structure is closest wins,
+//!      ties by the game PRNG; the others are rejected as `LostContest`;
+//!    * launches to a node with fewer free slots than requested: slots go round-robin to the players
+//!      with fewer satellites at that node first (ties by PRNG); the rest are rejected as `SlotsFull`.
 //!
-//!    Bounced orders cost nothing.
+//!    Losing orders cost nothing.
 //! 4. Surviving orders are applied in canonical order and paid from the real stock.
-//! 5. End of turn, in this order: Earth cargo arrives, the economy runs (production, upkeep,
+//! 5. Mutual treaty proposals are concluded, then end of turn, in this order: Earth cargo arrives, the economy runs (production, upkeep,
 //!    shortages), satellites arrive, construction progresses, the climate advances, goals are
 //!    evaluated, vision is updated and the turn counter advances.
 //!
@@ -27,9 +27,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::data::buildings;
 use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
+use crate::diplomacy::{pair, Proposal, Relation, TreatyKind};
 use crate::goals::GoalId;
 use crate::hex::HexCoord;
-use crate::ids::PlayerId;
+use crate::ids::{PlayerId, TeamId};
 use crate::orders::{Order, RejectReason, Submission};
 use crate::resources::{ResourceKind, Stock};
 use crate::state::{GameState, Satellite, Structure, StructureKind};
@@ -161,6 +162,51 @@ pub enum Event {
         /// Who.
         player: PlayerId,
     },
+    /// A team offered a treaty to another team.
+    TreatyProposed {
+        /// Proposing player.
+        from: PlayerId,
+        /// A player of the receiving team.
+        to: PlayerId,
+        /// What is offered.
+        kind: TreatyKind,
+    },
+    /// A treaty took effect between two teams (representatives are their lowest-id players).
+    TreatyConcluded {
+        /// One side.
+        a: PlayerId,
+        /// The other side.
+        b: PlayerId,
+        /// The treaty.
+        kind: TreatyKind,
+    },
+    /// A team declared war on another.
+    WarDeclared {
+        /// The declaring player.
+        by: PlayerId,
+        /// A player of the target team.
+        on: PlayerId,
+    },
+    /// An enemy satellite was destroyed.
+    SatelliteDestroyed {
+        /// The saboteur.
+        by: PlayerId,
+        /// The owner who lost it.
+        owner: PlayerId,
+        /// Satellite id.
+        id: u32,
+        /// Where it was.
+        node: OrbitalNode,
+    },
+    /// Credits were given to a teammate.
+    GiftSent {
+        /// Giver.
+        from: PlayerId,
+        /// Receiver.
+        to: PlayerId,
+        /// Amount.
+        amount: i64,
+    },
     /// The turn counter advanced to this value.
     TurnAdvanced {
         /// The new current turn.
@@ -211,6 +257,25 @@ enum Accepted {
         node: OrbitalNode,
         cost: Stock,
     },
+    Propose {
+        to: PlayerId,
+        kind: TreatyKind,
+    },
+    Accept {
+        from: PlayerId,
+    },
+    War {
+        on: PlayerId,
+    },
+    Sabotage {
+        id: u32,
+        cost: Stock,
+    },
+    Gift {
+        to: PlayerId,
+        amount: i64,
+        cost: Stock,
+    },
 }
 
 struct Pending {
@@ -224,6 +289,7 @@ struct Running {
     stock: Stock,
     targeted: BTreeSet<HexCoord>,
     demolished: BTreeSet<HexCoord>,
+    sabotaged: BTreeSet<u32>,
     cargo_pending: usize,
     mass_driver_left: u32,
     launchpad_left: u32,
@@ -282,6 +348,7 @@ pub fn resolve_turn(
                     stock: p.stock,
                     targeted: BTreeSet::new(),
                     demolished: BTreeSet::new(),
+                    sabotaged: BTreeSet::new(),
                     cargo_pending: p.cargo_due.len(),
                     mass_driver_left: md,
                     launchpad_left: lp,
@@ -316,28 +383,63 @@ pub fn resolve_turn(
         }
     }
 
-    // 3a. Hex conflicts: different players building on the same hex all bounce.
-    let mut by_coord: BTreeMap<HexCoord, Vec<PlayerId>> = BTreeMap::new();
-    for p in &pending {
+    // 3. Conflicts (ADR 0002). Losers are rejected and pay nothing.
+    let mut contested: Vec<Event> = Vec::new();
+    let mut dropped: BTreeSet<usize> = BTreeSet::new();
+
+    // 3a. Hex conflicts: the contender whose nearest own structure is closest wins; ties are
+    // broken with the game PRNG (contenders sorted by player id first, so arrival order is irrelevant).
+    let mut by_coord: BTreeMap<HexCoord, Vec<usize>> = BTreeMap::new();
+    for (i, p) in pending.iter().enumerate() {
         if let Accepted::Build { coord, .. } = p.what {
-            by_coord.entry(coord).or_default().push(p.player);
+            by_coord.entry(coord).or_default().push(i);
         }
     }
-    let mut contested: Vec<Event> = Vec::new();
-    let mut bounced_hexes: BTreeSet<HexCoord> = BTreeSet::new();
-    for (coord, mut players) in by_coord {
+    for (coord, idxs) in by_coord {
+        let mut players: Vec<PlayerId> = idxs
+            .iter()
+            .filter_map(|i| pending.get(*i).map(|p| p.player))
+            .collect();
         players.sort();
         players.dedup();
-        if players.len() > 1 {
-            bounced_hexes.insert(coord);
-            contested.push(Event::HexContested {
-                coord,
-                contenders: players,
-            });
+        if players.len() < 2 {
+            continue;
         }
+        let keyed: Vec<(u32, PlayerId)> = players
+            .iter()
+            .map(|pl| {
+                let d = state
+                    .structures
+                    .values()
+                    .filter(|s| s.owner == *pl)
+                    .map(|s| s.coord.distance(coord))
+                    .min()
+                    .unwrap_or(u32::MAX);
+                (d, *pl)
+            })
+            .collect();
+        let ranked = rank_with_ties(keyed, &mut state.rng);
+        let winner = ranked.first().copied();
+        for i in idxs {
+            if let Some(p) = pending.get(i) {
+                if Some(p.player) != winner {
+                    rejected.push(Event::OrderRejected {
+                        player: p.player,
+                        index: p.index,
+                        reason: RejectReason::LostContest,
+                    });
+                    dropped.insert(i);
+                }
+            }
+        }
+        contested.push(Event::HexContested {
+            coord,
+            contenders: players,
+        });
     }
 
-    // 3b. Slot conflicts per orbital node.
+    // 3b. Slot conflicts per orbital node: when requests exceed the free slots, players with fewer
+    // satellites at the node are served first (ties by PRNG), one slot per player per round.
     let mut occupied: BTreeMap<OrbitalNode, u32> = BTreeMap::new();
     for s in state.satellites.values() {
         let slot = occupied.entry(s.node).or_insert(0);
@@ -349,7 +451,6 @@ pub fn resolve_turn(
             requests.entry(node).or_default().push(i);
         }
     }
-    let mut dropped: BTreeSet<usize> = BTreeSet::new();
     for (node, idxs) in requests {
         let free = node
             .slots()
@@ -357,20 +458,46 @@ pub fn resolve_turn(
         if u32::try_from(idxs.len()).unwrap_or(u32::MAX) <= free {
             continue;
         }
-        let mut players: Vec<PlayerId> = idxs
-            .iter()
-            .filter_map(|i| pending.get(*i).map(|p| p.player))
+        let mut queues: BTreeMap<PlayerId, Vec<usize>> = BTreeMap::new();
+        for i in &idxs {
+            if let Some(p) = pending.get(*i) {
+                queues.entry(p.player).or_default().push(*i);
+            }
+        }
+        let keyed: Vec<(u32, PlayerId)> = queues
+            .keys()
+            .map(|pl| {
+                let own = state
+                    .satellites
+                    .values()
+                    .filter(|s| s.node == node && s.owner == *pl)
+                    .count();
+                (u32::try_from(own).unwrap_or(u32::MAX), *pl)
+            })
             .collect();
-        players.sort();
-        players.dedup();
-        if players.len() > 1 {
-            contested.push(Event::SlotContested {
-                node,
-                contenders: players,
-            });
-            dropped.extend(idxs);
-        } else {
-            for i in idxs.iter().skip(free as usize) {
+        let ranked = rank_with_ties(keyed, &mut state.rng);
+        let mut granted: BTreeSet<usize> = BTreeSet::new();
+        let mut left = free;
+        while left > 0 {
+            let mut progressed = false;
+            for pl in &ranked {
+                if left == 0 {
+                    break;
+                }
+                if let Some(q) = queues.get_mut(pl) {
+                    if !q.is_empty() {
+                        granted.insert(q.remove(0));
+                        left -= 1;
+                        progressed = true;
+                    }
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+        for i in &idxs {
+            if !granted.contains(i) {
                 if let Some(p) = pending.get(*i) {
                     rejected.push(Event::OrderRejected {
                         player: p.player,
@@ -381,6 +508,11 @@ pub fn resolve_turn(
                 dropped.insert(*i);
             }
         }
+        if ranked.len() > 1 {
+            let mut contenders = ranked.clone();
+            contenders.sort();
+            contested.push(Event::SlotContested { node, contenders });
+        }
     }
 
     // 4. Apply survivors in canonical order.
@@ -389,16 +521,17 @@ pub fn resolve_turn(
         if dropped.contains(&i) {
             continue;
         }
-        if let Accepted::Build { coord, .. } = p.what {
-            if bounced_hexes.contains(&coord) {
-                continue;
-            }
-        }
         apply(state, p, &mut applied, &mut rejected);
     }
 
+    finalize_diplomacy(state, &mut applied);
+
     // 5. End of turn.
     let mut tail: Vec<Event> = Vec::new();
+    let now = state.turn;
+    state
+        .proposals
+        .retain(|p| now <= p.turn.saturating_add(rules::PROPOSAL_TTL));
     crate::economy::run(state, &mut tail);
     crate::climate::run(state, &mut tail);
     crate::goals::evaluate(state, &mut tail);
@@ -413,6 +546,25 @@ pub fn resolve_turn(
     events.extend(tail);
     events.push(Event::TurnAdvanced { turn: state.turn });
     Ok(TurnReport { resolved, events })
+}
+
+/// Orders contenders by `(key, id)`; players with an equal key are shuffled with the PRNG.
+fn rank_with_ties(mut keyed: Vec<(u32, PlayerId)>, rng: &mut crate::rng::Pcg32) -> Vec<PlayerId> {
+    keyed.sort();
+    let mut out: Vec<PlayerId> = Vec::with_capacity(keyed.len());
+    let mut i = 0;
+    while i < keyed.len() {
+        let key = keyed.get(i).map(|k| k.0);
+        let mut j = i;
+        while keyed.get(j).map(|k| k.0) == key {
+            j += 1;
+        }
+        let mut group: Vec<PlayerId> = keyed.get(i..j).unwrap_or(&[]).iter().map(|k| k.1).collect();
+        rng.shuffle(&mut group);
+        out.extend(group);
+        i = j;
+    }
+    out
 }
 
 /// Static validation of one order. Reserves budget in `run` when accepted.
@@ -522,6 +674,123 @@ fn validate(
                 cost,
             })
         }
+        Order::ProposeTreaty { to, kind } => {
+            let (me, other) = teams(state, player, to)?;
+            if me == other || state.relation(me, other) != kind.requires() {
+                return Err(RejectReason::BadTarget);
+            }
+            Ok(Accepted::Propose { to, kind })
+        }
+        Order::AcceptTreaty { from } => {
+            let (me, other) = teams(state, player, from)?;
+            let open = state.proposals.iter().any(|p| {
+                p.from == other && p.to == me && state.turn <= p.turn + rules::PROPOSAL_TTL
+            });
+            if !open {
+                return Err(RejectReason::NoProposal);
+            }
+            Ok(Accepted::Accept { from })
+        }
+        Order::DeclareWar { on } => {
+            let (me, other) = teams(state, player, on)?;
+            if me == other || state.relation(me, other) == Relation::War {
+                return Err(RejectReason::BadTarget);
+            }
+            Ok(Accepted::War { on })
+        }
+        Order::Sabotage { satellite } => {
+            let sat = state
+                .satellites
+                .get(&satellite)
+                .ok_or(RejectReason::BadTarget)?;
+            let (me, other) = teams(state, player, sat.owner)?;
+            if me == other || sat.arrival_turn > state.turn {
+                return Err(RejectReason::BadTarget);
+            }
+            if state.relation(me, other) != Relation::War {
+                return Err(RejectReason::NotAtWar);
+            }
+            if run.launchers_total == 0 {
+                return Err(RejectReason::NoLauncher);
+            }
+            if !run.sabotaged.insert(satellite) {
+                return Err(RejectReason::DuplicateTarget);
+            }
+            let cost = rules::SABOTAGE_COST;
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::Sabotage {
+                id: satellite,
+                cost,
+            })
+        }
+        Order::GiftCredits { to, amount } => {
+            let (me, other) = teams(state, player, to)?;
+            if to == player || me != other || !(1..=rules::MAX_GIFT).contains(&amount) {
+                return Err(RejectReason::BadTarget);
+            }
+            let cost = Stock::ZERO.with(ResourceKind::Credits, amount);
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::Gift { to, amount, cost })
+        }
+    }
+}
+
+/// Teams of the sender and of a target player; unknown targets are `BadTarget`.
+fn teams(state: &GameState, a: PlayerId, b: PlayerId) -> Result<(TeamId, TeamId), RejectReason> {
+    let ta = state
+        .player(a)
+        .map(|p| p.team)
+        .ok_or(RejectReason::BadTarget)?;
+    let tb = state
+        .player(b)
+        .map(|p| p.team)
+        .ok_or(RejectReason::BadTarget)?;
+    Ok((ta, tb))
+}
+
+/// The lowest-id player of a team (stands for the team in events).
+fn representative(state: &GameState, team: TeamId) -> PlayerId {
+    state
+        .players
+        .iter()
+        .filter(|p| p.team == team)
+        .map(|p| p.id)
+        .min()
+        .unwrap_or(PlayerId(0))
+}
+
+/// Sets the relation between two teams and clears their open proposals.
+fn conclude(
+    state: &mut GameState,
+    a: TeamId,
+    b: TeamId,
+    kind: TreatyKind,
+    events: &mut Vec<Event>,
+) {
+    state.relations.insert(pair(a, b), kind.result());
+    state
+        .proposals
+        .retain(|p| !((p.from == a && p.to == b) || (p.from == b && p.to == a)));
+    let (ra, rb) = (representative(state, a), representative(state, b));
+    events.push(Event::TreatyConcluded {
+        a: ra.min(rb),
+        b: ra.max(rb),
+        kind,
+    });
+}
+
+/// Turns two mutual proposals of the same kind into a treaty.
+fn finalize_diplomacy(state: &mut GameState, events: &mut Vec<Event>) {
+    let list: Vec<Proposal> = state.proposals.clone();
+    for p in list {
+        let mutual = state
+            .proposals
+            .iter()
+            .any(|q| q.from == p.to && q.to == p.from && q.kind == p.kind)
+            && state.proposals.contains(&p);
+        if mutual && state.relation(p.from, p.to) == p.kind.requires() {
+            conclude(state, p.from, p.to, p.kind, events);
+        }
     }
 }
 
@@ -543,10 +812,15 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
     };
     let charge = |cost: &Stock| stock.checked_sub(cost).filter(|s| s.covers(&Stock::ZERO));
     let outcome: Option<Stock> = match p.what {
-        Accepted::Build { cost, .. } | Accepted::Cargo { cost } | Accepted::Launch { cost, .. } => {
-            charge(&cost)
-        }
-        Accepted::Demolish { .. } => Some(stock),
+        Accepted::Build { cost, .. }
+        | Accepted::Cargo { cost }
+        | Accepted::Launch { cost, .. }
+        | Accepted::Sabotage { cost, .. }
+        | Accepted::Gift { cost, .. } => charge(&cost),
+        Accepted::Demolish { .. }
+        | Accepted::Propose { .. }
+        | Accepted::Accept { .. }
+        | Accepted::War { .. } => Some(stock),
     };
     let Some(new_stock) = outcome else {
         rejected.push(Event::OrderRejected {
@@ -621,6 +895,96 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 kind,
                 node,
                 arrival,
+            });
+        }
+        Accepted::Propose { to, kind } => {
+            let (Some(from_team), Some(to_team)) = (
+                state.player(p.player).map(|x| x.team),
+                state.player(to).map(|x| x.team),
+            ) else {
+                return;
+            };
+            state
+                .proposals
+                .retain(|q| !(q.from == from_team && q.to == to_team && q.kind == kind));
+            state.proposals.push(Proposal {
+                from: from_team,
+                to: to_team,
+                kind,
+                turn,
+            });
+            applied.push(Event::TreatyProposed {
+                from: p.player,
+                to,
+                kind,
+            });
+        }
+        Accepted::Accept { from } => {
+            let (Some(me), Some(other)) = (
+                state.player(p.player).map(|x| x.team),
+                state.player(from).map(|x| x.team),
+            ) else {
+                return;
+            };
+            let kind = state
+                .proposals
+                .iter()
+                .find(|q| q.from == other && q.to == me)
+                .map(|q| q.kind);
+            match kind {
+                Some(kind) if state.relation(me, other) == kind.requires() => {
+                    conclude(state, me, other, kind, applied);
+                }
+                _ => {
+                    rejected.push(Event::OrderRejected {
+                        player: p.player,
+                        index: p.index,
+                        reason: RejectReason::NoProposal,
+                    });
+                    return;
+                }
+            }
+        }
+        Accepted::War { on } => {
+            let (Some(me), Some(other)) = (
+                state.player(p.player).map(|x| x.team),
+                state.player(on).map(|x| x.team),
+            ) else {
+                return;
+            };
+            state.relations.insert(pair(me, other), Relation::War);
+            state
+                .proposals
+                .retain(|q| !((q.from == me && q.to == other) || (q.from == other && q.to == me)));
+            applied.push(Event::WarDeclared { by: p.player, on });
+        }
+        Accepted::Sabotage { id, .. } => match state.satellites.remove(&id) {
+            Some(sat) => applied.push(Event::SatelliteDestroyed {
+                by: p.player,
+                owner: sat.owner,
+                id,
+                node: sat.node,
+            }),
+            None => {
+                rejected.push(Event::OrderRejected {
+                    player: p.player,
+                    index: p.index,
+                    reason: RejectReason::BadTarget,
+                });
+                return;
+            }
+        },
+        Accepted::Gift { to, amount, .. } => {
+            if let Some(rec) = state.players.iter_mut().find(|x| x.id == to) {
+                rec.stock = rec.stock.saturating_add_capped(
+                    &Stock::ZERO.with(ResourceKind::Credits, amount),
+                    rules::STOCK_CAP,
+                );
+            }
+            applied.push(Event::GiftSent {
+                from: p.player,
+                to,
+                amount,
             });
         }
     }

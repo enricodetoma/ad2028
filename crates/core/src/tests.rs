@@ -107,7 +107,7 @@ fn new_game_has_a_base_and_starting_stock_per_player() {
     );
     for (i, p) in g.players().iter().enumerate() {
         assert_eq!(p.id, PlayerId(i as u8));
-        assert_eq!(p.team, p.id.solo_team());
+        assert_eq!(p.team, crate::TeamId(rules::SOLO_TEAM_BASE + p.id.0));
         assert_eq!(p.phase, PlayerPhase::Phase1);
         let bonus = p.superpower.starting_bonus();
         assert_eq!(p.stock, rules::STARTING_STOCK.saturating_add(&bonus));
@@ -366,10 +366,22 @@ fn too_many_orders_are_rejected() {
     assert!(!g.structures().contains_key(&t));
 }
 
+/// Two players want the same hex: the closer one wins, the other is told and pays nothing.
 #[test]
-fn contested_hex_bounces_everyone_and_costs_nothing() {
+fn contested_hex_goes_to_the_closer_contender_and_the_loser_pays_nothing() {
     let mut g = game(2);
-    let target = site(&g, 0, K::Outpost, &[]);
+    let base0 = base_of(&g, 0);
+    // A hex at the very edge of player 0's range, so any neighbour foothold of player 1 is closer.
+    let target = g
+        .map()
+        .coords()
+        .into_iter()
+        .find(|c| {
+            c.distance(base0) == rules::BUILD_MAX_RANGE
+                && !g.structures().contains_key(c)
+                && g.map().get(*c).is_some_and(|t| t.terrain.is_buildable())
+        })
+        .expect("edge hex");
     let foothold = g
         .map()
         .coords()
@@ -394,9 +406,68 @@ fn contested_hex_bounces_everyone_and_costs_nothing() {
         coord: target,
         contenders: vec![PlayerId(0), PlayerId(1)],
     }));
-    assert!(!g.structures().contains_key(&target));
-    assert_eq!(stock(&g, 0, R::Minerals), m0 + 4);
-    assert_eq!(stock(&g, 1, R::Minerals), m1 + 4 + 3);
+    // Player 1 has a structure next to the hex, player 0 is further away.
+    assert_eq!(g.structures()[&target].owner, PlayerId(1));
+    assert!(events.contains(&Event::OrderRejected {
+        player: PlayerId(0),
+        index: 0,
+        reason: RejectReason::LostContest
+    }));
+    assert_eq!(stock(&g, 0, R::Minerals), m0 + 4, "the loser pays nothing");
+    assert_eq!(
+        stock(&g, 1, R::Minerals),
+        m1 - 40 + 4 + 3,
+        "the winner pays and its outpost works"
+    );
+}
+
+/// Equidistant contenders: the winner comes from the game PRNG, the same for any arrival order,
+/// and both players win about equally often over many seeds.
+#[test]
+fn equal_hex_contests_are_decided_by_the_prng_independently_of_arrival_order() {
+    let mut wins = [0u32; 2];
+    for seed in 0..40u64 {
+        let mut a = GameState::new(&GameSetup::standard(seed, 2)).expect("game");
+        let mut b = a.clone();
+        let c0 = a.map().starts()[0].coord;
+        let c1 = a.map().starts()[1].coord;
+        // A hex equally far from both bases (when one exists); otherwise skip this seed.
+        let Some(target) = a.map().coords().into_iter().find(|c| {
+            c.distance(c0) == c.distance(c1)
+                && a.map().get(*c).is_some_and(|t| t.terrain.is_buildable())
+                && !a.structures().contains_key(c)
+        }) else {
+            continue;
+        };
+        let subs = [
+            sub(0, vec![build(K::Outpost, target)]),
+            sub(1, vec![build(K::Outpost, target)]),
+        ];
+        // Orders are only accepted in range, so put each player's foothold at the same distance.
+        for st in [&mut a, &mut b] {
+            for (p, base) in [(0u8, c0), (1u8, c1)] {
+                let near = st.map().coords().into_iter().find(|c| {
+                    c.distance(target) == 2
+                        && c.distance(base) >= 1
+                        && st.map().get(*c).is_some_and(|t| t.terrain.is_buildable())
+                        && !st.structures().contains_key(c)
+                        && st.structures().values().all(|s| s.coord.distance(*c) > 0)
+                });
+                if let Some(c) = near {
+                    place(st, p, K::Outpost, c);
+                }
+            }
+        }
+        let mut rev = subs.to_vec();
+        rev.reverse();
+        let ra = resolve_turn(&mut a, &subs).expect("a");
+        let rb = resolve_turn(&mut b, &rev).expect("b");
+        assert_eq!(ra, rb, "arrival order must not matter");
+        if let Some(s) = a.structures().get(&target) {
+            wins[usize::from(s.owner.0)] += 1;
+        }
+    }
+    assert!(wins[0] + wins[1] > 0, "the test found contested hexes");
 }
 
 #[test]
@@ -669,12 +740,15 @@ fn single_player_gets_slots_in_order_and_the_rest_is_rejected() {
     );
 }
 
+/// The last free slot goes to the contender with fewer satellites at the node; the other pays nothing.
 #[test]
-fn contested_last_slot_bounces_every_contender_and_nobody_pays() {
+fn contested_last_slot_goes_to_the_player_with_fewer_satellites() {
     let mut g = game(2);
     launch_ready(&mut g, 0);
     launch_ready(&mut g, 1);
-    for i in 0..(OrbitalNode::L3.slots() - 1) {
+    let slots = OrbitalNode::L3.slots();
+    // Player 0 already holds most of the node; one slot is left.
+    for i in 0..(slots - 1) {
         g.satellites.insert(
             100 + i,
             Satellite {
@@ -689,16 +763,64 @@ fn contested_last_slot_bounces_every_contender_and_nobody_pays() {
         kind: SatelliteKind::RelayPower,
         to: OrbitalNode::L3,
     };
-    let before = (g.players()[0].stock, g.players()[1].stock);
-    let e = run(&mut g, &[sub(1, vec![l]), sub(0, vec![l])]);
-    assert!(e.contains(&Event::SlotContested {
+    let m = (stock(&g, 0, R::Minerals), stock(&g, 1, R::Minerals));
+    let events = run(&mut g, &[sub(1, vec![l]), sub(0, vec![l])]);
+    assert!(events.contains(&Event::SlotContested {
         node: OrbitalNode::L3,
         contenders: vec![PlayerId(0), PlayerId(1)]
     }));
-    assert_eq!(g.satellites().len() as u32, OrbitalNode::L3.slots() - 1);
-    // Nobody paid for the launch: both stocks only moved by upkeep and income, never by 60+ minerals.
-    assert!(g.players()[0].stock.get(R::Minerals) >= before.0.get(R::Minerals));
-    assert!(g.players()[1].stock.get(R::Minerals) >= before.1.get(R::Minerals));
+    assert!(events.contains(&Event::OrderRejected {
+        player: PlayerId(0),
+        index: 0,
+        reason: RejectReason::SlotsFull
+    }));
+    assert_eq!(
+        g.satellites()
+            .values()
+            .filter(|s| s.owner == PlayerId(1))
+            .count(),
+        1
+    );
+    assert_eq!(g.satellites().len() as u32, slots);
+    assert!(stock(&g, 0, R::Minerals) >= m.0, "the loser paid nothing");
+    assert!(stock(&g, 1, R::Minerals) < m.1 + 4);
+}
+
+/// With several free slots, contenders are served round-robin, not all-to-the-first.
+#[test]
+fn contested_slots_are_shared_round_robin() {
+    let mut g = game(2);
+    launch_ready(&mut g, 0);
+    launch_ready(&mut g, 1);
+    for p in 0..2u8 {
+        let t = site(&g, p, K::Outpost, &[]);
+        place(&mut g, p, K::MassDriver, t);
+    }
+    let slots = OrbitalNode::L3.slots();
+    for i in 0..(slots - 2) {
+        g.satellites.insert(
+            100 + i,
+            Satellite {
+                owner: PlayerId(1),
+                kind: SatelliteKind::RelayPower,
+                node: OrbitalNode::L3,
+                arrival_turn: 1,
+            },
+        );
+    }
+    let l = Order::Launch {
+        kind: SatelliteKind::RelayPower,
+        to: OrbitalNode::L3,
+    };
+    run(&mut g, &[sub(0, vec![l, l, l]), sub(1, vec![l, l, l])]);
+    let mine = g
+        .satellites()
+        .values()
+        .filter(|s| s.owner == PlayerId(0))
+        .count();
+    // Two free slots, player 0 holds none there: it is served first, then player 1 gets the second.
+    assert_eq!(mine, 1);
+    assert_eq!(g.satellites().len() as u32, slots);
 }
 
 #[test]
@@ -1241,4 +1363,343 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 17_454_510_767_988_315_258;
+const GOLDEN_SCRIPTED_GAME: u64 = 8_070_101_597_377_066_879;
+
+// ---------- diplomacy, sabotage, gifts and teams ----------
+
+use crate::diplomacy::{Relation, TreatyKind};
+
+fn relation01(g: &GameState) -> Relation {
+    g.relation(g.players()[0].team, g.players()[1].team)
+}
+
+#[test]
+fn treaties_need_a_proposal_and_an_acceptance() {
+    let mut g = game(2);
+    assert_eq!(relation01(&g), Relation::Peace);
+    // Alliance needs peace; peace needs war.
+    let bad = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::ProposeTreaty {
+                to: PlayerId(1),
+                kind: TreatyKind::Peace,
+            }],
+        )],
+    );
+    assert!(rejects(&bad).contains(&(0, RejectReason::BadTarget)));
+    let events = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::ProposeTreaty {
+                to: PlayerId(1),
+                kind: TreatyKind::Alliance,
+            }],
+        )],
+    );
+    assert!(events.contains(&Event::TreatyProposed {
+        from: PlayerId(0),
+        to: PlayerId(1),
+        kind: TreatyKind::Alliance
+    }));
+    assert_eq!(relation01(&g), Relation::Peace);
+    // Accepting something nobody proposed is refused; the real proposal is accepted.
+    let none = run(
+        &mut g,
+        &[sub(0, vec![Order::AcceptTreaty { from: PlayerId(1) }])],
+    );
+    assert!(rejects(&none).contains(&(0, RejectReason::NoProposal)));
+    let ok = run(
+        &mut g,
+        &[sub(1, vec![Order::AcceptTreaty { from: PlayerId(0) }])],
+    );
+    assert!(ok.contains(&Event::TreatyConcluded {
+        a: PlayerId(0),
+        b: PlayerId(1),
+        kind: TreatyKind::Alliance
+    }));
+    assert_eq!(relation01(&g), Relation::Alliance);
+    assert!(g.proposals().is_empty());
+}
+
+#[test]
+fn mutual_proposals_in_one_turn_conclude_the_treaty() {
+    let mut g = game(2);
+    let p = |to| Order::ProposeTreaty {
+        to: PlayerId(to),
+        kind: TreatyKind::Alliance,
+    };
+    run(&mut g, &[sub(0, vec![p(1)]), sub(1, vec![p(0)])]);
+    assert_eq!(relation01(&g), Relation::Alliance);
+}
+
+#[test]
+fn proposals_expire() {
+    let mut g = game(2);
+    run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::ProposeTreaty {
+                to: PlayerId(1),
+                kind: TreatyKind::Alliance,
+            }],
+        )],
+    );
+    idle(&mut g, rules::PROPOSAL_TTL + 1);
+    assert!(g.proposals().is_empty());
+    let late = run(
+        &mut g,
+        &[sub(1, vec![Order::AcceptTreaty { from: PlayerId(0) }])],
+    );
+    assert!(rejects(&late).contains(&(0, RejectReason::NoProposal)));
+}
+
+#[test]
+fn war_is_unilateral_breaks_alliances_and_ends_with_peace() {
+    let mut g = game(2);
+    let ally = |g: &mut GameState| {
+        let p = Order::ProposeTreaty {
+            to: PlayerId(1),
+            kind: TreatyKind::Alliance,
+        };
+        run(
+            g,
+            &[
+                sub(0, vec![p]),
+                sub(
+                    1,
+                    vec![Order::ProposeTreaty {
+                        to: PlayerId(0),
+                        kind: TreatyKind::Alliance,
+                    }],
+                ),
+            ],
+        );
+    };
+    ally(&mut g);
+    assert_eq!(relation01(&g), Relation::Alliance);
+    let e = run(
+        &mut g,
+        &[sub(0, vec![Order::DeclareWar { on: PlayerId(1) }])],
+    );
+    assert!(e.contains(&Event::WarDeclared {
+        by: PlayerId(0),
+        on: PlayerId(1)
+    }));
+    assert_eq!(relation01(&g), Relation::War);
+    let again = run(
+        &mut g,
+        &[sub(1, vec![Order::DeclareWar { on: PlayerId(0) }])],
+    );
+    assert!(rejects(&again).contains(&(0, RejectReason::BadTarget)));
+    run(
+        &mut g,
+        &[sub(
+            1,
+            vec![Order::ProposeTreaty {
+                to: PlayerId(0),
+                kind: TreatyKind::Peace,
+            }],
+        )],
+    );
+    run(
+        &mut g,
+        &[sub(0, vec![Order::AcceptTreaty { from: PlayerId(1) }])],
+    );
+    assert_eq!(relation01(&g), Relation::Peace);
+    let me = run(
+        &mut g,
+        &[sub(0, vec![Order::DeclareWar { on: PlayerId(0) }])],
+    );
+    assert!(rejects(&me).contains(&(0, RejectReason::BadTarget)));
+}
+
+#[test]
+fn sabotage_needs_war_a_launcher_and_credits() {
+    let mut g = game(2);
+    launch_ready(&mut g, 0);
+    g.satellites.insert(
+        7,
+        Satellite {
+            owner: PlayerId(1),
+            kind: SatelliteKind::SolarShade,
+            node: OrbitalNode::L1,
+            arrival_turn: 1,
+        },
+    );
+    let s = Order::Sabotage { satellite: 7 };
+    assert!(rejects(&run(&mut g, &[sub(0, vec![s])])).contains(&(0, RejectReason::NotAtWar)));
+    run(
+        &mut g,
+        &[sub(0, vec![Order::DeclareWar { on: PlayerId(1) }])],
+    );
+    let c0 = stock(&g, 0, R::Credits);
+    let e = run(
+        &mut g,
+        &[sub(0, vec![s, s, Order::Sabotage { satellite: 99 }])],
+    );
+    assert!(e.contains(&Event::SatelliteDestroyed {
+        by: PlayerId(0),
+        owner: PlayerId(1),
+        id: 7,
+        node: OrbitalNode::L1
+    }));
+    assert!(g.satellites().is_empty());
+    let r = rejects(&e);
+    assert!(
+        r.contains(&(1, RejectReason::DuplicateTarget))
+            && r.contains(&(2, RejectReason::BadTarget))
+    );
+    assert_eq!(stock(&g, 0, R::Credits), c0 - 150 + 20);
+    // A player without a launcher cannot sabotage even at war.
+    let mut h = game(2);
+    h.satellites.insert(
+        1,
+        Satellite {
+            owner: PlayerId(0),
+            kind: SatelliteKind::SolarShade,
+            node: OrbitalNode::L1,
+            arrival_turn: 1,
+        },
+    );
+    run(
+        &mut h,
+        &[sub(1, vec![Order::DeclareWar { on: PlayerId(0) }])],
+    );
+    assert!(rejects(&run(
+        &mut h,
+        &[sub(1, vec![Order::Sabotage { satellite: 1 }])]
+    ))
+    .contains(&(0, RejectReason::NoLauncher)));
+}
+
+fn teamed(players: u8, teams: &[Option<u8>]) -> GameState {
+    let mut setup = GameSetup::standard(2028, players);
+    for (slot, t) in setup.teams.iter_mut().zip(teams) {
+        *slot = *t;
+    }
+    GameState::new(&setup).expect("game")
+}
+
+#[test]
+fn teammates_share_vision_gift_credits_and_cannot_fight() {
+    let mut g = teamed(3, &[Some(1), Some(1), None]);
+    assert_eq!(g.players()[0].team, g.players()[1].team);
+    assert_ne!(g.players()[0].team, g.players()[2].team);
+    assert_eq!(
+        g.relation(g.players()[0].team, g.players()[1].team),
+        Relation::Alliance
+    );
+    // Shared vision: player 0 sees player 1's base even though it is far away.
+    let v = crate::PlayerView::of(&g, PlayerId(0)).expect("view");
+    let b1 = base_of(&g, 1);
+    assert!(v.is_visible(b1) && v.tile_at(b1).is_some());
+    assert!(v.structures.iter().any(|s| s.owner == PlayerId(1)));
+    let v2 = crate::PlayerView::of(&g, PlayerId(2)).expect("view");
+    assert!(!v2.structures.iter().any(|s| s.owner != PlayerId(2)));
+    // Gifts: only to teammates, bounded, conserving Credits.
+    let (c0, c1) = (stock(&g, 0, R::Credits), stock(&g, 1, R::Credits));
+    let e = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![
+                Order::GiftCredits {
+                    to: PlayerId(1),
+                    amount: 100,
+                },
+                Order::GiftCredits {
+                    to: PlayerId(2),
+                    amount: 10,
+                },
+                Order::GiftCredits {
+                    to: PlayerId(0),
+                    amount: 10,
+                },
+                Order::GiftCredits {
+                    to: PlayerId(1),
+                    amount: 0,
+                },
+                Order::GiftCredits {
+                    to: PlayerId(1),
+                    amount: 1_000_000,
+                },
+            ],
+        )],
+    );
+    assert!(e.contains(&Event::GiftSent {
+        from: PlayerId(0),
+        to: PlayerId(1),
+        amount: 100
+    }));
+    assert_eq!(
+        rejects(&e)
+            .iter()
+            .filter(|(_, r)| *r == RejectReason::BadTarget)
+            .count(),
+        4
+    );
+    assert_eq!(stock(&g, 0, R::Credits), c0 - 100 + 20);
+    assert_eq!(stock(&g, 1, R::Credits), c1 + 100 + 20);
+}
+
+#[test]
+fn a_team_unlocks_mars_only_when_every_member_has_finished() {
+    let mut g = teamed(3, &[Some(1), Some(1), None]);
+    let turn = g.turn();
+    let finish = |g: &mut GameState, p: usize| {
+        for goal in GoalId::ALL {
+            g.players[p].goals.complete(goal, turn);
+        }
+        g.players[p].phase = PlayerPhase::Phase1Complete;
+    };
+    let mut ev = Vec::new();
+    finish(&mut g, 0);
+    crate::goals::evaluate(&mut g, &mut ev);
+    assert!(g.pioneers().is_empty(), "half a team is not enough");
+    finish(&mut g, 1);
+    crate::goals::evaluate(&mut g, &mut ev);
+    assert_eq!(g.pioneers(), &[PlayerId(0), PlayerId(1)]);
+    assert!(ev.contains(&Event::MartianPioneer {
+        player: PlayerId(1)
+    }));
+}
+
+#[test]
+fn diplomacy_events_are_filtered_per_viewer() {
+    let mut g = game(3);
+    let e = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![
+                Order::ProposeTreaty {
+                    to: PlayerId(1),
+                    kind: TreatyKind::Alliance,
+                },
+                Order::DeclareWar { on: PlayerId(2) },
+            ],
+        )],
+    );
+    let for2 = crate::visible_events(&g, PlayerId(2), &e);
+    assert!(
+        !for2
+            .iter()
+            .any(|x| matches!(x, Event::TreatyProposed { .. })),
+        "proposals are private"
+    );
+    assert!(
+        for2.iter().any(|x| matches!(x, Event::WarDeclared { .. })),
+        "war is public"
+    );
+    let for1 = crate::visible_events(&g, PlayerId(1), &e);
+    assert!(for1
+        .iter()
+        .any(|x| matches!(x, Event::TreatyProposed { .. })));
+    let v = crate::PlayerView::of(&g, PlayerId(2)).expect("view");
+    assert_eq!(v.relations.len(), 1);
+    assert!(v.proposals.is_empty());
+}

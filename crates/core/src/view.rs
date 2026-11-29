@@ -74,6 +74,8 @@ pub struct PlayerView {
     pub tiles: Vec<Option<Tile>>,
     /// Whether the hex is currently within vision.
     pub visible: Vec<bool>,
+    /// Row-major start index of each map row (to index `tiles` without the full map).
+    pub row_starts: Vec<u32>,
     /// Own data.
     pub own: OwnView,
     /// Own structures plus rivals' on visible hexes, ordered by coordinate.
@@ -138,6 +140,7 @@ impl PlayerView {
             radius: state.map.radius(),
             tiles,
             visible,
+            row_starts: state.map.row_starts().to_vec(),
             own: OwnView {
                 superpower: me.superpower,
                 stock: me.stock,
@@ -172,11 +175,44 @@ impl PlayerView {
         })
     }
 
+    /// Row-major index of a coordinate, or `None` if off the map.
+    pub fn index_of(&self, c: HexCoord) -> Option<usize> {
+        let rr = i32::try_from(self.radius).ok()?;
+        if c.r < -rr || c.r > rr {
+            return None;
+        }
+        let qmin = (-rr).max(-rr - c.r);
+        let qmax = rr.min(rr - c.r);
+        if c.q < qmin || c.q > qmax {
+            return None;
+        }
+        let start = *self.row_starts.get(usize::try_from(c.r + rr).ok()?)?;
+        Some(start as usize + usize::try_from(c.q - qmin).ok()?)
+    }
+
     /// The tile at `c` if it was ever seen.
-    pub fn tile(&self, map: &crate::LunarMap, c: HexCoord) -> Option<&Tile> {
-        map.index_of(c)
-            .and_then(|i| self.tiles.get(i))
-            .and_then(Option::as_ref)
+    pub fn tile_at(&self, c: HexCoord) -> Option<&Tile> {
+        self.tiles.get(self.index_of(c)?)?.as_ref()
+    }
+
+    /// Whether `c` is currently within vision.
+    pub fn is_visible(&self, c: HexCoord) -> bool {
+        self.index_of(c)
+            .and_then(|i| self.visible.get(i))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Every coordinate of the map disc in row-major order (the order of `tiles`).
+    pub fn coords(&self) -> Vec<HexCoord> {
+        let rr = i32::try_from(self.radius).unwrap_or(0);
+        let mut out = Vec::with_capacity(self.tiles.len());
+        for r in -rr..=rr {
+            for q in (-rr).max(-rr - r)..=rr.min(rr - r) {
+                out.push(HexCoord::new(q, r));
+            }
+        }
+        out
     }
 }
 
@@ -233,10 +269,10 @@ mod tests {
         let known = v.tiles.iter().filter(|t| t.is_some()).count();
         assert!(known > 0 && known < v.tiles.len());
         let base = g.map().starts()[0].coord;
-        assert!(v.tile(g.map(), base).is_some());
+        assert!(v.tile_at(base).is_some());
         let far = g.map().starts()[1].coord;
         assert!(base.distance(far) > rules::VISION_RADIUS);
-        assert!(v.tile(g.map(), far).is_none());
+        assert!(v.tile_at(far).is_none());
     }
 
     #[test]
@@ -281,6 +317,17 @@ mod tests {
         resolve_turn(&mut g, &[]).expect("turn");
         let v = PlayerView::of(&g, PlayerId(1)).expect("view");
         assert!(v.tiles.iter().filter(|t| t.is_some()).count() > 0);
+    }
+
+    #[test]
+    fn view_indexing_matches_the_map() {
+        let g = game();
+        let v = PlayerView::of(&g, PlayerId(0)).expect("view");
+        assert_eq!(v.coords(), g.map().coords());
+        for c in v.coords() {
+            assert_eq!(v.index_of(c), g.map().index_of(c));
+        }
+        assert_eq!(v.index_of(HexCoord::new(999, 0)), None);
     }
 
     #[test]

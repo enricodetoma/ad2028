@@ -88,7 +88,9 @@ pub const fn output(kind: K) -> Stock {
         K::Greenhouse => Stock::ZERO.with(R::Food, 6),
         K::RegolithMine => Stock::ZERO.with(R::Minerals, 8),
         K::He3Extractor => Stock::ZERO.with(R::Helium3, 3),
-        K::Habitat | K::Factory | K::Launchpad | K::MassDriver | K::Shipyard => Stock::ZERO,
+        // Crew work: the reason to house people despite their life-support upkeep.
+        K::Habitat => Stock::ZERO.with(R::Credits, 12),
+        K::Factory | K::Launchpad | K::MassDriver | K::Shipyard => Stock::ZERO,
     }
 }
 

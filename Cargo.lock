@@ -3,6 +3,13 @@
 version = 3
 
 [[package]]
+name = "ad2028-ai"
+version = "0.0.1"
+dependencies = [
+ "ad2028-core",
+]
+
+[[package]]
 name = "ad2028-core"
 version = "0.0.1"
 

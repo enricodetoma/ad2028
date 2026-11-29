@@ -3,7 +3,7 @@
 Guidance for AI coding agents (and human contributors) working on **A.D. 2028**.
 Read this file before making changes. Keep it up to date when decisions change.
 
-> Status: **pre-alpha, Stage 1 done except the first live deploy.** Exists today: Cargo workspace with `crates/core`
+> Status: **pre-alpha, Stage 1 done (first deploy to ad2028.com succeeded in CI).** Exists today: Cargo workspace with `crates/core`
 > (fixed-point `Permille`, in-repo PCG32, FNV-1a state hash, axial `HexCoord`, ids), the seeded lunar map generator
 > (`map.rs`, `mapgen.rs`, tunables in `data/mapgen.rs`), the game state, resource model and turn skeleton
 > (`state.rs`, `resources.rs`, `orders.rs`, `turn.rs`, rules in `data/rules.rs`), `crates/wasm` (thin wasm-bindgen API),
@@ -16,9 +16,9 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 **Where we are (2026-11-29):** Stage 1 steps 1–6 are done in the repo (see §7). The Rust core is a deterministic library with a seeded lunar
 map generator and a simultaneous-turn skeleton; `web/` is a map-viewer page (generate a map from seed/players/radius, pan/zoom/hover,
-`en`/`it`) that calls the core through WASM. The domain **ad2028.com** is bought on Cloudflare; the deploy pipeline is written
-([`docs/deploy.md`](docs/deploy.md)) but **has never run against the real account**: it needs the owner to add the GitHub secrets
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (without them the `deploy` CI job is skipped). There is **no AI, no relay server,
+`en`/`it`) that calls the core through WASM. The domain **ad2028.com** is bought on Cloudflare and the site is deployed by the CI `deploy` job on every push to `main`
+([`docs/deploy.md`](docs/deploy.md)); the first run (2026-11-29, after PR #3) succeeded and created the custom domains `ad2028.com` and
+`www.ad2028.com`. The GitHub secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set (without them the job is skipped). There is **no AI, no relay server,
 and the game itself (buildings, economy, orbit) does not exist in the UI yet**.
 Stage 2 is planned step by step in [`docs/stage-2-plan.md`](docs/stage-2-plan.md).
 
@@ -72,9 +72,10 @@ cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint 
 - **The client is a preview, not the game:** it only shows generated maps. The WASM API exposes map generation only; `GameState`/`resolve_turn` are not exposed yet (Stage 2 step 2.12).
 - **i18n is minimal:** no ICU plural/select yet (add it with the first string that needs a plural), no per-locale number/unit helpers beyond `Intl.NumberFormat`.
   Canvas text is limited to player numbers (bare digits). New UI text must go through `MessageKey`.
-- **Deploy is untested against Cloudflare:** `wrangler deploy --dry-run` and `wrangler dev` (headers/CSP served correctly) were run locally,
-  and the page was checked in Chromium under the production CSP, but no real deploy happened. The CI `deploy` job and the exact API-token permissions
-  for Custom Domains in `docs/deploy.md` are unverified until the first run.
+- **Deploy status:** the CI `deploy` job ran successfully once (6 assets uploaded, both custom domains reported by wrangler). What is *not* verified
+  from a cloud session: loading https://ad2028.com in a browser (the session proxy returns 502 for that host) and the CSP/security headers as served by
+  Cloudflare in production (checked only with `wrangler dev` and in Chromium under the same CSP). Check those by hand after changing `_headers` or the build.
+  The exact API-token permissions the owner used are not recorded; `docs/deploy.md` lists the recommended ones.
 - Web dependencies are pinned to majors that pass `npm audit` (vitest 5, vite 7, TypeScript 5.9, ESLint 9); newer majors exist (Vite 8, TypeScript 7, ESLint 10) and were deliberately not adopted.
 - Not implemented yet: serialization/saves, `PlayerView`/`VisibleEvent`, climate, goals, AI, relay.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL; repo-settings writes are refused). The repo was renamed
@@ -82,7 +83,7 @@ cd web && npm ci && npm run build:wasm && npm run check:locales && npm run lint 
   Develop on the branch the session names; never push to `main` directly; don't open a PR unless asked.
 
 **Recommended next actions (pick with the owner):**
-1. **Owner:** add the Cloudflare secrets (see `docs/deploy.md`), merge to `main`, confirm https://ad2028.com serves the page; fix the deploy job if the first run reveals problems.
+1. **Owner:** confirm in a browser that https://ad2028.com shows the map, that language switching works, and that the CSP headers are present (see the deploy caveat above).
 2. Stage 2 core steps 2.1–2.7 (`docs/stage-2-plan.md`) — they need no UI. Step 2.12 then exposes the real game loop through `crates/wasm`.
 3. Resolve the open questions in `docs/stage-2-plan.md` §"Open design questions" and the `_open_` rows in §8.
 
@@ -303,7 +304,7 @@ Estimated durations are for a small team; treat as ordering, not promises.
 | 4 | Polish & balance | 7–8 | UX and tuned simulations | AI-vs-AI headless balancing, bilingual interactive tutorial, final art and audio |
 | 5 | Open source launch & Mars bridge | 9+ | Public v1.0 | Public repo and deploy, extension points for the Mars phase |
 
-### Stage 1 steps (1–6 done in the repo; first live deploy pending)
+### Stage 1 steps (1–6 done; first CI deploy succeeded)
 
 1. ✅ Cargo workspace with `crates/core` (deterministic types: fixed-point, PRNG, `HexCoord`, ids) and CI running fmt/clippy/test.
 2. ✅ Lunar map generator (seeded; South Pole region; ice craters, eternal-light peaks, He-3) + tests for determinism and invariants.
@@ -322,8 +323,9 @@ Estimated durations are for a small team; treat as ordering, not promises.
    and checked; the map crosses the boundary as flat typed arrays; the client redraws every frame with culling (chunk caching is a later optimisation).
 5. ✅ i18n: `locales/en.json` + `it.json`, typed loader, language switcher (stored in `localStorage`, falls back to `navigator.languages`),
    `check:locales` wired into CI. Minimal on purpose (no plurals yet).
-6. ⚙ Deploy: Cloudflare **Workers Static Assets** (not Pages) serving `web/dist` on `ad2028.com` and `www.ad2028.com`, via the CI `deploy` job.
-   Written and checked locally, **not yet run on the real account** (needs the two GitHub secrets, see `docs/deploy.md`). Relay comes in Stage 3.
+6. ✅ Deploy: Cloudflare **Workers Static Assets** (not Pages) serving `web/dist` on `ad2028.com` and `www.ad2028.com`, via the CI `deploy` job.
+   First run succeeded on 2026-11-29 (needs the two GitHub secrets, see `docs/deploy.md`); a browser check of the live site is still the owner's to confirm.
+   Relay comes in Stage 3.
 
 ### Stage 2 steps (detail, acceptance criteria and open questions: [`docs/stage-2-plan.md`](docs/stage-2-plan.md))
 

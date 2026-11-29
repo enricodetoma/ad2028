@@ -13,7 +13,7 @@ Done in Stage 1 (see `AGENTS.md` §7 and the handoff section): deterministic pri
 `GameState` + resources + `resolve_turn` with canonical ordering, one order (`BuildOutpost`), golden hashes, CI.
 
 Stage 1 steps 4–6 are also in place (`crates/wasm` + Vite client showing generated maps, minimal i18n with `check:locales`,
-Workers Static Assets deploy config for ad2028.com; the first live deploy still needs the owner's Cloudflare secrets, see `docs/deploy.md`).
+Workers Static Assets deploy to ad2028.com, which succeeded in CI on 2026-11-29, see `docs/deploy.md`).
 The core steps 2.1–2.11 need no UI and can start immediately; the client steps 2.12–2.16 build on `web/` and `crates/wasm`.
 
 ## 1. Tracks and ordering

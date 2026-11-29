@@ -159,3 +159,40 @@ test('the tutorial scenario guides a first building and completes', async ({ pag
   await page.locator('#end-turn').click();
   await expect(page.locator('#tutorial')).toContainText('Tutorial complete', { timeout: 15_000 });
 });
+
+test('undo and redo walk through the queued orders, also with the keyboard', async ({ page }) => {
+  await page.goto(START);
+  await ready(page);
+  await queueBuildNextToBase(page, /Solar array/);
+  await expect(page.locator('#panel-orders li')).toHaveCount(1);
+  await page.locator('#undo-order').click();
+  await expect(page.locator('#panel-orders li')).toHaveCount(0);
+  await expect(page.locator('#redo-order')).toBeEnabled();
+  await page.locator('#redo-order').click();
+  await expect(page.locator('#panel-orders li')).toHaveCount(1);
+  await page.locator('#map').focus();
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('#panel-orders li')).toHaveCount(0);
+  await page.keyboard.press('Control+y');
+  await expect(page.locator('#panel-orders li')).toHaveCount(1);
+  await page.keyboard.press('Control+Enter');
+  await expect(page.locator('#turn-label')).toHaveText('Turn 2', { timeout: 15_000 });
+  await expect(page.locator('#panel-log .summary')).toContainText('building');
+});
+
+test('settings persist and the help dialog opens with the question mark', async ({ page }) => {
+  await page.goto(START);
+  await ready(page);
+  await page.locator('#btn-settings').click();
+  await page.locator('#set-scale').fill('120');
+  await page.locator('#set-sound').check();
+  await page.locator('#settings-close').click();
+  expect(await page.evaluate(() => document.documentElement.style.fontSize)).toBe('120%');
+  await page.reload();
+  await ready(page);
+  expect(await page.evaluate(() => document.documentElement.style.fontSize)).toBe('120%');
+  await page.keyboard.press('?');
+  await expect(page.locator('#help-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#help-dialog')).toBeHidden();
+});

@@ -33,6 +33,8 @@ export interface Overlay {
   /** Indices of `map.tiles` offered as valid placement sites. */
   highlights: ReadonlySet<number>;
   selected: { q: number; r: number } | null;
+  /** Teammates' map pings (concentric rings in the pinger's colour). */
+  pings?: readonly { q: number; r: number; owner: number }[];
 }
 
 export interface Scene {

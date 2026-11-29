@@ -51,12 +51,15 @@ export type HostToGuest =
       waiting: number;
       deadline: number | null;
     }
+  /** A teammate pointed at a hex. */
+  | { type: 'map_ping'; protocol_version: number; from: number; q: number; r: number }
   | { type: 'error'; protocol_version: number; code: ErrorCode };
 
 export type GuestToHost =
   | { type: 'submit_orders'; protocol_version: number; turn: number; orders: Order[] }
   | { type: 'query_sites'; protocol_version: number; kind: string }
-  | { type: 'request_view'; protocol_version: number };
+  | { type: 'request_view'; protocol_version: number }
+  | { type: 'ping_map'; protocol_version: number; q: number; r: number };
 
 function parse(raw: string): Record<string, unknown> | undefined {
   try {
@@ -80,6 +83,10 @@ export function parseGuestMsg(raw: string): GuestToHost | undefined {
       return typeof m['kind'] === 'string' ? (m as unknown as GuestToHost) : undefined;
     case 'request_view':
       return m as unknown as GuestToHost;
+    case 'ping_map':
+      return Number.isInteger(m['q']) && Number.isInteger(m['r'])
+        ? (m as unknown as GuestToHost)
+        : undefined;
     default:
       return undefined;
   }
@@ -95,6 +102,7 @@ export function parseHostMsg(raw: string): HostToGuest | undefined {
     'order_ack',
     'sites',
     'status',
+    'map_ping',
     'error',
   ];
   return known.includes(String(m['type'])) ? (m as unknown as HostToGuest) : undefined;

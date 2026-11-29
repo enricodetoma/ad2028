@@ -22,7 +22,7 @@ Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 104 core + 6 ai + 5 sim + 15 wasm Rust tests, 53 web tests, 19 relay unit tests (+5 integration) and 21 e2e tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 105 core + 6 ai + 5 sim + 15 wasm Rust tests, 63 web tests, 19 relay unit tests (+5 integration) and 25 e2e tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
@@ -42,14 +42,14 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `fixed.rs`, `rng.rs`, `hash.rs`, `hex.rs`, `ids.rs` | `Permille`/`mul_div`, in-repo `Pcg32`, `Fnv1a64`, axial `HexCoord`, `PlayerId`/`TeamId` |
 | `map.rs` / `mapgen.rs` | `LunarMap` and the seeded generator (fair starts count only *buildable* resource hexes) |
 | `resources.rs` | `ResourceKind` (8), `Stock` (integer, checked/saturating, `scaled_permille`) |
-| `orders.rs` | `Order::{Build, Demolish, RequestCargo, Launch, ProposeTreaty, AcceptTreaty, DeclareWar, Sabotage, GiftCredits}`, `Submission`, `RejectReason` (21 codes) |
+| `orders.rs` | `Order::{Build, Demolish, RequestCargo, Launch, ProposeTreaty, AcceptTreaty, DeclareWar, Sabotage, GiftCredits}`, `Submission`, `RejectReason` (22 codes) |
 | `turn.rs` | `resolve_turn` (pipeline in the module docs: validate → conflicts → apply → economy → climate → goals), `Event`, `TurnReport` |
 | `economy.rs`, `climate.rs`, `goals.rs` | per-turn production/upkeep/shortages/cargo/construction; anomaly and disaster levels; the four goals and `PlayerPhase` |
 | `diplomacy.rs` | `Relation` (peace/war/alliance), `TreatyKind`, `Proposal`; teams are `GameSetup.teams` (shared vision, gifts, shared Mars unlock) |
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `superpowers`, `mapgen` (`RULES_VERSION` = 3) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `superpowers`, `mapgen` (`RULES_VERSION` = 4) |
 | `tests.rs` | rule tests and the golden scripted game |
 
 **Other code:**
@@ -90,19 +90,22 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
   The 3D orbit view is a schematic and was only checked to open without errors.
 - **i18n:** flat keys plus the ICU plural subset (`{n, plural, one {…} other {…}}`); `check:locales` validates keys, placeholders and plural categories.
   Canvas text is limited to player numbers (bare digits).
-- **Deploy status:** the CI `deploy` job succeeded once (2026-11-29, before the game existed); loading https://ad2028.com in a browser and the CSP headers as served by Cloudflare are **not verified**
-  from a cloud session (the game uses a module Web Worker and `wasm-unsafe-eval`; check the CSP in production, `worker-src` falls back to `script-src 'self'`).
+- **Deploy status:** the CI `deploy` job succeeded once (2026-11-29, before the game existed); loading https://ad2028.com in a browser and the headers as served by Cloudflare are **not verified**
+  from a cloud session. What *is* verified: a Playwright test (`tests/e2e/csp.spec.ts`) injects the real policy from `web/public/_headers` into every response and plays under it (module Web Worker,
+  WASM, the lazy Three.js chunk) with zero violations; it caught a real bug (inline `style` attributes are blocked by `style-src 'self'`, so `dom.ts` now sets styles through the CSSOM).
+  **Rule: never set a `style` attribute with `setAttribute` or in HTML; use the CSSOM.**
+- **Audio:** sounds are synthesised with Web Audio (`web/src/audio.ts`), off by default, started only after a gesture, never the only signal; there are no audio assets.
 - Web dependencies are pinned to majors that pass `npm audit` (vitest 5, vite 7, TypeScript 5.9, ESLint 9, three 0.181, @playwright/test 1.63).
 - **Online play was verified against `wrangler dev` (workerd) and an in-memory relay, never against real Cloudflare.** Not verified: the deployed relay and custom domains, Durable Object cost/CPU,
   the production CSP with the relay origin and a module worker, and play across real networks. There is a soak test (`docs/ops/soak.md`) with local numbers only.
-- **Online gaps:** no map pings (teams are assigned in the host's lobby), no manual save hand-off, the AI never proposes treaties or declares war, and
+- **Online gaps:** (teams are assigned in the host's lobby; map pings reach teammates only, 1 per second) no manual save hand-off, the AI never proposes treaties or declares war, and
   `AGENTS.md` §4.3's "never replay previously sent orders" is honoured (a returning guest only gets a fresh view).
-- **Not implemented:** He-3 sink, final art and audio, Mars (no layer abstraction, no `Phase2`; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
+- **Not implemented:** He-3 sink, final art (the game draws procedural shapes), Mars beyond an entry stub (`PlayerPhase::Phase2` + `Order::LaunchColonyShip`, no layer abstraction, no Mars map; see `docs/extending.md`), human-playtest-based balance, a lobby/orbit/late-game accessibility audit.
 - **GitHub from a cloud session:** only `gh api` REST works (no `gh pr`, no GraphQL). **Workflow (owner's rule, 2026-11-29): commit and push directly to `main`; no feature branches,
   no pull requests** (§10). If a cloud session's own instructions name a different branch, follow the session and tell the owner (this session worked on `ccr-ecc812c1-1bmv7z`).
 
 **Recommended next actions (pick with the owner):**
-1. **Owner:** deploy the relay (`docs/deploy.md`), open the site, play a full game alone and online, confirm the CSP and worker setup in production, and decide the contribution workflow (§10 versus `CONTRIBUTING.md`).
+1. **Owner:** (the CSP is verified locally, see above) deploy the relay (`docs/deploy.md`), open the site, play a full game alone and online, confirm the CSP and worker setup in production, and decide the contribution workflow (§10 versus `CONTRIBUTING.md`).
 2. Human playtests, then a balance pass (`docs/balance/`); art and audio need decisions and licensed assets (Stage 4 steps 4.8–4.10).
 3. Mars: introduce a layer abstraction and `Phase2` (`docs/extending.md`, `docs/phase-2-design.md`).
 
@@ -407,8 +410,8 @@ Status: ✅ 3.1–3.16 implemented and verified against a real workerd relay and
 
 ### Stage 4 steps (detail: [`docs/stage-4-plan.md`](docs/stage-4-plan.md))
 
-Status: partly done. ✅ 4.4, 4.6 (game screen and dialogs), 4.7 (four scenarios), 4.11 budgets, 4.12 (plurals, pseudo-locale, guide), 4.13 (randomised core tests); partial 4.2, 4.12, 4.13.
-⏳ 4.1, 4.3, 4.5 (mostly), 4.8–4.10 (art and audio), 4.14 (playtests), 4.15.
+Status: mostly done except what needs people. ✅ 4.1 (sim matrices `--players 2,4,8 --difficulty easy,hard`), 4.4, 4.5 (undo/redo, shortcuts and help, turn summary, settings), 4.6 (game screen and dialogs), 4.7 (four scenarios), 4.10 (synthesised sound effects, settings), 4.11 budgets, 4.12, 4.13 (randomised core tests); partial 4.2 (AI accepts treaties only), 4.13 (no cargo-fuzz).
+⏳ 4.3 (balance needs human playtests), 4.8–4.9 (final art needs an owner decision and licensed assets), 4.14 (external playtests), 4.15.
 
 | Step | Deliverable | Needs |
 |------|-------------|-------|
@@ -430,8 +433,8 @@ Status: partly done. ✅ 4.4, 4.6 (game screen and dialogs), 4.7 (four scenarios
 
 ### Stage 5 steps (detail: [`docs/stage-5-plan.md`](docs/stage-5-plan.md))
 
-Status: documents and CI only. ✅ 5.1, 5.3 (tooling), 5.4 (ADR 0003), partial 5.5/5.6/5.7/5.9/5.11 (changelog, release workflow, runbook, privacy and credits pages, `docs/extending.md`, `docs/phase-2-design.md`).
-⏳ 5.2 (owner decision), 5.8 launch, the layer abstraction (5.9), the Mars stub (5.10), 5.12.
+Status: documents, CI and a Phase 2 stub. ✅ 5.1, 5.3 (tooling), 5.4 (ADR 0003), 5.10 as an entry stub (`PlayerPhase::Phase2`, `Order::LaunchColonyShip`, `MarsArrived`), partial 5.5/5.6/5.7/5.9/5.11 (changelog, release workflow, runbook, privacy and credits pages, `docs/extending.md`, `docs/phase-2-design.md`).
+⏳ 5.2 (owner decision), 5.8 launch (owner), the layer abstraction (5.9), 5.12.
 
 | Step | Deliverable | Needs |
 |------|-------------|-------|

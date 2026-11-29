@@ -81,6 +81,9 @@ export class HostCoordinator {
   private cancelTimer: (() => void) | undefined;
   private resolving = false;
   private statusPending = false;
+  private readonly teams = new Map<number, number>();
+  private readonly lastPing = new Map<number, number>();
+  private readonly pingCbs: ((from: number, q: number, r: number) => void)[] = [];
   private readonly listeners: ((r: Resolution) => void)[] = [];
   private readonly statusListeners: (() => void)[] = [];
 
@@ -93,6 +96,37 @@ export class HostCoordinator {
   /** Called whenever the set of seats we are waiting for changes (UI hint). */
   onStatus(cb: () => void): void {
     this.statusListeners.push(cb);
+  }
+
+  /** Called when a teammate (or a guest on the host's team) pings a hex for the host. */
+  onPing(cb: (from: number, q: number, r: number) => void): void {
+    this.pingCbs.push(cb);
+  }
+
+  /** Points at a hex for the host's teammates. */
+  async localPing(q: number, r: number): Promise<void> {
+    await this.distributePing(0, q, r);
+  }
+
+  private async teamOf(seat: number): Promise<number | undefined> {
+    if (!this.teams.has(seat)) this.teams.set(seat, (await this.view(seat)).team);
+    return this.teams.get(seat);
+  }
+
+  /** Map pings go to teammates only, at most one per second per seat. */
+  private async distributePing(from: number, q: number, r: number): Promise<void> {
+    const now = this.o.clock.now();
+    if (now - (this.lastPing.get(from) ?? -Infinity) < 1000) return;
+    this.lastPing.set(from, now);
+    const mine = await this.teamOf(from);
+    if (mine === undefined) return;
+    const msg = { type: 'map_ping' as const, protocol_version: PROTOCOL_VERSION, from, q, r };
+    for (const seat of this.online) {
+      if (seat === from) continue;
+      if ((await this.teamOf(seat)) !== mine) continue;
+      if (seat === 0) for (const cb of this.pingCbs) cb(from, q, r);
+      else this.o.send(seat, msg);
+    }
   }
 
   /** Number of online human seats that have not submitted yet. */
@@ -273,6 +307,9 @@ export class HostCoordinator {
           return;
         case 'request_view':
           await this.seatConnected(seat);
+          return;
+        case 'ping_map':
+          await this.distributePing(seat, msg.q, msg.r);
           return;
       }
     } catch (e) {

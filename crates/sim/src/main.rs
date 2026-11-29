@@ -2,7 +2,7 @@
 
 use ad2028_sim::{drift, run_batch, summarize, Baseline, BatchConfig, Difficulty};
 
-const USAGE: &str = "usage: sim [--games N] [--players P] [--seed S] [--radius R] [--max-turns T]\n           [--difficulty easy|normal|hard] [--jobs auto|N] [--format text|json|csv]\n       sim --check FILE [--jobs auto|N]            compare a run with a baseline (exit 1 on drift)\n       sim --write-baseline FILE [run options]     record the current run as the baseline";
+const USAGE: &str = "usage: sim [--games N] [--players P[,P...]] [--seed S] [--radius R] [--max-turns T]\n           [--difficulty easy,normal,hard] [--jobs auto|N] [--format text|json|csv]\n       sim --check FILE [--jobs auto|N]            compare a run with a baseline (exit 1 on drift)\n       sim --write-baseline FILE [run options]     record the current run as the baseline";
 
 fn parse<T: std::str::FromStr>(name: &str, v: Option<String>) -> Result<T, String> {
     v.ok_or_else(|| format!("missing value for {name}"))?
@@ -21,19 +21,37 @@ fn run() -> Result<(), String> {
         jobs: 1,
     };
     let mut format = "text".to_string();
+    let mut players_list: Vec<u8> = Vec::new();
+    let mut difficulties: Vec<Difficulty> = Vec::new();
     let mut check: Option<String> = None;
     let mut write_baseline: Option<String> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--games" => cfg.games = parse(&a, args.next())?,
-            "--players" => cfg.players = parse(&a, args.next())?,
+            "--players" => {
+                let v: String = parse(&a, args.next())?;
+                players_list = v
+                    .split(',')
+                    .map(|p| {
+                        p.trim()
+                            .parse()
+                            .map_err(|_| "invalid value for --players".to_string())
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
             "--seed" => cfg.base_seed = parse(&a, args.next())?,
             "--radius" => cfg.radius = parse(&a, args.next())?,
             "--max-turns" => cfg.max_turns = parse(&a, args.next())?,
             "--difficulty" => {
                 let v: String = parse(&a, args.next())?;
-                cfg.difficulty = Difficulty::parse(&v).ok_or("invalid value for --difficulty")?;
+                difficulties = v
+                    .split(',')
+                    .map(|d| {
+                        Difficulty::parse(d.trim())
+                            .ok_or_else(|| "invalid value for --difficulty".to_string())
+                    })
+                    .collect::<Result<_, _>>()?;
             }
             "--jobs" => {
                 let v: String = parse(&a, args.next())?;
@@ -78,6 +96,45 @@ fn run() -> Result<(), String> {
         }
         std::process::exit(1);
     }
+    if players_list.is_empty() {
+        players_list.push(cfg.players);
+    }
+    if difficulties.is_empty() {
+        difficulties.push(cfg.difficulty);
+    }
+    // A matrix: every combination of player count and difficulty, one report each.
+    if players_list.len() * difficulties.len() > 1 {
+        if write_baseline.is_some() {
+            return Err("--write-baseline needs a single player count and difficulty".to_string());
+        }
+        let mut json = Vec::new();
+        for d in &difficulties {
+            for p in &players_list {
+                let c = BatchConfig {
+                    players: *p,
+                    difficulty: *d,
+                    ..cfg
+                };
+                let r = summarize(&c, &run_batch(&c));
+                let label = format!("players {p}, difficulty {}", d.key());
+                match format.as_str() {
+                    "json" => json.push(format!(
+                        "{{\"players\":{p},\"difficulty\":\"{}\",\"report\":{}}}",
+                        d.key(),
+                        r.to_json()
+                    )),
+                    "csv" => print!("# {label}\n{}", r.to_csv()),
+                    _ => print!("== {label}\n{}", r.to_text()),
+                }
+            }
+        }
+        if format == "json" {
+            println!("[{}]", json.join(","));
+        }
+        return Ok(());
+    }
+    cfg.players = players_list.first().copied().unwrap_or(cfg.players);
+    cfg.difficulty = difficulties.first().copied().unwrap_or(cfg.difficulty);
     let report = summarize(&cfg, &run_batch(&cfg));
     if let Some(path) = write_baseline {
         let base = Baseline {

@@ -71,6 +71,7 @@ export class HostSession implements GameSession {
   private pendingEnd: ((r: TurnResolvedMsg) => void) | undefined;
   private readonly lobbyCbs: ((s: LobbyState) => void)[] = [];
   private pushCb: ((r: TurnResolvedMsg) => void) | undefined;
+  private pingCb: ((from: number, q: number, r: number) => void) | undefined;
   private statusCb: ((s: SessionStatus) => void) | undefined;
 
   constructor(private readonly o: HostSessionOptions) {
@@ -189,6 +190,7 @@ export class HostSession implements GameSession {
 
   private wire(c: HostCoordinator): void {
     c.onStatus(() => this.emitStatus());
+    c.onPing((from, q, r) => this.pingCb?.(from, q, r));
     c.onResolved((r) => {
       void this.autosave();
       // The UI only gets the host seat's own events, like any other seat.
@@ -280,6 +282,15 @@ export class HostSession implements GameSession {
     return this.started().save();
   }
 
+  ping(q: number, r: number): void {
+    void this.coordinator?.localPing(q, r);
+  }
+
+  onPing(cb: (from: number, q: number, r: number) => void): void {
+    this.pingCb = cb;
+    this.coordinator?.onPing(cb);
+  }
+
   onPush(cb: (r: TurnResolvedMsg) => void): void {
     this.pushCb = cb;
   }
@@ -333,6 +344,7 @@ export class GuestSession implements GameSession {
   private pushCb: ((r: TurnResolvedMsg) => void) | undefined;
   private statusCb: ((s: SessionStatus) => void) | undefined;
   private errorCb: ((code: ErrorCode) => void) | undefined;
+  private pingCb: ((from: number, q: number, r: number) => void) | undefined;
 
   constructor(private readonly o: GuestSessionOptions) {
     this.seatToken = o.seatToken;
@@ -478,6 +490,9 @@ export class GuestSession implements GameSession {
         return;
       case 'order_ack':
         return;
+      case 'map_ping':
+        this.pingCb?.(msg.from, msg.q, msg.r);
+        return;
       case 'error':
         this.errorCb?.(msg.code);
         return;
@@ -524,6 +539,14 @@ export class GuestSession implements GameSession {
         orders: [...orders],
       });
     });
+  }
+
+  ping(q: number, r: number): void {
+    this.toHost({ type: 'ping_map', protocol_version: PROTOCOL_VERSION, q, r });
+  }
+
+  onPing(cb: (from: number, q: number, r: number) => void): void {
+    this.pingCb = cb;
   }
 
   async save(): Promise<string> {

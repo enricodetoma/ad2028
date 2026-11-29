@@ -1,0 +1,53 @@
+/** User settings (audio, interface scale), persisted in `localStorage` and never part of game state. */
+
+export interface Settings {
+  /** Sound effects on or off. Off by default until the player turns them on. */
+  sound: boolean;
+  /** 0..100. */
+  volume: number;
+  /** Interface text scale in percent (80..140). */
+  scale: number;
+}
+
+export const DEFAULT_SETTINGS: Settings = { sound: false, volume: 50, scale: 100 };
+const KEY = 'ad2028.settings';
+
+export function clampSettings(s: Partial<Settings>): Settings {
+  const num = (v: unknown, lo: number, hi: number, d: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : d;
+  return {
+    sound: typeof s.sound === 'boolean' ? s.sound : DEFAULT_SETTINGS.sound,
+    volume: num(s.volume, 0, 100, DEFAULT_SETTINGS.volume),
+    scale: num(s.scale, 80, 140, DEFAULT_SETTINGS.scale),
+  };
+}
+
+export function loadSettings(
+  storage: Pick<Storage, 'getItem'> | undefined = safeStorage(),
+): Settings {
+  try {
+    const raw = storage?.getItem(KEY);
+    return clampSettings(raw ? (JSON.parse(raw) as Partial<Settings>) : {});
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(
+  s: Settings,
+  storage: Pick<Storage, 'setItem'> | undefined = safeStorage(),
+): void {
+  try {
+    storage?.setItem(KEY, JSON.stringify(s));
+  } catch {
+    // Blocked storage: the settings simply are not remembered.
+  }
+}
+
+function safeStorage(): Storage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+}

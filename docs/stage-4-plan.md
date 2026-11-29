@@ -6,8 +6,9 @@ Done: 4.4 balance regression (baseline + nightly workflow), 4.6 accessibility (a
 4.7 tutorial content (four scenarios, one is the Stage 2 hook example), 4.11 bundle budgets in CI (numbers in `docs/performance.md`), 4.12 partial
 (ICU plurals, `?pseudo=1`, translator guide `docs/translating.md`), 4.13 partial (randomised invariant, arrival-order and save-loader tests in the core;
 no `cargo-fuzz`/`proptest`, no `cargo deny`), 4.2 partial (the AI accepts treaties; no new difficulty ladder beyond the Stage 2 presets).
-**Not done:** 4.1 sim v1 scenario matrices, 4.3 further balance passes (needs human playtests), 4.5 most of the UX pass (turn summary screen, undo, settings),
-4.8–4.10 art and audio (need owner decisions and licensed assets; the game still uses procedural shapes and no sound), 4.14 external playtests.
+**Since then:** 4.1 sim matrices (`--players 2,4,8 --difficulty easy,hard`), most of 4.5 (undo/redo, keyboard shortcuts with a help dialog, a turn summary, a settings dialog with interface scale),
+4.10 as synthesised Web Audio sound effects with volume and mute (no assets, off by default). **Not done:** 4.3 further balance passes (needs human playtests), 4.8–4.9 final art
+(an owner decision plus licensed assets; the game still draws procedural shapes), 4.14 external playtests, music, and the rest of the UX pass (mobile layout work, onboarding polish).
 Accessibility checks do not cover the lobby, orbit dialog, or a game in progress beyond turn 1.
 
 > Goal (from `AGENTS.md` §7): the game is **tuned, readable and pleasant**: AI-vs-AI simulations drive balance,

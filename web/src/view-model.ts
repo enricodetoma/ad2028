@@ -203,6 +203,7 @@ export interface DraftView {
   orders: readonly Order[];
   selected: { q: number; r: number } | null;
   highlights: readonly [number, number][];
+  pings?: readonly { q: number; r: number; owner: number }[];
 }
 
 /** Everything the canvas draws on top of the terrain. */
@@ -237,6 +238,7 @@ export function overlayFromView(v: PlayerViewMsg, map: MapData, draft: DraftView
     visible: [...v.visible].map((c) => c === '1'),
     highlights,
     selected: draft.selected,
+    ...(draft.pings && draft.pings.length > 0 ? { pings: draft.pings } : {}),
   };
 }
 

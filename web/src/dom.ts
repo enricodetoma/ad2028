@@ -14,6 +14,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     if (value === undefined || value === false) continue;
     if (typeof value === 'function') {
       node.addEventListener(key.replace(/^on/, ''), value);
+    } else if (key === 'style') {
+      // `style-src 'self'` forbids inline style *attributes*; the CSSOM is allowed.
+      node.style.cssText = String(value);
     } else if (value === true) {
       node.setAttribute(key, '');
     } else {

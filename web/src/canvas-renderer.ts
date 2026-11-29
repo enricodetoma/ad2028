@@ -153,6 +153,16 @@ export class CanvasMapRenderer implements MapRenderer {
         }
         this.structure(ctx, sx, sy, scale, m);
       }
+      for (const ping of overlay.pings ?? []) {
+        const w = hexToWorld(ping.q, ping.r);
+        const [sx, sy] = this.toScreen(w.x, w.y);
+        ctx.strokeStyle = PLAYER_COLORS[ping.owner % PLAYER_COLORS.length] ?? '#fff';
+        ctx.lineWidth = Math.max(2, scale * 0.12);
+        for (const k of [1, 1.7, 2.4]) {
+          this.hexPath(ctx, sx, sy, scale * k);
+          ctx.stroke();
+        }
+      }
       if (overlay.selected) {
         const w = hexToWorld(overlay.selected.q, overlay.selected.r);
         const [sx, sy] = this.toScreen(w.x, w.y);

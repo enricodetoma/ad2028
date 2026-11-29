@@ -4,9 +4,10 @@
  */
 import { CanvasMapRenderer, PLAYER_COLORS } from './canvas-renderer';
 import { svgPoints } from './building-shapes';
+import { soundForTurn, type SoundName } from './audio';
 import { DepositKind, Light, Terrain, type Tile } from './core';
 import { byId, h, put, svg, type Child } from './dom';
-import { describeEvent, isLogged, severity } from './events';
+import { describeEvent, isLogged, severity, summarizeTurn } from './events';
 import type { MessageKey, Translator } from './i18n';
 import { MapViewController } from './map-view';
 import {
@@ -68,6 +69,8 @@ export interface GameScreenHooks {
   onTurnResolved(session: GameSession): Promise<void>;
   /** Called after every render with what a tutorial may observe. */
   onUpdate?(view: PlayerViewMsg, draft: readonly Order[], kindSelected: boolean): void;
+  /** Plays a sound effect (a no-op unless the player enabled sound). */
+  onSound?(name: SoundName): void;
   /** Opens the lazily loaded 3D orbit view. */
   onOpenOrbit(view: PlayerViewMsg): void;
 }
@@ -83,11 +86,13 @@ export class GameScreen {
   private view: PlayerViewMsg | undefined;
   private map: MapData | undefined;
   private draft: Order[] = [];
+  private redoStack: Order[] = [];
   private kind: BuildingKey | null = null;
   private sites: [number, number][] = [];
   private selected: { q: number; r: number } | null = null;
   private log: LogTurn[] = [];
   private busy = false;
+  private pings: { q: number; r: number; owner: number; until: number }[] = [];
   private net: SessionStatus | undefined;
   private netTimer: ReturnType<typeof setInterval> | undefined;
   private launchNode: NodeKey = 'l1';
@@ -106,8 +111,12 @@ export class GameScreen {
     byId('end-turn').addEventListener('click', () => void this.endTurn());
     byId('clear-orders').addEventListener('click', () => {
       this.draft = [];
-      this.renderAll();
+      this.redoStack = [];
+      void this.selectKind(this.kind);
     });
+    byId('undo-order').addEventListener('click', () => this.undo());
+    byId('redo-order').addEventListener('click', () => this.redo());
+    document.addEventListener('keydown', this.onShortcut);
   }
 
   setTranslator(tr: Translator): void {
@@ -126,11 +135,24 @@ export class GameScreen {
     this.net = undefined;
     this.session = session;
     session.onPush?.((res) => void this.onPushed(res));
+    this.pings = [];
+    session.onPing?.((from, q, r) => {
+      this.pings.push({ q, r, owner: from, until: Date.now() + 6000 });
+      this.hooks.onSound?.('ping');
+      this.renderAll();
+    });
     session.onStatus?.((st) => {
       this.net = st;
       this.renderNet();
     });
-    this.netTimer = setInterval(() => this.renderNet(), 1000);
+    this.netTimer = setInterval(() => {
+      this.renderNet();
+      const live = this.pings.filter((p) => p.until > Date.now());
+      if (live.length !== this.pings.length) {
+        this.pings = live;
+        this.renderAll();
+      }
+    }, 1000);
     this.rules = await session.rules();
     this.draft = [];
     this.kind = null;
@@ -155,6 +177,12 @@ export class GameScreen {
     this.log.unshift({ turn: res.resolved, events: mine });
     this.log = this.log.slice(0, LOG_TURNS);
     this.draft = [];
+    this.hooks.onSound?.(
+      soundForTurn(
+        mine.map((e) => e.type),
+        mine.map(severity),
+      ),
+    );
     try {
       await this.refresh(false);
       await this.hooks.onTurnResolved(this.session);
@@ -225,7 +253,14 @@ export class GameScreen {
       this.log.unshift({ turn: res.resolved, events: mine });
       this.log = this.log.slice(0, LOG_TURNS);
       this.draft = [];
+      this.redoStack = [];
       this.showBanner(undefined);
+      this.hooks.onSound?.(
+        soundForTurn(
+          mine.map((e) => e.type),
+          mine.map(severity),
+        ),
+      );
       await this.refresh(false);
       await this.hooks.onTurnResolved(this.session);
     } catch (e) {
@@ -264,6 +299,8 @@ export class GameScreen {
     }
     this.showBanner(undefined);
     this.draft.push(order);
+    this.redoStack = [];
+    this.hooks.onSound?.('build');
     this.selected = { q, r };
     // Taken hexes are no longer offered.
     this.sites = this.sites.filter(([sq, sr]) => !(sq === q && sr === r));
@@ -283,6 +320,7 @@ export class GameScreen {
     }
     this.showBanner(undefined);
     this.draft.push(order);
+    this.redoStack = [];
     this.renderAll();
   }
 
@@ -294,6 +332,49 @@ export class GameScreen {
     );
     this.renderAll();
   }
+
+  /** Removes the last queued order (it can be brought back with redo). */
+  undo(): void {
+    const o = this.draft.pop();
+    if (o) this.redoStack.push(o);
+    void this.selectKind(this.kind);
+  }
+
+  redo(): void {
+    const o = this.redoStack.pop();
+    if (!o || !this.view || !this.rules) return;
+    if (
+      !covers(budgetAfter(this.view, this.rules, this.draft), orderCost(this.view, this.rules, o))
+    ) {
+      this.showBanner('build.cannot_afford');
+      return;
+    }
+    this.draft.push(o);
+    void this.selectKind(this.kind);
+  }
+
+  /** Global shortcuts; ignored while typing in a field or while a dialog is open. */
+  private readonly onShortcut = (e: KeyboardEvent): void => {
+    const t = e.target as HTMLElement | null;
+    if (t && ['INPUT', 'SELECT', 'TEXTAREA'].includes(t.tagName)) return;
+    if (document.querySelector('dialog[open]')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      this.undo();
+    } else if (
+      mod &&
+      (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))
+    ) {
+      e.preventDefault();
+      this.redo();
+    } else if (mod && e.key === 'Enter') {
+      e.preventDefault();
+      void this.endTurn();
+    } else if (e.key === '?') {
+      byId<HTMLDialogElement>('help-dialog').showModal();
+    }
+  };
 
   private readonly onKey = (e: KeyboardEvent): void => {
     if (!this.map) return;
@@ -335,6 +416,7 @@ export class GameScreen {
         orders: this.draft,
         selected: this.selected,
         highlights: this.sites,
+        pings: this.pings.filter((p) => p.until > Date.now()),
       }),
     );
     this.renderTurnBar();
@@ -383,6 +465,12 @@ export class GameScreen {
     byId('pending').textContent = this.tr.t('turn.pending', { count: this.draft.length });
     byId<HTMLButtonElement>('clear-orders').disabled = this.draft.length === 0 || this.busy;
     byId('clear-orders').textContent = this.tr.t('turn.clear');
+    const undo = byId<HTMLButtonElement>('undo-order');
+    undo.textContent = this.tr.t('turn.undo');
+    undo.disabled = this.draft.length === 0 || this.busy;
+    const redo = byId<HTMLButtonElement>('redo-order');
+    redo.textContent = this.tr.t('turn.redo');
+    redo.disabled = this.redoStack.length === 0 || this.busy;
   }
 
   private renderBanners(v: PlayerViewMsg): void {
@@ -792,6 +880,24 @@ export class GameScreen {
         );
       }
     }
+    const session = this.session;
+    if (session?.ping && v.rivals.some((r) => r.team === v.team)) {
+      children.push(
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'secondary',
+            onclick: () => {
+              session.ping?.(sel.q, sel.r);
+              this.pings.push({ q: sel.q, r: sel.r, owner: v.viewer, until: Date.now() + 6000 });
+              this.renderAll();
+            },
+          },
+          this.tr.t('info.ping'),
+        ),
+      );
+    }
     void rules;
     put(box, ...children);
   }
@@ -955,11 +1061,14 @@ export class GameScreen {
   private renderLog(v: PlayerViewMsg): void {
     const box = byId('panel-log');
     const ctx = { tr: this.tr, viewer: v.viewer };
-    const sections = this.log.map((t) =>
+    const sections = this.log.map((t, i) =>
       h(
         'section',
         {},
         h('h3', {}, this.tr.t('log.turn', { turn: t.turn })),
+        i === 0 && t.events.length > 0
+          ? h('p', { class: 'summary' }, this.tr.t('summary.line', summarizeTurn(t.events)))
+          : null,
         h(
           'ul',
           { class: 'plain log' },

@@ -10,7 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow `docs/a
 - Playable single-player client (worker-hosted engine, Canvas 2D map, lazy Three.js orbit view, English and Italian, tutorial scenarios, local saves).
 - Online multiplayer: Cloudflare relay (Worker + Durable Objects), host-authoritative simultaneous turns, invite links, reconnection, turn timers with AI takeover,
   diplomacy, teams, encrypted cloud saves.
-- Accessibility audit (axe), bundle-size budgets, pseudo-locale, randomised hardening tests.
+- Accessibility audit (axe), bundle-size budgets, pseudo-locale, randomised hardening tests, a CSP test that plays under the production policy.
+- Undo/redo, keyboard shortcuts, turn summary, settings, synthesised sound effects, map pings for teammates, simulator matrices.
+- Phase 2 entry stub: the colony ship can leave for Mars (no Mars map yet). `RULES_VERSION` 4.
 ### Changed
 - Conflict rules: contested hexes and slots now have a winner instead of everyone bouncing (ADR 0002). `RULES_VERSION` 3.
 ### Known gaps

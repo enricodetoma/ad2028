@@ -16,7 +16,9 @@ import { SUPERPOWER_KEYS } from './protocol';
 import { SCENARIOS } from './scenarios';
 import { TutorialRunner, type Scenario, type Step } from './tutorial';
 import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
+import { Sfx } from './audio';
 import { initOnline } from './online';
+import { clampSettings, loadSettings, saveSettings } from './settings';
 import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
 
 const U64_MAX = 2n ** 64n - 1n;
@@ -132,7 +134,15 @@ async function main(): Promise<void> {
     );
   }
 
+  let settings = loadSettings();
+  const sfx = new Sfx(settings);
+  const applyScale = (): void => {
+    document.documentElement.style.fontSize = `${settings.scale}%`;
+  };
+  applyScale();
+
   const screen = new GameScreen(tr, {
+    onSound: (name) => sfx.play(name),
     onUpdate: (view, draft, kindSelected) => tutorial?.update({ view, draft, kindSelected }),
     onTurnResolved: async (session) => {
       // Only single-player games autosave here; an online host autosaves from its own session.
@@ -314,6 +324,35 @@ async function main(): Promise<void> {
   byId<HTMLInputElement>('ng-seed').value = initial.seed;
   byId<HTMLInputElement>('ng-opponents').value = String(initial.opponents);
   byId<HTMLInputElement>('ng-radius').value = String(initial.radius);
+
+  const helpDialog = byId<HTMLDialogElement>('help-dialog');
+  byId('btn-help').addEventListener('click', () => helpDialog.showModal());
+  byId('help-close').addEventListener('click', () => helpDialog.close());
+  const settingsDialog = byId<HTMLDialogElement>('settings-dialog');
+  const setSound = byId<HTMLInputElement>('set-sound');
+  const setVolume = byId<HTMLInputElement>('set-volume');
+  const setScale = byId<HTMLInputElement>('set-scale');
+  const readSettings = (): void => {
+    settings = clampSettings({
+      sound: setSound.checked,
+      volume: Number(setVolume.value),
+      scale: Number(setScale.value),
+    });
+    saveSettings(settings);
+    sfx.update(settings);
+    applyScale();
+  };
+  byId('btn-settings').addEventListener('click', () => {
+    setSound.checked = settings.sound;
+    setVolume.value = String(settings.volume);
+    setScale.value = String(settings.scale);
+    settingsDialog.showModal();
+  });
+  for (const el of [setSound, setVolume, setScale]) {
+    el.addEventListener('input', readSettings);
+  }
+  setSound.addEventListener('change', () => sfx.play('click'));
+  byId('settings-close').addEventListener('click', () => settingsDialog.close());
 
   byId('btn-new').addEventListener('click', () => {
     ngError(undefined);

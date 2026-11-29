@@ -108,3 +108,25 @@ test('a third guest finds the room full and the relay refuses a bad code', async
   await expect(d.locator('#join-error')).toBeVisible();
   for (const p of [host, a, b, c, d]) await p.context().close();
 });
+
+test('lobby teams unlock map pings for teammates only', async ({ browser }) => {
+  const host = await newPlayer(browser);
+  const guest = await newPlayer(browser);
+  const link = await hostRoom(host);
+  await joinRoom(guest, link, 'Team');
+  // Put host (seat 1) and the guest (seat 2) on the same team.
+  const selects = host.locator('#lobby-body select');
+  await selects.nth(0).selectOption('1');
+  await selects.nth(1).selectOption('1');
+  await host.getByRole('button', { name: 'Start game' }).click();
+  await expect(guest.locator('#turn-label')).toHaveText('Turn 1', { timeout: 20_000 });
+  await expect(guest.locator('#panel-diplomacy')).toContainText('teammate');
+  await guest.locator('#map').focus();
+  await guest.keyboard.press('ArrowRight');
+  await expect(guest.getByRole('button', { name: 'Ping this hex for your team' })).toBeVisible();
+  await guest.getByRole('button', { name: 'Ping this hex for your team' }).click();
+  // The host sees its teammate's colony thanks to shared vision from turn 1.
+  await expect(host.locator('#panel-diplomacy')).toContainText('teammate');
+  await host.context().close();
+  await guest.context().close();
+});

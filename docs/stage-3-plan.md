@@ -7,7 +7,7 @@ need a real Cloudflare account are **not** verified. Deviations and gaps:
 * the relay has a Node-independent `RoomCore` (unit tested) plus the Worker/Durable Object adapter; no Node dev server was needed because `wrangler dev` runs in CI;
 * 3.5: a separate Worker, a `staging` environment and a `deploy-relay` CI job are configured but were never deployed from here;
 * 3.12/3.13: diplomacy (treaties, war, sabotage) and teams (shared vision, Credits gifts, shared Mars unlock) are in the core, wasm API and UI
-  (diplomacy panel), the host assigns teams in the lobby, but **map pings are not implemented**;
+  (diplomacy panel), the host assigns teams in the lobby and teammates can ping hexes for each other (host-relayed, one per second per seat);
 * 3.15: the cloud save is an encrypted blob stored by the relay (key derived from the host token); there is no manual hand-off of a save to another host;
 * 3.16: soak numbers in `docs/ops/soak.md` are local; Cloudflare CPU/cost not measured;
 * AI diplomacy is limited to accepting proposals (`AiParams::accepts_treaties`); the AI never proposes or declares war.

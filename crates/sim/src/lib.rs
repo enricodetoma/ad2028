@@ -42,6 +42,15 @@ impl Difficulty {
         }
     }
 
+    /// The command-line spelling.
+    pub fn key(self) -> &'static str {
+        match self {
+            Difficulty::Easy => "easy",
+            Difficulty::Normal => "normal",
+            Difficulty::Hard => "hard",
+        }
+    }
+
     fn params(self, seed: u64) -> AiParams {
         match self {
             Difficulty::Easy => AiParams::easy(seed),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { describeEvent, isLogged, severity } from './events';
+import { describeEvent, isLogged, severity, summarizeTurn } from './events';
 import { createTranslator } from './i18n';
 import {
   BUILDING_KEYS,
@@ -72,5 +72,18 @@ describe('event descriptions', () => {
     expect(severity(samples[3] as GameEvent)).toBe('info');
     expect(isLogged(samples[16] as GameEvent)).toBe(false);
     expect(isLogged(samples[0] as GameEvent)).toBe(true);
+  });
+
+  it('summarises a turn into three headline counts', () => {
+    const events: GameEvent[] = [
+      { type: 'construction_completed', player: 0, kind: 'habitat', q: 0, r: 0 },
+      { type: 'construction_completed', player: 0, kind: 'outpost', q: 1, r: 0 },
+      { type: 'order_rejected', player: 0, index: 0, reason: 'occupied' },
+      { type: 'life_support_shortage', player: 0, resource: 'water' },
+      { type: 'climate_threshold', level: 1, severity: 5 },
+      { type: 'goal_completed', player: 0, goal: 'closed_loop' },
+    ];
+    expect(summarizeTurn(events)).toEqual({ completed: 2, refused: 1, alerts: 2 });
+    expect(summarizeTurn([])).toEqual({ completed: 0, refused: 0, alerts: 0 });
   });
 });

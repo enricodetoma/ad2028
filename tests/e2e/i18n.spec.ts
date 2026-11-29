@@ -24,7 +24,7 @@ for (const lang of ['en', 'it']) {
     test(`no untranslated keys on any screen (${lang}${query})`, async ({ page }) => {
       await open(page, query, lang);
       // Visit the dialogs and a turn so event and orders text is exercised too.
-      await page.getByRole('button', { name: /Solar array|Pannelli solari|\[S/ }).first().click();
+      await page.locator('#panel-build .build-btn').nth(2).click(); // the solar array, in any language
       await page.locator('#map').focus();
       await page.keyboard.press('ArrowRight');
       await page.keyboard.press('Enter');

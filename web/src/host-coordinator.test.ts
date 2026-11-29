@@ -58,6 +58,73 @@ function make(opts: { timerSeconds?: number | null; missedBeforeAi?: number } = 
 const submit = (turn: number, orders: Order[] = []) =>
   JSON.stringify({ type: 'submit_orders', protocol_version: PROTOCOL_VERSION, turn, orders });
 
+describe('map pings', () => {
+  const ping = (q: number, r: number) =>
+    JSON.stringify({ type: 'ping_map', protocol_version: PROTOCOL_VERSION, q, r });
+
+  function team4() {
+    const clock = new FakeClock();
+    const sent: { seat: number; msg: HostToGuest }[] = [];
+    const hostPings: [number, number, number][] = [];
+    const coord = new HostCoordinator({
+      transport: loopbackTransport(wasm),
+      config: {
+        seed: '2028',
+        radius: 24,
+        players: 4,
+        seats: ['human', 'human', 'human', 'normal'],
+        teams: [1, 1, 1, null],
+      },
+      guestSeats: [1, 2],
+      aiLevel: 'normal',
+      timerSeconds: null,
+      missedBeforeAi: 3,
+      clock,
+      send: (seat, msg) => sent.push({ seat, msg }),
+    });
+    coord.onPing((from, q, r) => hostPings.push([from, q, r]));
+    return { coord, clock, sent, hostPings };
+  }
+
+  it('reach teammates only (host included) and never the sender or other teams', async () => {
+    const { coord, sent, hostPings } = team4();
+    await coord.start();
+    await coord.seatConnected(1);
+    await coord.seatConnected(2);
+    await coord.guestMessage(1, ping(3, -2));
+    const pings = sent.filter((s) => s.msg.type === 'map_ping');
+    expect(pings.map((p) => p.seat)).toEqual([2]);
+    expect(pings[0]?.msg).toMatchObject({ from: 1, q: 3, r: -2 });
+    expect(hostPings).toEqual([[1, 3, -2]]);
+  });
+
+  it('the host can ping its team and pings are limited to one per second per seat', async () => {
+    const { coord, clock, sent } = team4();
+    await coord.start();
+    await coord.seatConnected(1);
+    await coord.seatConnected(2);
+    await coord.localPing(1, 1);
+    await coord.localPing(2, 2);
+    expect(sent.filter((s) => s.msg.type === 'map_ping')).toHaveLength(2); // seats 1 and 2, once
+    await clock.advance(1100);
+    await coord.localPing(2, 2);
+    expect(sent.filter((s) => s.msg.type === 'map_ping')).toHaveLength(4);
+  });
+
+  it('a player without teammates pings nobody and malformed pings are refused', async () => {
+    const { coord, sent } = make();
+    await coord.start();
+    await coord.seatConnected(1);
+    await coord.guestMessage(1, ping(0, 0));
+    expect(sent.filter((s) => s.msg.type === 'map_ping')).toHaveLength(0);
+    await coord.guestMessage(
+      1,
+      JSON.stringify({ type: 'ping_map', protocol_version: PROTOCOL_VERSION, q: 'x', r: 1 }),
+    );
+    expect(sent.some((s) => s.msg.type === 'error')).toBe(true);
+  });
+});
+
 describe('HostCoordinator', () => {
   it('starts the game and gives each guest only its own fogged view', async () => {
     const { coord, of } = make();

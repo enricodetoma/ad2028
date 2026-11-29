@@ -130,6 +130,9 @@ export interface GameSession {
   readonly seat: number;
   /** Turns that resolved without this player pressing End turn (timer, or caught up after a reconnect). */
   onPush?(cb: (result: TurnResolvedMsg) => void): void;
+  /** Online sessions: point a hex out to teammates, and hear their pings. */
+  ping?(q: number, r: number): void;
+  onPing?(cb: (from: number, q: number, r: number) => void): void;
   /** Online sessions report who we are waiting for. */
   onStatus?(cb: (status: SessionStatus) => void): void;
   rules(): Promise<RulesMsg>;

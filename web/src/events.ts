@@ -133,3 +133,14 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
 }
 
 export type { MessageKey, Params };
+
+export type TurnSummary = { completed: number; refused: number; alerts: number };
+
+/** Counts that headline a turn: buildings finished, orders refused, and bad news (`bad` severity, refusals excluded). */
+export function summarizeTurn(events: readonly GameEvent[]): TurnSummary {
+  return {
+    completed: events.filter((e) => e.type === 'construction_completed').length,
+    refused: events.filter((e) => e.type === 'order_rejected').length,
+    alerts: events.filter((e) => severity(e) === 'bad' && e.type !== 'order_rejected').length,
+  };
+}

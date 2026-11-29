@@ -22,6 +22,13 @@
         </div>
         <div class="toolbar">
           <button type="button" id="btn-new" data-i18n="menu.new_game"></button>
+          <button
+            type="button"
+            id="btn-settings"
+            class="secondary"
+            data-i18n="menu.settings"
+          ></button>
+          <button type="button" id="btn-help" class="secondary" data-i18n="menu.help"></button>
           <button type="button" id="btn-host" class="secondary" data-i18n="menu.host"></button>
           <button type="button" id="btn-join" class="secondary" data-i18n="menu.join"></button>
           <button
@@ -73,6 +80,8 @@
             <span id="pending" class="muted"></span>
             <span id="net-status" class="muted" role="status"></span>
             <span class="spacer"></span>
+            <button type="button" id="undo-order" class="secondary"></button>
+            <button type="button" id="redo-order" class="secondary"></button>
             <button type="button" id="clear-orders" class="secondary"></button>
             <button type="button" id="end-turn"></button>
           </div>
@@ -143,6 +152,47 @@
             data-i18n="newgame.cancel"
           ></button>
         </div>
+      </form>
+    </dialog>
+
+    <dialog id="help-dialog" aria-labelledby="help-title">
+      <h2 id="help-title" data-i18n="help.title"></h2>
+      <dl class="info">
+        <dt>Ctrl+Z</dt>
+        <dd data-i18n="help.undo"></dd>
+        <dt>Ctrl+Y</dt>
+        <dd data-i18n="help.redo"></dd>
+        <dt>Ctrl+Enter</dt>
+        <dd data-i18n="help.end_turn"></dd>
+        <dt>Esc</dt>
+        <dd data-i18n="help.escape"></dd>
+        <dt>← ↑ → ↓</dt>
+        <dd data-i18n="help.arrows"></dd>
+        <dt>Enter</dt>
+        <dd data-i18n="help.enter"></dd>
+        <dt>?</dt>
+        <dd data-i18n="help.help"></dd>
+      </dl>
+      <button type="button" id="help-close" data-i18n="lobby.close"></button>
+    </dialog>
+
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <form id="settings-form" method="dialog">
+        <h2 id="settings-title" data-i18n="settings.title"></h2>
+        <label class="inline">
+          <input id="set-sound" type="checkbox" />
+          <span data-i18n="settings.sound"></span>
+        </label>
+        <label>
+          <span data-i18n="settings.volume"></span>
+          <input id="set-volume" type="range" min="0" max="100" step="5" />
+        </label>
+        <label>
+          <span data-i18n="settings.scale"></span>
+          <input id="set-scale" type="range" min="80" max="140" step="10" />
+        </label>
+        <p class="muted" data-i18n="settings.sound_note"></p>
+        <button type="button" id="settings-close" data-i18n="lobby.close"></button>
       </form>
     </dialog>
 

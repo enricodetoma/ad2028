@@ -1,0 +1,15 @@
+{
+  // Static site served by Cloudflare Workers Static Assets (no Worker script yet: the multiplayer
+  // relay with Durable Objects arrives in Stage 3 under /server). Deploy: see docs/deploy.md.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ad2028",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist",
+  },
+  "routes": [
+    { "pattern": "ad2028.com", "custom_domain": true },
+    { "pattern": "www.ad2028.com", "custom_domain": true },
+  ],
+}

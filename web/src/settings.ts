@@ -13,6 +13,8 @@ export interface Settings {
   perspective: boolean;
   /** Draw the hex grid on the map. */
   grid: boolean;
+  /** Draw the prototype terrain textures on the lunar map. */
+  terrainTextures: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   scale: 100,
   perspective: true,
   grid: true,
+  terrainTextures: true,
 };
 const KEY = 'ad2028.settings';
 
@@ -35,6 +38,8 @@ export function clampSettings(s: Partial<Settings>): Settings {
     scale: num(s.scale, 80, 140, DEFAULT_SETTINGS.scale),
     perspective: typeof s.perspective === 'boolean' ? s.perspective : DEFAULT_SETTINGS.perspective,
     grid: typeof s.grid === 'boolean' ? s.grid : DEFAULT_SETTINGS.grid,
+    terrainTextures:
+      typeof s.terrainTextures === 'boolean' ? s.terrainTextures : DEFAULT_SETTINGS.terrainTextures,
   };
 }
 

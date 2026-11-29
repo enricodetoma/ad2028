@@ -31,6 +31,7 @@ import {
 } from './protocol';
 import { EngineError } from './core-game';
 import type { GameSession, SessionStatus } from './session';
+import type { Settings } from './settings';
 import {
   budgetAfter,
   buildTurns,
@@ -99,6 +100,7 @@ export class GameScreen {
   private net: SessionStatus | undefined;
   private netTimer: ReturnType<typeof setInterval> | undefined;
   private layer: 'moon' | 'mars' = 'moon';
+  private terrainTextures = false;
   private launchNode: NodeKey = 'l1';
   private launchKind: SatelliteKey = 'solar_shade';
   private readonly mapView: MapViewController;
@@ -134,10 +136,12 @@ export class GameScreen {
     document.addEventListener('keydown', this.onShortcut);
   }
 
-  /** Applies the map settings: oblique or flat view, hex grid on or off. */
-  setMapOptions(options: { perspective: boolean; grid: boolean }): void {
+  /** Applies the camera and surface display preferences. */
+  setMapOptions(options: Pick<Settings, 'perspective' | 'grid' | 'terrainTextures'>): void {
     this.mapView.setPerspective(options.perspective);
     this.mapView.setGrid(options.grid);
+    this.terrainTextures = options.terrainTextures;
+    this.mapView.setTerrainTextures(this.terrainTextures && this.layer === 'moon');
   }
 
   setTranslator(tr: Translator): void {
@@ -459,6 +463,7 @@ export class GameScreen {
     const rules = this.rules;
     if (!v || !rules || !this.map) return;
     const onMars = this.layer === 'mars' && v.mars !== null;
+    this.mapView.setTerrainTextures(this.terrainTextures && !onMars);
     this.renderLayerBar(v);
     this.mapView.updateMap(
       this.map,

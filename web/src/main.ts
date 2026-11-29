@@ -426,6 +426,7 @@ async function main(): Promise<void> {
   const setScale = byId<HTMLInputElement>('set-scale');
   const setPerspective = byId<HTMLInputElement>('set-perspective');
   const setGrid = byId<HTMLInputElement>('set-grid');
+  const setTerrainTextures = byId<HTMLInputElement>('set-terrain-textures');
   const readSettings = (): void => {
     settings = clampSettings({
       sound: setSound.checked,
@@ -434,6 +435,7 @@ async function main(): Promise<void> {
       scale: Number(setScale.value),
       perspective: setPerspective.checked,
       grid: setGrid.checked,
+      terrainTextures: setTerrainTextures.checked,
     });
     saveSettings(settings);
     screen.setMapOptions(settings);
@@ -448,9 +450,18 @@ async function main(): Promise<void> {
     setScale.value = String(settings.scale);
     setPerspective.checked = settings.perspective;
     setGrid.checked = settings.grid;
+    setTerrainTextures.checked = settings.terrainTextures;
     settingsDialog.showModal();
   });
-  for (const el of [setSound, setMusic, setVolume, setScale, setPerspective, setGrid]) {
+  for (const el of [
+    setSound,
+    setMusic,
+    setVolume,
+    setScale,
+    setPerspective,
+    setGrid,
+    setTerrainTextures,
+  ]) {
     el.addEventListener('input', readSettings);
   }
   setSound.addEventListener('change', () => sfx.play('click'));

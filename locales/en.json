@@ -377,6 +377,7 @@
   "settings.scale": "Interface size",
   "settings.perspective": "Perspective map view (raised terrain, rotatable)",
   "settings.grid": "Show the hex grid",
+  "settings.terrain_textures": "Lunar terrain textures (experimental)",
   "help.rotate": "Rotate the map view by 60° (Q counter-clockwise, E clockwise)",
   "map.rotate_left": "Rotate the map counter-clockwise",
   "map.rotate_right": "Rotate the map clockwise",

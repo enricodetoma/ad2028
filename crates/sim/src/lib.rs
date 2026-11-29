@@ -109,6 +109,9 @@ pub fn run_batch(cfg: &BatchConfig) -> Vec<GameResult> {
     out.into_iter().map(|(_, r)| r).collect()
 }
 
+/// Turn window (inclusive) in which the first finisher of a game should land (`docs/stage-4-plan.md` 4.3).
+const WINNER_WINDOW: (u32, u32) = (100, 150);
+
 /// Aggregated statistics of a batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -124,6 +127,8 @@ pub struct Report {
     pub finish_turns: Vec<u32>,
     /// Games where at least one seat finished.
     pub games_with_winner: usize,
+    /// Sorted turn of the first finisher of each game that had one.
+    pub winner_turns: Vec<u32>,
     /// Per goal: sorted completion turns.
     pub goal_turns: [Vec<u32>; GoalId::COUNT],
     /// Per superpower: (seats, times a seat was among the Martian pioneers).
@@ -157,6 +162,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         finished_seats: 0,
         finish_turns: Vec::new(),
         games_with_winner: 0,
+        winner_turns: Vec::new(),
         goal_turns: Default::default(),
         pioneer_by_superpower: [(0, 0); Superpower::ALL.len()],
         finish_by_superpower: [(0, 0); Superpower::ALL.len()],
@@ -184,6 +190,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         r.shortages += u64::from(o.shortages);
         r.fingerprint ^= o.final_hash.rotate_left((r.played % 63) as u32);
         let mut any = false;
+        let mut first: Option<u32> = None;
         for p in &o.players {
             r.seats += 1;
             r.orders += u64::from(p.orders);
@@ -192,6 +199,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
                 r.finished_seats += 1;
                 r.finish_turns.push(t);
                 any = true;
+                first = Some(first.map_or(t, |f| f.min(t)));
                 if let Some(slot) = r
                     .finish_by_superpower
                     .get_mut(usize::from(p.superpower.code()))
@@ -218,9 +226,13 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         if any {
             r.games_with_winner += 1;
         }
+        if let Some(f) = first {
+            r.winner_turns.push(f);
+        }
     }
     r.anomaly_peak_mean = peak_sum / i64::try_from(r.played.max(1)).unwrap_or(1);
     r.finish_turns.sort_unstable();
+    r.winner_turns.sort_unstable();
     for v in &mut r.goal_turns {
         v.sort_unstable();
     }
@@ -407,6 +419,19 @@ impl Report {
             opt(percentile(&self.finish_turns, 50)),
             opt(percentile(&self.finish_turns, 90)),
             opt(self.finish_turns.last().copied())
+        ));
+        let in_window = self
+            .winner_turns
+            .iter()
+            .filter(|t| (WINNER_WINDOW.0..=WINNER_WINDOW.1).contains(*t))
+            .count();
+        s.push_str(&format!(
+            "first finisher: p50 {} p90 {}, {}% of games between turn {} and {}\n",
+            opt(percentile(&self.winner_turns, 50)),
+            opt(percentile(&self.winner_turns, 90)),
+            pct(in_window, self.winner_turns.len()),
+            WINNER_WINDOW.0,
+            WINNER_WINDOW.1
         ));
         for (g, v) in GoalId::ALL.iter().zip(&self.goal_turns) {
             s.push_str(&format!(

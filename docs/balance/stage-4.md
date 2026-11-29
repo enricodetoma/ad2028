@@ -19,15 +19,15 @@ Mean finish turn per superpower at 4 players: 128 / 128 / 129 / 130 (the spread 
 
 ## Against the exit numbers
 
-| Exit number (`docs/stage-4-plan.md` 4.3)                     | Measured                                                                                                             | Met?    |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ------- |
-| Every superpower within ±5 % of its fair share               | superpower 3 wins the pioneer race in 32 % of 4-player games (+7 points); the others are within 1                    | **no**  |
-| ≥ 95 % of default games have a finisher between turn 100–150 | p50 is 122 at 4 players but the fastest finisher is below 100 in some games; per-game window not computed by the sim | unknown |
-| Ignoring L1 is punished but not hopeless                     | climate level ≥ 1 in every game; level 2–3 only at 2 players; nobody is eliminated                                   | yes     |
-| Phase 1 length in the target window                          | 2 players run long (p50 139, p90 159); 4 and 8 players fit                                                           | partly  |
+| Exit number (`docs/stage-4-plan.md` 4.3)                     | Measured                                                                                           | Met?   |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- | ------ |
+| Every superpower within ±5 % of its fair share               | superpower 3 wins the pioneer race in 32 % of 4-player games (+7 points); the others are within 1  | **no** |
+| ≥ 95 % of default games have a finisher between turn 100–150 | first finisher of each game, 400 games: 91 % (2 players), 89 % (4), 35 % (8; p50 is 97, too early) | **no** |
+| Ignoring L1 is punished but not hopeless                     | climate level ≥ 1 in every game; level 2–3 only at 2 players; nobody is eliminated                 | yes    |
+| Phase 1 length in the target window                          | 2 players run long (p50 139, p90 159); 4 and 8 players fit                                         | partly |
 
 ## What to do next
 
-1. Teach the sim to report the winner's finish turn per game (to answer the 100–150 window question) and the pioneer share with a confidence interval.
-2. Look at superpower 3's perk table (`data/superpowers.rs`) before changing anything else; one small step, then re-run this table.
+1. The sim now prints the first finisher's turn and the share of games inside turn 100–150 (`first finisher:` line). Still to add: the pioneer share with a confidence interval.
+2. Games with many players finish too early (8 players: p50 97) and two-player games run long; look at that together with superpower 3's perk table (`data/superpowers.rs`) before changing anything else; one small step, then re-run this table.
 3. Re-measure after human playtests: the AI does not use diplomacy proposals, sabotage or Mars well, so none of this covers those systems.

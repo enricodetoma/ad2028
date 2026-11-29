@@ -39,3 +39,24 @@ export function markCompleted(id: string, storage: Writer | undefined = browserS
     // Progress marks are a convenience only.
   }
 }
+
+const OFFERED_KEY = 'ad2028.tutorial.offered';
+
+/** Whether the first-run offer to take the tour was already shown in this browser. */
+export function wasOffered(storage: Reader | undefined = browserStorage()): boolean {
+  try {
+    return storage?.getItem(OFFERED_KEY) === '1';
+  } catch {
+    // With blocked storage the offer would repeat on every visit, so treat it as shown.
+    return true;
+  }
+}
+
+/** Remembers that the offer was shown (best effort). */
+export function markOffered(storage: Writer | undefined = browserStorage()): void {
+  try {
+    storage?.setItem(OFFERED_KEY, '1');
+  } catch {
+    // A convenience only.
+  }
+}

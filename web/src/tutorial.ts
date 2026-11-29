@@ -5,7 +5,7 @@
  * Numbers that come from the rules (turns to hold a goal, modules required...) are not typed into the
  * texts: they are `{placeholders}` filled from the engine's own rules by `lessonParams`.
  */
-import type { MessageKey } from './i18n';
+import type { MessageKey, Params, Translator } from './i18n';
 import type {
   BuildingKey,
   GameConfig,
@@ -115,6 +115,32 @@ export function conditionMet(c: Condition, s: Snapshot): boolean {
     case 'acknowledged':
       return s.acknowledged === true;
   }
+}
+
+/**
+ * The interface labels lesson texts refer to (`{ui_end_turn}`, `{ui_build}`, `{b_solar_array}`...), read from the
+ * active language so a text can never name a button or building differently from the screen.
+ */
+export function tutorialLabels(tr: Translator): Params {
+  return {
+    ui_build: tr.t('panel.build'),
+    ui_colony: tr.t('panel.colony'),
+    ui_goals: tr.t('panel.goals'),
+    ui_climate: tr.t('panel.climate'),
+    ui_orbit: tr.t('panel.orbit'),
+    ui_rivals: tr.t('panel.rivals'),
+    ui_hex: tr.t('panel.hex'),
+    ui_orders: tr.t('panel.orders'),
+    ui_end_turn: tr.t('turn.end'),
+    ui_request_cargo: tr.t('cargo.request'),
+    ui_queue_launch: tr.t('orbit.launch'),
+    b_solar_array: tr.t('building.solar_array.name'),
+    b_electrolyzer: tr.t('building.electrolyzer.name'),
+    b_greenhouse: tr.t('building.greenhouse.name'),
+    b_factory: tr.t('building.factory.name'),
+    b_launchpad: tr.t('building.launchpad.name'),
+    b_solar_shade: tr.t('satellite.solar_shade.name'),
+  };
 }
 
 /** Placeholder values for lesson texts, read from the engine's rules so the text cannot drift from them. */

@@ -1,7 +1,7 @@
 /** The lesson card shown above the game: what to do, why, an optional hint, and how to move on. */
 import { h } from './dom';
 import type { Translator } from './i18n';
-import type { Step } from './tutorial';
+import { tutorialLabels, type Step } from './tutorial';
 
 export interface CardState {
   lessonTitle: string;
@@ -40,6 +40,7 @@ export function buildTutorialCard(
   actions: CardActions,
 ): (HTMLElement | string)[] {
   const finished = s.step === null;
+  const params = { ...tutorialLabels(tr), ...s.params };
   const head = h(
     'p',
     { class: 'tutorial-head' },
@@ -73,7 +74,7 @@ export function buildTutorialCard(
   const children: (HTMLElement | string)[] = [
     head,
     bar,
-    h('p', { class: 'tutorial-text' }, tr.t(step.text, s.params)),
+    h('p', { class: 'tutorial-text' }, tr.t(step.text, params)),
   ];
   if (step.why) {
     children.push(
@@ -82,12 +83,12 @@ export function buildTutorialCard(
         { class: 'muted' },
         h('strong', {}, tr.t('tutorial.why_label')),
         ' ',
-        tr.t(step.why, s.params),
+        tr.t(step.why, params),
       ),
     );
   }
   if (step.hint && s.hintOpen) {
-    children.push(h('p', { class: 'tutorial-hint', role: 'note' }, tr.t(step.hint, s.params)));
+    children.push(h('p', { class: 'tutorial-hint', role: 'note' }, tr.t(step.hint, params)));
   }
   const row = h('div', { class: 'tutorial-actions' });
   if (step.until.type === 'acknowledged') {

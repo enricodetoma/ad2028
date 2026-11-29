@@ -21,6 +21,19 @@ category the language needs.
 - Numbers, dates and units are formatted by `Intl`, not written into messages.
 - Keep game terms consistent (glossary below) and short enough for buttons: test with the pseudo-locale.
 
+## Lesson texts (tutorial)
+
+Tutorial lessons (`tutorial.<lesson>.<step>`, `…_why`, `…_hint`) follow a few extra rules; see `docs/tutorial-plan.md`.
+
+- One instruction per step, at most two sentences, then a separate reason (`_why`) saying why it matters for winning. Imperative mood ("Press", not "You should press").
+- **Never type the name of a button, panel or building.** Use the placeholders `{ui_end_turn}`, `{ui_build}`, `{ui_colony}`, `{ui_goals}`, `{ui_climate}`, `{ui_orbit}`, `{ui_rivals}`, `{ui_hex}`,
+  `{ui_orders}`, `{ui_request_cargo}`, `{ui_queue_launch}`, `{b_solar_array}`, `{b_electrolyzer}`, `{b_greenhouse}`, `{b_factory}`, `{b_launchpad}`, `{b_solar_shade}`; they are filled with the
+  label shown in the active language, so the text can never disagree with the screen. A test fails if a distinctive name is typed by hand. Write the surrounding words so that they work
+  with any label ("the {ui_build} panel", "pannello {ui_build}"); in Italian drop the article before a building placeholder ("Scegli {b_factory}").
+- Numbers that the rules own (turns to hold a goal, modules required, build range, costs) are placeholders filled from the engine: `{loop_turns}`, `{hold_turns}`, `{modules}`, `{range}`, `{driver_turns}`,
+  `{cargo_delay}`, `{shade_minerals}`, `{shade_credits}`. Do not write them as digits.
+- A step that needs an action also needs a hint (`_hint`) the player can open; every step needs a reason. Tests enforce both.
+
 ## Pseudo-locale
 
 Open the game with `?pseudo=1` (for example `http://localhost:5173/?pseudo=1`): every message is accented and padded by 40 %, so

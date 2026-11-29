@@ -14,9 +14,16 @@ import {
 import type { GameConfig, SeatConfig, SuperpowerKey } from './protocol';
 import { SUPERPOWER_KEYS } from './protocol';
 import { SCENARIOS, nextScenario } from './scenarios';
-import { TutorialRunner, lessonParams, type Scenario, type Snapshot, type Step } from './tutorial';
+import {
+  TutorialRunner,
+  lessonParams,
+  tutorialLabels,
+  type Scenario,
+  type Snapshot,
+  type Step,
+} from './tutorial';
 import { buildTutorialCard } from './tutorial-card';
-import { loadCompleted, markCompleted } from './tutorial-progress';
+import { loadCompleted, markCompleted, markOffered, wasOffered } from './tutorial-progress';
 import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
 import { Sfx } from './audio';
 import { Music } from './music';
@@ -128,6 +135,8 @@ async function main(): Promise<void> {
     box.hidden = !tutorial || !t;
     if (!tutorial || !t) return;
     const id = tutorial.scenario.id;
+    // Rebuilding the card removes the button that was pressed: keep keyboard focus inside the card.
+    const hadFocus = box.contains(document.activeElement);
     box.replaceChildren(
       ...buildTutorialCard(
         tr,
@@ -160,6 +169,52 @@ async function main(): Promise<void> {
             openLessonList();
           },
         },
+      ),
+    );
+    if (hadFocus) box.querySelector<HTMLElement>('button')?.focus();
+    // Screen readers hear the new instruction once per step, not the whole card on every update.
+    const stepKey = `${id}:${t.index}`;
+    if (stepKey !== announcedStep) {
+      announcedStep = stepKey;
+      byId('tutorial-live').textContent = t.step
+        ? tr.t(t.step.text, { ...tutorialLabels(tr), ...tutorialParams })
+        : tr.t('tutorial.done');
+    }
+  }
+
+  let announcedStep = '';
+  let offerOpen = false;
+
+  /** The first-run offer: shown once, never again after it was shown or the tour was taken. */
+  function renderOffer(): void {
+    const box = byId('tutorial-offer');
+    box.hidden = !offerOpen;
+    if (!offerOpen) return;
+    box.replaceChildren(
+      h('span', {}, tr.t('tutorial.offer')),
+      h(
+        'button',
+        {
+          type: 'button',
+          onclick: () => {
+            offerOpen = false;
+            renderOffer();
+            startTutorial(SCENARIOS[0] as Scenario);
+          },
+        },
+        tr.t('tutorial.offer_start'),
+      ),
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'secondary',
+          onclick: () => {
+            offerOpen = false;
+            renderOffer();
+          },
+        },
+        tr.t('tutorial.offer_dismiss'),
       ),
     );
   }
@@ -208,6 +263,7 @@ async function main(): Promise<void> {
     online.fillSelects();
     screen.setTranslator(tr);
     renderTutorial();
+    renderOffer();
   }
 
   function fillNewGameSelects(): void {
@@ -455,6 +511,15 @@ async function main(): Promise<void> {
     tutorialDialog.showModal();
   }
   byId('btn-tutorial').addEventListener('click', openLessonList);
+  byId('help-tutorial').addEventListener('click', () => {
+    byId<HTMLDialogElement>('help-dialog').close();
+    openLessonList();
+  });
+  if (!wasOffered() && loadCompleted().size === 0) {
+    markOffered();
+    offerOpen = true;
+    renderOffer();
+  }
   byId('tutorial-cancel').addEventListener('click', () => tutorialDialog.close());
   byId('btn-continue').addEventListener('click', () => {
     void (async () => {

@@ -63,7 +63,15 @@
 
       <p class="status" data-i18n="app.status"></p>
       <p id="banner" class="banner" role="alert" hidden></p>
-      <section id="tutorial" class="banner ok" role="status" hidden></section>
+      <section id="tutorial-offer" class="banner ok" hidden></section>
+      <section
+        id="tutorial"
+        class="banner ok"
+        role="region"
+        data-i18n-aria-label="tutorial.title"
+        hidden
+      ></section>
+      <p id="tutorial-live" class="sr-only" role="status"></p>
       <p id="victory" class="banner ok" role="status" hidden></p>
 
       <main class="layout">
@@ -177,6 +185,14 @@
         <dt>?</dt>
         <dd data-i18n="help.help"></dd>
       </dl>
+      <p>
+        <button
+          type="button"
+          id="help-tutorial"
+          class="secondary"
+          data-i18n="tutorial.open_lessons"
+        ></button>
+      </p>
       <button type="button" id="help-close" data-i18n="lobby.close"></button>
     </dialog>
 

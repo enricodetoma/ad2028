@@ -21,7 +21,7 @@ Stages 2–5 are planned in [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [
 **Language of work:** the project owner writes in Italian, so chat replies are in Italian. Everything in the repo
 (code, comments, docs, commits) is in **English**.
 
-**Verify the baseline before changing anything** (all must pass; 113 core + 7 ai + 5 sim + 17 wasm Rust tests, 82 web tests, 19 relay unit tests (+5 integration) and 29 e2e tests at the time of writing):
+**Verify the baseline before changing anything** (all must pass; 113 core + 7 ai + 5 sim + 17 wasm Rust tests, 88 web tests, 19 relay unit tests (+5 integration) and 31 e2e tests at the time of writing):
 
 ```bash
 scripts/check-no-float.sh && cargo fmt --all --check \
@@ -454,8 +454,8 @@ Status: documents, CI and a Phase 2 stub. ✅ 5.1, 5.3 (tooling), 5.4 (ADR 0003)
 
 ### Tutorial track (detail: [`docs/tutorial-plan.md`](docs/tutorial-plan.md))
 
-Status: T.1–T.6 done (lesson card with reason and hint, "Got it" explanation steps, seven ordered lessons, completion marks, tests that finish every lesson against the engine, rejection-aware launch and cargo steps).
-Open: T.7–T.14 (starting kits for lessons that need a mid-game state, lessons for the mass driver, shield, shipyard, Mars and diplomacy, reactive tips, contextual help, touch and screen-reader pass, clarity playtests, a text style guide with a label check).
+Status: T.1–T.6 and T.14 done (lesson card with reason and hint, "Got it" explanation steps, seven ordered lessons, completion marks, tests that finish every lesson against the engine, rejection-aware launch and cargo steps, UI labels filled from the active language with a guard test and a style guide). T.10, T.11, T.12 partial (tips for ten refusals, a first-run offer and a help link, live region and kept focus).
+Open: T.7–T.9 (starting kits for lessons that need a mid-game state, and the lessons that depend on them: mass driver, shield, shipyard, Mars, diplomacy, online), T.13 (clarity playtests with real people), and the rest of T.10–T.12.
 
 | Step | Deliverable | Needs |
 |------|-------------|-------|
@@ -468,11 +468,11 @@ Open: T.7–T.14 (starting kits for lessons that need a mid-game state, lessons 
 | T.7 | Scenario starting kits (an ADR, `RULES_VERSION` bump, golden hash) | — |
 | T.8 | Lessons: mass driver, shield share, shipyard, Mars | T.7 |
 | T.9 | Lessons: rivals and diplomacy, online play | T.7 |
-| T.10 | Reactive tips for rejections and shortages | T.1 |
-| T.11 | Contextual help per panel and a first-run offer | T.3 |
-| T.12 | Touch, phone and screen-reader pass | T.1 |
+| T.10 | Reactive tips for rejections and shortages (rejections done, shortages open) | T.1 |
+| T.11 | Contextual help per panel and a first-run offer (offer and help link done, per-panel "?" open) | T.3 |
+| T.12 | Touch, phone and screen-reader pass (live region, focus, 44 px done; phone width and screen-reader run open) | T.1 |
 | T.13 | Clarity playtests with real people, en and it | T.8, T.12 |
-| T.14 | Text style guide and an automated check of quoted UI labels | T.5 |
+| T.14 | Text style guide and an automated check of quoted UI labels (done) | T.5 |
 
 ## 8. Decisions log
 

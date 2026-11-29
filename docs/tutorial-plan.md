@@ -2,10 +2,10 @@
 
 ## Status (2026-11-29)
 
-**Done (goals T.1–T.6):** a lesson card with the instruction, the reason and an optional hint; explanation steps that wait for "Got it"; seven lessons in a fixed
+**Done (goals T.1–T.6 and T.14):** a lesson card with the instruction, the reason and an optional hint; explanation steps that wait for "Got it"; seven lessons in a fixed
 teaching order with summaries, completion marks and a "next lesson" button; tests that prove every lesson can be finished against the real engine.
-**Not done (T.7–T.14):** lessons for the mass driver, the shield share, the shipyard, Mars and diplomacy (they need a way to start a lesson from a prepared state),
-contextual help outside the lessons, mobile and screen-reader polish, and clarity playtests with real people.
+**Partly done:** T.10 (tips for ten common refusals; none for shortages), T.11 (first-run offer and a link in the help dialog; no per-panel "?"), T.12 (live region, kept focus, 44 px targets, a keyboard-only test of the tour; no phone-width check).
+**Not done (T.7–T.9, T.13):** lessons for the mass driver, the shield share, the shipyard, Mars and diplomacy (they need a way to start a lesson from a prepared state), and clarity playtests with real people.
 
 > Why this document exists: the first tutorial was four terse one-line lessons that only said _what to click_. Players could not tell what the screen showed, what the
 > goals were, why a building mattered, or what to do when an order was rejected. These goals make the tutorial a deliverable with its own acceptance criteria instead of
@@ -23,22 +23,22 @@ contextual help outside the lessons, mobile and screen-reader polish, and clarit
 
 ## Goals
 
-| #    | Goal                                                          | Status | Needs     |
-| ---- | ------------------------------------------------------------- | ------ | --------- |
-| T.1  | Lesson card: instruction, reason, hint, progress, "Got it"    | done   | —         |
-| T.2  | Orientation lesson "Reading the screen"                       | done   | T.1       |
-| T.3  | Curriculum: ordered lessons, summaries, completion, next      | done   | T.1       |
-| T.4  | Lessons "The four goals" and "Climate and the shield"         | done   | T.1       |
-| T.5  | Integrity tests (finishable, numbers from rules, UI labels)   | done   | T.1       |
-| T.6  | Rejection-aware steps for launches and Earth cargo            | done   | T.5       |
-| T.7  | Scenario starting kits (start a lesson from a prepared state) | open   | an ADR    |
-| T.8  | Lessons: mass driver, shield share, shipyard, Mars            | open   | T.7       |
-| T.9  | Lessons: rivals and diplomacy; online play                    | open   | T.7       |
-| T.10 | Reactive tips (rejections, shortages) outside the lessons     | open   | T.1       |
-| T.11 | Contextual help per panel and a first-run offer               | open   | T.3       |
-| T.12 | Touch, phone and screen-reader pass for the lessons           | open   | T.1       |
-| T.13 | Clarity playtests with real people (en and it)                | open   | T.8, T.12 |
-| T.14 | Text style guide and an automated check of quoted UI labels   | open   | T.5       |
+| #    | Goal                                                          | Status  | Needs     |
+| ---- | ------------------------------------------------------------- | ------- | --------- |
+| T.1  | Lesson card: instruction, reason, hint, progress, "Got it"    | done    | —         |
+| T.2  | Orientation lesson "Reading the screen"                       | done    | T.1       |
+| T.3  | Curriculum: ordered lessons, summaries, completion, next      | done    | T.1       |
+| T.4  | Lessons "The four goals" and "Climate and the shield"         | done    | T.1       |
+| T.5  | Integrity tests (finishable, numbers from rules, UI labels)   | done    | T.1       |
+| T.6  | Rejection-aware steps for launches and Earth cargo            | done    | T.5       |
+| T.7  | Scenario starting kits (start a lesson from a prepared state) | open    | an ADR    |
+| T.8  | Lessons: mass driver, shield share, shipyard, Mars            | open    | T.7       |
+| T.9  | Lessons: rivals and diplomacy; online play                    | open    | T.7       |
+| T.10 | Reactive tips (rejections, shortages) outside the lessons     | partial | T.1       |
+| T.11 | Contextual help per panel and a first-run offer               | partial | T.3       |
+| T.12 | Touch, phone and screen-reader pass for the lessons           | partial | T.1       |
+| T.13 | Clarity playtests with real people (en and it)                | open    | T.8, T.12 |
+| T.14 | Text style guide and an automated check of quoted UI labels   | done    | T.5       |
 
 ### T.1–T.6 (done)
 
@@ -74,18 +74,24 @@ now has a "confirm" step that only advances when the satellite is in flight, and
 - A lesson against an AI that accepts treaties: propose peace, see the answer, declare war, sabotage, gift Credits. The AI never proposes or declares today (`docs/stage-4-plan.md` 4.2), so the lesson uses what exists.
 - An online lesson: host a room, share the invite link, ready up, what the turn timer does. It needs two seats, so it is a scripted loopback pair, not a browser pair.
 
-### T.10 Reactive tips
+### T.10 Reactive tips (partial)
+
+- Done: ten common refusals (`cannot_afford`, `out_of_range`, `occupied`, `not_buildable`, `not_allowed_here`, `no_launcher`, `no_factory`, `launcher_busy`, `slots_full`, `lost_contest`) append a one-line "what to do" to the log entry (`tip.reject.*`, tested in both languages). Open: shortage tips, dismissing or switching tips off.
 
 - When an order is rejected, the banner already names the reason; add a one-line "what to do" per reason code (`cannot_afford`: wait until the stock has grown, `out_of_range`: build an outpost first).
 - When a shortage starts, point at the producer that fixes it. Tips are keyed, translated, dismissible and can be switched off in Settings.
 - **Acceptance:** a test per reason code that the tip exists in both languages; no tip shown twice in a row.
 
-### T.11 Contextual help and the first-run offer
+### T.11 Contextual help and the first-run offer (partial)
+
+- Done: a first visit offers the screen tour once (never again, even if storage is blocked); the help dialog links to the lessons. Open: the per-panel "?".
 
 - A "?" on every panel that opens the lesson that teaches it.
 - On a first visit (nothing in storage) offer "Reading the screen" once; never again after dismissal. Storage is a convenience only; the game works without it.
 
-### T.12 Touch, phone and screen readers
+### T.12 Touch, phone and screen readers (partial)
+
+- Done: the instruction is announced once per step through a polite live region, keyboard focus stays on the card when it is rebuilt, buttons are at least 44 px high, the whole screen tour is played with the keyboard in Playwright. Open: a 360 px layout check, a keyboard-only play of every lesson, a real screen-reader run.
 
 - The card and the lesson list at 360 px width; targets at least 44 px; the highlight must not hide the instruction.
 - Announce a step change to screen readers (`aria-live`), keep focus on the card's primary button, and play every lesson with the keyboard only (a Playwright spec).
@@ -97,7 +103,9 @@ now has a "confirm" step that only advances when the satellite is in flight, and
 - **Acceptance (placeholders):** at least 4 of 5 finish lessons 1–3 without help; nobody is stuck on a step for more than two minutes; every point where two people stopped is fixed and re-tested.
 - Findings and fixes go in `docs/playtests/tutorial.md`.
 
-### T.14 Text style guide and label checks
+### T.14 Text style guide and label checks (done)
+
+- Done: lesson texts refer to buttons, panels and buildings through `{ui_*}` and `{b_*}` placeholders filled from the active language (`tutorialLabels`), a test fails if a distinctive name is typed by hand, another renders every text in both languages with no placeholder left, and `docs/translating.md` has the style guide.
 
 - A short guide in `docs/translating.md`: one instruction per step, at most two sentences plus the reason, imperative mood, exact UI labels, no numbers that the rules own.
 - A test that every quoted building, panel and button name in a lesson text matches the locale label of the same language (this found the "Fine turno" / "Termina turno" mismatch by hand; a test should find it).

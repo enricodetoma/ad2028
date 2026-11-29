@@ -9,11 +9,12 @@ import {
   TutorialRunner,
   conditionMet,
   lessonParams,
+  tutorialLabels,
   parseScenario,
   type Scenario,
   type Snapshot,
 } from './tutorial';
-import { loadCompleted, markCompleted } from './tutorial-progress';
+import { loadCompleted, markCompleted, markOffered, wasOffered } from './tutorial-progress';
 import { nextScenario } from './scenarios';
 
 const wasm = readFileSync(new URL('./wasm/ad2028_wasm_bg.wasm', import.meta.url));
@@ -88,10 +89,73 @@ describe('every shipped scenario', () => {
         for (const m of text.matchAll(/\{(\w+)\}/g)) keys.add(m[1] ?? '');
       }
     }
-    // `current`, `total` and `title` are filled by the card itself.
+    // `current`, `total` and `title` are filled by the card itself; `ui_*` and `b_*` are interface labels.
+    const labels = tutorialLabels(createTranslator('en'));
     for (const name of keys) {
       if (['current', 'total', 'title'].includes(name)) continue;
-      expect(params, `placeholder {${name}}`).toHaveProperty(name);
+      expect({ ...labels, ...params }, `placeholder {${name}}`).toHaveProperty(name);
+    }
+  });
+
+  it('lesson texts name the interface through labels, never by hand-typed names', () => {
+    // Distinctive names only: words like "Goals" or "Climate" are also ordinary words.
+    const typed: Record<'en' | 'it', string[]> = {
+      en: [
+        'End turn',
+        'Solar array',
+        'Electrolyzer',
+        'Greenhouse',
+        'Launchpad',
+        'Request Earth cargo',
+        'Queue launch',
+        'Queued orders',
+        'Hex details',
+      ],
+      it: [
+        'Termina turno',
+        'Pannelli solari',
+        'Elettrolizzatore',
+        'Rampa di lancio',
+        'Richiedi cargo',
+        'Metti in coda il lancio',
+        'Ordini in coda',
+        'Dettagli esagono',
+      ],
+    };
+    for (const loc of ['en', 'it'] as const) {
+      const json = JSON.parse(
+        readFileSync(new URL(`../../locales/${loc}.json`, import.meta.url), 'utf8'),
+      ) as Record<string, string>;
+      for (const [key, text] of Object.entries(json)) {
+        if (!key.startsWith('tutorial.') || /\.(title|summary)$/.test(key)) continue;
+        for (const name of typed[loc]) {
+          expect(text, `${loc} ${key} types "${name}" by hand`).not.toContain(name);
+        }
+      }
+    }
+  });
+
+  it('every text renders with no placeholder left over, in both languages', () => {
+    for (const loc of ['en', 'it'] as const) {
+      const tr = createTranslator(loc);
+      const params = {
+        ...tutorialLabels(tr),
+        loop_turns: 5,
+        hold_turns: 3,
+        modules: 3,
+        range: 3,
+        driver_turns: 6,
+        cargo_delay: 3,
+        shade_minerals: 70,
+        shade_credits: 60,
+      };
+      for (const sc of SCENARIOS) {
+        for (const step of sc.steps) {
+          for (const key of [step.text, step.why, step.hint]) {
+            if (key) expect(tr.t(key, params), `${loc} ${key}`).not.toMatch(/[{}]/);
+          }
+        }
+      }
     }
   });
 
@@ -256,6 +320,23 @@ describe('explanation steps and progress', () => {
         },
       }),
     ).not.toThrow();
+  });
+
+  it('the first-run offer is remembered and never repeats, even with blocked storage', () => {
+    const mem = new Map<string, string>();
+    const storage = {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => void mem.set(k, v),
+    };
+    expect(wasOffered(storage)).toBe(false);
+    markOffered(storage);
+    expect(wasOffered(storage)).toBe(true);
+    const blocked = {
+      getItem: () => {
+        throw new Error('blocked');
+      },
+    };
+    expect(wasOffered(blocked)).toBe(true);
   });
 
   it('the new conditions: satellite_count and share_at_least', async () => {

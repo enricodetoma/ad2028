@@ -4,6 +4,7 @@
  * without touching the UI.
  */
 import type { MapData, Tile } from './core';
+import type { BuildingKey } from './protocol';
 
 /** Camera: `(cx, cy)` is the world point at the viewport centre, `scale` is CSS pixels per hex size. */
 export interface ViewState {
@@ -12,9 +13,34 @@ export interface ViewState {
   scale: number;
 }
 
+/** A structure to draw on the map. */
+export interface StructureMark {
+  q: number;
+  r: number;
+  kind: BuildingKey;
+  owner: number;
+  /** Still under construction: drawn dashed and faded. */
+  building: boolean;
+  /** A drafted order that has not been sent yet: drawn as an outline only. */
+  ghost: boolean;
+}
+
+/** Game layer on top of the terrain. All absent in the plain map preview. */
+export interface Overlay {
+  structures: readonly StructureMark[];
+  /** Indexed like `map.tiles`: currently within vision. Explored-but-not-visible hexes are veiled. */
+  visible: readonly boolean[];
+  /** Indices of `map.tiles` offered as valid placement sites. */
+  highlights: ReadonlySet<number>;
+  selected: { q: number; r: number } | null;
+  /** Teammates' map pings (concentric rings in the pinger's colour). */
+  pings?: readonly { q: number; r: number; owner: number }[];
+}
+
 export interface Scene {
   map: MapData;
   hover: { q: number; r: number } | null;
+  overlay?: Overlay;
 }
 
 export interface MapRenderer {

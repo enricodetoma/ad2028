@@ -230,6 +230,11 @@ impl LunarMap {
         self.attempt = attempt;
     }
 
+    /// Row-major start index of each row.
+    pub fn row_starts(&self) -> &[u32] {
+        &self.row_starts
+    }
+
     /// Every coordinate of the disc in row-major order.
     pub fn coords(&self) -> Vec<HexCoord> {
         let rr = self.radius as i32;

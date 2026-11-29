@@ -53,3 +53,23 @@ npm run deploy                # npm run build, then wrangler deploy
 cd web && npm run build:wasm && npm run dev     # Vite dev server
 npm run build && npx wrangler@4 dev             # same assets/headers handling as production
 ```
+
+## Relay (`server/`, Stage 3)
+
+The multiplayer relay is a **separate Worker** (`ad2028-relay`, Durable Objects `RoomDO` and `LimiterDO`) served at `relay.ad2028.com`;
+`server/wrangler.jsonc` also defines a `staging` environment (`relay-staging.ad2028.com`, allowed origin `https://staging.ad2028.com`).
+
+```bash
+cd server && npm ci
+npx wrangler dev --port 8787 --local     # local relay (copy .dev.vars.example to .dev.vars first)
+npm run deploy                           # production; add --env staging for staging
+```
+
+- The API token needs, in addition to the permissions listed above, **Workers Scripts: Edit** for the account (Durable Objects are included)
+  and DNS edit for the `ad2028.com` zone to create the custom domain.
+- Variables: `ALLOWED_ORIGINS` (comma separated), `ALLOW_LOCALHOST=1` only in development, `ROOM_CREATE_BURST` (default 5 rooms per IP, refilled 5/min).
+- The site's CSP (`web/public/_headers`) allows `connect-src` to `https://relay.ad2028.com` and `wss://relay.ad2028.com`.
+- The CI job `deploy-relay` (main only) deploys the relay when the same two secrets are set; it is skipped otherwise.
+- Rollback: `npx wrangler rollback` in `server/` (and in `web/` for the site).
+- **Not verified from a cloud session:** a real deployment, the custom domain, Durable Object billing/CPU, and the production CSP. Everything else was
+  exercised against `wrangler dev` (workerd) by the integration and Playwright suites.

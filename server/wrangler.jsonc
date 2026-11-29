@@ -1,0 +1,36 @@
+{
+  // Multiplayer relay: membership, tokens and forwarding only; no game logic (AGENTS.md §4.3).
+  // Deploy: see docs/deploy.md. The static site is a separate Worker (web/wrangler.jsonc).
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ad2028-relay",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-01",
+  "workers_dev": false,
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "RoomDO" },
+      { "name": "LIMITER", "class_name": "LimiterDO" },
+    ],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDO", "LimiterDO"] }],
+  "vars": {
+    "ALLOWED_ORIGINS": "https://ad2028.com,https://www.ad2028.com",
+  },
+  "routes": [{ "pattern": "relay.ad2028.com", "custom_domain": true }],
+  "env": {
+    "staging": {
+      "name": "ad2028-relay-staging",
+      "durable_objects": {
+        "bindings": [
+          { "name": "ROOMS", "class_name": "RoomDO" },
+          { "name": "LIMITER", "class_name": "LimiterDO" },
+        ],
+      },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RoomDO", "LimiterDO"] }],
+      "vars": {
+        "ALLOWED_ORIGINS": "https://staging.ad2028.com",
+      },
+      "routes": [{ "pattern": "relay-staging.ad2028.com", "custom_domain": true }],
+    },
+  },
+}

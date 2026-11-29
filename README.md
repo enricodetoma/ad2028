@@ -13,10 +13,11 @@ a TypeScript client with a 2D renderer, and a thin Cloudflare relay.
 
 ## Status
 
-**Pre-alpha — Stage 1.** Today the repository contains the deterministic Rust core
-(`crates/core`): seeded lunar map generator, resources, and a simultaneous-turn resolver, plus a WebAssembly build
-(`crates/wasm`) and a small web client (`web/`, English and Italian) that generates and displays lunar maps.
-The site is meant to be served at <https://ad2028.com>. The game itself is not playable yet.
+**Pre-alpha.** The single-player game is playable in the browser against AI opponents (build a base, balance life support, launch
+satellites with a mass driver, fight the climate anomaly, assemble the shipyard modules and unlock Mars), and online multiplayer
+(host a room, share an invite link, play simultaneous turns) works against the relay in `server/`. Balance is tuned against our own AI only,
+there is no final art or audio yet, and Mars itself is not implemented. See [`AGENTS.md`](AGENTS.md) §0 for exactly what is and is not verified.
+The site is meant to be served at <https://ad2028.com>.
 
 ## Build and test
 
@@ -39,12 +40,17 @@ npm run dev          # local dev server
 npm run lint && npm run typecheck && npm test && npm run check:locales
 ```
 
+The relay (`server/`) and the end-to-end tests (`tests/e2e/`) have their own `package.json`; see [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 ## Documentation
 
 - [`AGENTS.md`](AGENTS.md) — project guide: design, architecture, hard rules, conventions, roadmap, decisions log, and a
   **session handoff** section (start here, whether you are a human or an AI agent).
 - [`docs/deploy.md`](docs/deploy.md) — how the site is deployed to Cloudflare (ad2028.com).
-- [`docs/stage-2-plan.md`](docs/stage-2-plan.md) — concrete steps for Stage 2 (single-player Phase 1 loop vs AI).
+- [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/architecture.md`](docs/architecture.md), [`docs/translating.md`](docs/translating.md),
+  [`docs/extending.md`](docs/extending.md) — for contributors.
+- [`docs/protocol.md`](docs/protocol.md) — the wire protocol; [`docs/adr/`](docs/adr/) — architecture decisions; [`docs/balance/`](docs/balance/) — balance notes.
+- [`docs/stage-2-plan.md`](docs/stage-2-plan.md) … [`docs/stage-5-plan.md`](docs/stage-5-plan.md) — the roadmap in detail, with the status of each stage.
 
 ## License
 

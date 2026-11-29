@@ -1,23 +1,85 @@
 //! Player orders. A turn is resolved from every player's submission at once.
 
+use crate::data::orbit::{OrbitalNode, SatelliteKind};
+use crate::diplomacy::TreatyKind;
 use crate::hex::HexCoord;
 use crate::ids::PlayerId;
+use crate::state::StructureKind;
 
 /// Orders resolve phase by phase, in this fixed order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum OrderPhase {
-    /// Founding structures.
+    /// Founding and demolishing structures.
     Construction = 0,
+    /// Earth cargo and launches.
+    Logistics = 1,
+    /// Treaties, war, sabotage and gifts.
+    Diplomacy = 2,
 }
 
 /// Something a player asks for during a turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Order {
-    /// Found an outpost on a hex.
-    BuildOutpost {
+    /// Start constructing a structure on a hex.
+    Build {
+        /// What to build.
+        kind: StructureKind,
         /// Target hex.
         coord: HexCoord,
+    },
+    /// Demolish an own structure (partial refund).
+    Demolish {
+        /// Target hex.
+        coord: HexCoord,
+    },
+    /// Order an Earth cargo delivery (breaks the closed-loop streak when it arrives).
+    RequestCargo,
+    /// Manufacture and launch a satellite.
+    Launch {
+        /// What to launch.
+        kind: SatelliteKind,
+        /// Where it goes.
+        to: OrbitalNode,
+    },
+    /// Offer a treaty to the team of `to`.
+    ProposeTreaty {
+        /// A player of the receiving team.
+        to: PlayerId,
+        /// What is offered.
+        kind: TreatyKind,
+    },
+    /// Accept a proposal made to your team by the team of `from`.
+    AcceptTreaty {
+        /// A player of the proposing team.
+        from: PlayerId,
+    },
+    /// Declare war on the team of `on`.
+    DeclareWar {
+        /// A player of the target team.
+        on: PlayerId,
+    },
+    /// Destroy an enemy satellite (needs war and an operational launcher).
+    Sabotage {
+        /// Satellite id.
+        satellite: u32,
+    },
+    /// Build on the Mars layer (needs a Mars colony; costs more and takes one turn longer than on the Moon).
+    BuildMars {
+        /// What to build (`MARS_BUILDABLE`).
+        kind: StructureKind,
+        /// Target hex on the Mars surface.
+        coord: HexCoord,
+    },
+    /// Launch the colony ship to Mars (Phase 2 entry stub): needs Phase 1 complete, the Martian Pioneer
+    /// flag and an operational Shipyard.
+    LaunchColonyShip,
+    /// Give Credits to a teammate.
+    GiftCredits {
+        /// Receiving teammate.
+        to: PlayerId,
+        /// Amount.
+        amount: i64,
     },
 }
 
@@ -25,7 +87,17 @@ impl Order {
     /// The phase this order resolves in.
     pub const fn phase(&self) -> OrderPhase {
         match self {
-            Order::BuildOutpost { .. } => OrderPhase::Construction,
+            Order::Build { .. } | Order::BuildMars { .. } | Order::Demolish { .. } => {
+                OrderPhase::Construction
+            }
+            Order::RequestCargo | Order::Launch { .. } | Order::LaunchColonyShip => {
+                OrderPhase::Logistics
+            }
+            Order::ProposeTreaty { .. }
+            | Order::AcceptTreaty { .. }
+            | Order::DeclareWar { .. }
+            | Order::Sabotage { .. }
+            | Order::GiftCredits { .. } => OrderPhase::Diplomacy,
         }
     }
 }
@@ -57,9 +129,67 @@ pub enum RejectReason {
     OutOfRange = 5,
     /// Not enough resources (judged in canonical order).
     CannotAfford = 6,
+    /// Demolish target is not an own structure.
+    NotYours = 7,
+    /// The kind cannot be placed on this tile (light or deposit requirement).
+    NotAllowedHere = 8,
+    /// The kind cannot be ordered (the founding Base).
+    NotOrderable = 9,
+    /// The founding Base cannot be demolished.
+    CannotDemolishBase = 10,
+    /// No operational launchpad or mass driver.
+    NoLauncher = 11,
+    /// No operational Factory to build the satellite.
+    NoFactory = 12,
+    /// A Shipyard module needs an operational Shipyard.
+    NoShipyard = 13,
+    /// All launchers already used their capacity this turn.
+    LauncherBusy = 14,
+    /// No free slot at the target node.
+    SlotsFull = 15,
+    /// Too many cargo deliveries already in flight.
+    CargoPending = 16,
+    /// Another player won the contested hex.
+    LostContest = 17,
+    /// Unknown player or satellite, own team, or a relation that does not fit the order.
+    BadTarget = 18,
+    /// Sabotage needs a state of war with the owner.
+    NotAtWar = 19,
+    /// No open proposal from that team.
+    NoProposal = 20,
+    /// Not allowed yet: the order needs a phase or unlock the player has not reached.
+    NotReady = 21,
 }
 
 impl RejectReason {
+    /// Stable snake_case key; locale keys are `reject.<key>`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            RejectReason::TooManyOrders => "too_many_orders",
+            RejectReason::OffMap => "off_map",
+            RejectReason::NotBuildable => "not_buildable",
+            RejectReason::Occupied => "occupied",
+            RejectReason::DuplicateTarget => "duplicate_target",
+            RejectReason::OutOfRange => "out_of_range",
+            RejectReason::CannotAfford => "cannot_afford",
+            RejectReason::NotYours => "not_yours",
+            RejectReason::NotAllowedHere => "not_allowed_here",
+            RejectReason::NotOrderable => "not_orderable",
+            RejectReason::CannotDemolishBase => "cannot_demolish_base",
+            RejectReason::NoLauncher => "no_launcher",
+            RejectReason::NoFactory => "no_factory",
+            RejectReason::NoShipyard => "no_shipyard",
+            RejectReason::LauncherBusy => "launcher_busy",
+            RejectReason::SlotsFull => "slots_full",
+            RejectReason::CargoPending => "cargo_pending",
+            RejectReason::LostContest => "lost_contest",
+            RejectReason::BadTarget => "bad_target",
+            RejectReason::NotAtWar => "not_at_war",
+            RejectReason::NoProposal => "no_proposal",
+            RejectReason::NotReady => "not_ready",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8

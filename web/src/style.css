@@ -232,3 +232,314 @@ dl.info dd {
     min-height: 320px;
   }
 }
+
+/* ---- game screen ------------------------------------------------------ */
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.banner {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--danger);
+  border-left: 4px solid var(--danger);
+  background: var(--panel);
+}
+
+.banner.ok {
+  border-color: #69db7c;
+}
+
+.map-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.actionbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+}
+
+.actionbar .spacer {
+  flex: 1;
+}
+
+.actionbar #end-turn {
+  min-width: 9em;
+  padding: 8px 16px;
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+button.link {
+  background: none;
+  border: none;
+  color: var(--accent);
+  padding: 0;
+  text-decoration: underline;
+  font-weight: 400;
+}
+
+.side {
+  max-height: calc(100dvh - 120px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.panel h3 {
+  margin: 8px 0 4px;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.small {
+  font-size: 0.8rem;
+}
+
+table.resources {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+table.resources th,
+table.resources td {
+  padding: 2px 4px;
+  text-align: left;
+  font-weight: 400;
+}
+
+table.resources th[scope='row'] {
+  color: var(--muted);
+}
+
+table.resources .num {
+  text-align: right;
+}
+
+table.resources tr.deficit td,
+table.resources tr.deficit th {
+  color: var(--danger);
+}
+
+.tag {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+
+ul.plain,
+ul.goals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+ul.goals li.goal {
+  display: grid;
+  grid-template-columns: 1.4em 1fr;
+  gap: 4px;
+}
+
+ul.goals li.goal.done .mark {
+  color: #69db7c;
+}
+
+progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--accent);
+}
+
+.swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 6px;
+  border: 1px solid #0b0e16;
+}
+
+/* Climate meter: the fill is hatched so it never relies on colour alone; ticks mark the thresholds. */
+.meter {
+  position: relative;
+  height: 18px;
+  border: 1px solid var(--panel-border);
+  border-radius: 4px;
+  background: #0b0e16;
+  overflow: hidden;
+}
+
+.meter .fill {
+  height: 100%;
+  background: repeating-linear-gradient(45deg, #ff8787 0 6px, #7a2d2d 6px 12px);
+}
+
+.meter .tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #fff;
+}
+
+.build-list {
+  display: grid;
+  gap: 4px;
+}
+
+.build-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  color: var(--text);
+  border-color: var(--panel-border);
+  font-weight: 400;
+}
+
+.build-btn.active {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+.build-btn.unaffordable {
+  border-style: dashed;
+}
+
+.build-btn .icon {
+  flex: none;
+}
+
+.launch label {
+  margin-bottom: 6px;
+}
+
+ol.draft {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 4px;
+}
+
+ul.log li {
+  padding-left: 1.4em;
+  position: relative;
+  font-size: 0.85rem;
+}
+
+ul.log li::before {
+  position: absolute;
+  left: 0;
+  content: '•';
+}
+
+ul.log li.bad::before {
+  content: '⚠';
+  color: var(--danger);
+}
+
+ul.log li.good::before {
+  content: '✔';
+  color: #69db7c;
+}
+
+dialog {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  padding: 16px;
+  max-width: min(92vw, 560px);
+}
+
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.7);
+}
+
+#orbit-dialog {
+  width: min(94vw, 900px);
+  max-width: none;
+}
+
+.orbit-canvas {
+  position: relative;
+  height: min(60dvh, 520px);
+  margin-bottom: 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: radial-gradient(circle at 20% 50%, #1a2238, #07090f 70%);
+}
+
+.orbit-label {
+  position: absolute;
+  transform: translateX(-50%);
+  font-size: 0.75rem;
+  background: rgba(7, 9, 15, 0.8);
+  padding: 1px 4px;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (max-width: 860px) {
+  .side {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+.tutorial-highlight {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    outline-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-highlight {
+    animation: none;
+  }
+}
+
+/* Author styles such as `display: flex` must not undo the `hidden` attribute. */
+[hidden] {
+  display: none !important;
+}
+
+svg.art {
+  vertical-align: -0.2em;
+  flex: none;
+}

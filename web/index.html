@@ -20,54 +20,88 @@
           <h1 data-i18n="app.title"></h1>
           <p class="tagline" data-i18n="app.tagline"></p>
         </div>
-        <label class="lang">
-          <span data-i18n="lang.label"></span>
-          <select id="lang"></select>
-        </label>
+        <div class="toolbar">
+          <button type="button" id="btn-new" data-i18n="menu.new_game"></button>
+          <button
+            type="button"
+            id="btn-settings"
+            class="secondary"
+            data-i18n="menu.settings"
+          ></button>
+          <button type="button" id="btn-help" class="secondary" data-i18n="menu.help"></button>
+          <button type="button" id="btn-host" class="secondary" data-i18n="menu.host"></button>
+          <button type="button" id="btn-join" class="secondary" data-i18n="menu.join"></button>
+          <button
+            type="button"
+            id="btn-leave-online"
+            class="secondary"
+            data-i18n="menu.leave_online"
+            hidden
+          ></button>
+          <button
+            type="button"
+            id="btn-tutorial"
+            class="secondary"
+            data-i18n="menu.tutorial"
+          ></button>
+          <button
+            type="button"
+            id="btn-continue"
+            class="secondary"
+            data-i18n="menu.continue"
+          ></button>
+          <button type="button" id="btn-save" class="secondary" data-i18n="menu.save"></button>
+          <button type="button" id="btn-export" class="secondary" data-i18n="menu.export"></button>
+          <button type="button" id="btn-import" class="secondary" data-i18n="menu.import"></button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden />
+          <label class="lang">
+            <span data-i18n="lang.label"></span>
+            <select id="lang"></select>
+          </label>
+        </div>
       </header>
 
       <p class="status" data-i18n="app.status"></p>
+      <p id="banner" class="banner" role="alert" hidden></p>
+      <section id="tutorial" class="banner ok" role="status" hidden></section>
+      <p id="victory" class="banner ok" role="status" hidden></p>
 
       <main class="layout">
-        <div id="map" class="map" role="img" data-i18n-aria-label="map.canvas_label"></div>
+        <div class="map-col">
+          <div
+            id="map"
+            class="map"
+            tabindex="0"
+            role="application"
+            data-i18n-aria-label="map.canvas_label"
+          ></div>
+          <div id="layer-bar" class="actionbar" hidden>
+            <button type="button" id="layer-toggle" class="secondary"></button>
+            <span id="layer-hint" class="muted"></span>
+          </div>
+          <div class="actionbar">
+            <strong id="turn-label"></strong>
+            <span id="pending" class="muted"></span>
+            <span id="net-status" class="muted" role="status"></span>
+            <span class="spacer"></span>
+            <button type="button" id="undo-order" class="secondary"></button>
+            <button type="button" id="redo-order" class="secondary"></button>
+            <button type="button" id="clear-orders" class="secondary"></button>
+            <button type="button" id="end-turn"></button>
+          </div>
+        </div>
 
         <aside class="side">
-          <section class="panel">
-            <h2 data-i18n="controls.title"></h2>
-            <form id="controls" novalidate>
-              <label>
-                <span data-i18n="controls.seed"></span>
-                <input id="seed" inputmode="numeric" autocomplete="off" />
-              </label>
-              <label>
-                <span data-i18n="controls.players"></span>
-                <input id="players" type="number" min="1" max="8" />
-              </label>
-              <label>
-                <span data-i18n="controls.radius"></span>
-                <input id="radius" type="number" min="10" max="60" />
-              </label>
-              <div class="buttons">
-                <button type="submit" data-i18n="controls.generate"></button>
-                <button
-                  type="button"
-                  id="random"
-                  class="secondary"
-                  data-i18n="controls.random_seed"
-                ></button>
-              </div>
-            </form>
-            <p id="error" class="error" role="alert" hidden></p>
-            <p class="muted" data-i18n="controls.hint"></p>
-            <p class="muted" id="summary"></p>
-            <p class="muted mono" id="hash"></p>
-          </section>
-
-          <section class="panel" aria-live="polite">
-            <h2 data-i18n="info.title"></h2>
-            <div id="info"></div>
-          </section>
-
+          <section class="panel" id="panel-colony"></section>
+          <section class="panel" id="panel-goals"></section>
+          <section class="panel" id="panel-rivals"></section>
+          <section class="panel" id="panel-diplomacy"></section>
+          <section class="panel" id="panel-climate"></section>
+          <section class="panel" id="panel-build"></section>
+          <section class="panel" id="panel-hex" aria-live="polite"></section>
+          <section class="panel" id="panel-orbit"></section>
+          <section class="panel" id="panel-orders"></section>
+          <section class="panel" id="panel-log"></section>
           <section class="panel">
             <h2 data-i18n="legend.title"></h2>
             <ul id="legend" class="legend"></ul>
@@ -78,8 +112,175 @@
       <footer class="foot">
         <a href="https://github.com/enricodetoma/ad2028" data-i18n="footer.source"></a>
         <span data-i18n="footer.license"></span>
+        <a href="/privacy.html" data-i18n="footer.privacy"></a>
+        <a href="/credits.html" data-i18n="footer.credits"></a>
       </footer>
     </div>
+
+    <dialog id="new-game-dialog" aria-labelledby="new-game-title">
+      <form id="new-game-form" method="dialog" novalidate>
+        <h2 id="new-game-title" data-i18n="newgame.title"></h2>
+        <label>
+          <span data-i18n="newgame.seed"></span>
+          <input id="ng-seed" inputmode="numeric" autocomplete="off" />
+        </label>
+        <button
+          type="button"
+          id="ng-random"
+          class="secondary"
+          data-i18n="newgame.random_seed"
+        ></button>
+        <label>
+          <span data-i18n="newgame.opponents"></span>
+          <input id="ng-opponents" type="number" min="1" max="7" />
+        </label>
+        <label>
+          <span data-i18n="newgame.difficulty"></span>
+          <select id="ng-difficulty"></select>
+        </label>
+        <label>
+          <span data-i18n="newgame.superpower"></span>
+          <select id="ng-superpower"></select>
+        </label>
+        <label>
+          <span data-i18n="newgame.radius"></span>
+          <input id="ng-radius" type="number" min="10" max="60" />
+        </label>
+        <p id="ng-error" class="error" role="alert" hidden></p>
+        <div class="buttons">
+          <button type="submit" id="ng-start" data-i18n="newgame.start"></button>
+          <button
+            type="button"
+            id="ng-cancel"
+            class="secondary"
+            data-i18n="newgame.cancel"
+          ></button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="help-dialog" aria-labelledby="help-title">
+      <h2 id="help-title" data-i18n="help.title"></h2>
+      <dl class="info">
+        <dt>Ctrl+Z</dt>
+        <dd data-i18n="help.undo"></dd>
+        <dt>Ctrl+Y</dt>
+        <dd data-i18n="help.redo"></dd>
+        <dt>Ctrl+Enter</dt>
+        <dd data-i18n="help.end_turn"></dd>
+        <dt>Esc</dt>
+        <dd data-i18n="help.escape"></dd>
+        <dt>← ↑ → ↓</dt>
+        <dd data-i18n="help.arrows"></dd>
+        <dt>Enter</dt>
+        <dd data-i18n="help.enter"></dd>
+        <dt>?</dt>
+        <dd data-i18n="help.help"></dd>
+      </dl>
+      <button type="button" id="help-close" data-i18n="lobby.close"></button>
+    </dialog>
+
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <form id="settings-form" method="dialog">
+        <h2 id="settings-title" data-i18n="settings.title"></h2>
+        <label class="inline">
+          <input id="set-sound" type="checkbox" />
+          <span data-i18n="settings.sound"></span>
+        </label>
+        <label class="inline">
+          <input id="set-music" type="checkbox" />
+          <span data-i18n="settings.music"></span>
+        </label>
+        <label>
+          <span data-i18n="settings.volume"></span>
+          <input id="set-volume" type="range" min="0" max="100" step="5" />
+        </label>
+        <label>
+          <span data-i18n="settings.scale"></span>
+          <input id="set-scale" type="range" min="80" max="140" step="10" />
+        </label>
+        <p class="muted" data-i18n="settings.sound_note"></p>
+        <button type="button" id="settings-close" data-i18n="lobby.close"></button>
+      </form>
+    </dialog>
+
+    <dialog id="tutorial-dialog" aria-labelledby="tutorial-pick-title">
+      <h2 id="tutorial-pick-title" data-i18n="tutorial.pick"></h2>
+      <div id="tutorial-list" class="build-list"></div>
+      <button
+        type="button"
+        id="tutorial-cancel"
+        class="secondary"
+        data-i18n="newgame.cancel"
+      ></button>
+    </dialog>
+
+    <dialog id="host-dialog" aria-labelledby="host-title">
+      <form id="host-form" method="dialog" novalidate>
+        <h2 id="host-title" data-i18n="host.title"></h2>
+        <label>
+          <span data-i18n="host.seats"></span>
+          <input id="host-seats" type="number" min="2" max="8" value="3" />
+        </label>
+        <label>
+          <span data-i18n="newgame.difficulty"></span>
+          <select id="host-difficulty"></select>
+        </label>
+        <label>
+          <span data-i18n="host.timer"></span>
+          <select id="host-timer"></select>
+        </label>
+        <label>
+          <span data-i18n="newgame.seed"></span>
+          <input id="host-seed" inputmode="numeric" autocomplete="off" />
+        </label>
+        <p id="host-error" class="error" role="alert" hidden></p>
+        <div class="buttons">
+          <button type="submit" data-i18n="host.create"></button>
+          <button
+            type="button"
+            id="host-cancel"
+            class="secondary"
+            data-i18n="newgame.cancel"
+          ></button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="join-dialog" aria-labelledby="join-title">
+      <form id="join-form" method="dialog" novalidate>
+        <h2 id="join-title" data-i18n="join.title"></h2>
+        <label>
+          <span data-i18n="join.code"></span>
+          <input id="join-code" autocomplete="off" maxlength="6" />
+        </label>
+        <label>
+          <span data-i18n="join.name"></span>
+          <input id="join-name" autocomplete="nickname" maxlength="24" />
+        </label>
+        <p id="join-error" class="error" role="alert" hidden></p>
+        <div class="buttons">
+          <button type="submit" data-i18n="join.join"></button>
+          <button
+            type="button"
+            id="join-cancel"
+            class="secondary"
+            data-i18n="newgame.cancel"
+          ></button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="lobby-dialog" aria-labelledby="lobby-title">
+      <div id="lobby-body"></div>
+    </dialog>
+
+    <dialog id="orbit-dialog" aria-labelledby="orbit-title">
+      <h2 id="orbit-title" data-i18n="orbit.view_label"></h2>
+      <div id="orbit-canvas" class="orbit-canvas"></div>
+      <p id="orbit-note" class="muted" role="status"></p>
+      <button type="button" id="orbit-close" data-i18n="orbit.view_close"></button>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

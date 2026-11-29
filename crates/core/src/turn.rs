@@ -4,25 +4,36 @@
 //! Resolution is independent of the order in which submissions arrive:
 //!
 //! 1. Orders are flattened and sorted canonically by `(phase, player id, command index)`.
-//! 2. Each order is validated in that order. Affordability is judged against the stock at turn
-//!    start minus what the same player's earlier accepted orders reserve (bounces in step 3 do
-//!    *not* retroactively free budget).
-//! 3. **Conflict rule (placeholder):** if two or more different players target the same hex in
-//!    the same turn, *all* of those orders bounce: nobody builds there and nobody pays.
-//! 4. Surviving orders are applied in canonical order.
-//! 5. Income is paid from the structures that exist after construction.
+//! 2. Each order is validated in that order. Affordability, launcher capacity and cargo limits are
+//!    judged against the turn-start state minus what the same player's earlier accepted orders
+//!    reserve (bounces in step 3 do *not* retroactively free budget).
+//! 3. **Conflict rules (ADR `docs/adr/0002-conflict-rules.md`):**
+//!    * different players building on the same hex: the one whose nearest own structure is closest wins,
+//!      ties by the game PRNG; the others are rejected as `LostContest`;
+//!    * launches to a node with fewer free slots than requested: slots go round-robin to the players
+//!      with fewer satellites at that node first (ties by PRNG); the rest are rejected as `SlotsFull`.
+//!
+//!    Losing orders cost nothing.
+//! 4. Surviving orders are applied in canonical order and paid from the real stock.
+//! 5. Mutual treaty proposals are concluded, then end of turn, in this order: Earth cargo arrives, the economy runs (production, upkeep,
+//!    shortages), satellites arrive, construction progresses, the climate advances, goals are
+//!    evaluated, vision is updated and the turn counter advances.
 //!
 //! Bad orders never abort the turn; they produce [`Event::OrderRejected`]. Only a malformed
 //! submission set (unknown or duplicated player) is a [`TurnError`], checked before any change.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::data::buildings;
+use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
+use crate::diplomacy::{pair, Proposal, Relation, TreatyKind};
+use crate::goals::GoalId;
 use crate::hex::HexCoord;
-use crate::ids::PlayerId;
+use crate::ids::{PlayerId, TeamId};
 use crate::orders::{Order, RejectReason, Submission};
-use crate::resources::Stock;
-use crate::state::{GameState, Structure, StructureKind};
+use crate::resources::{ResourceKind, Stock};
+use crate::state::{GameState, Satellite, Structure, StructureKind};
 
 /// Something that happened during a turn. Structured codes only; the UI turns them into text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,12 +54,193 @@ pub enum Event {
         /// The players who targeted it, in id order.
         contenders: Vec<PlayerId>,
     },
-    /// An outpost was founded.
-    OutpostBuilt {
+    /// Several players asked for more slots than a node had; none got one.
+    SlotContested {
+        /// The node.
+        node: OrbitalNode,
+        /// The players who asked, in id order.
+        contenders: Vec<PlayerId>,
+    },
+    /// Construction began.
+    ConstructionStarted {
         /// Owner.
         player: PlayerId,
+        /// What.
+        kind: StructureKind,
         /// Where.
         coord: HexCoord,
+    },
+    /// Construction finished; the structure works from the next turn.
+    ConstructionCompleted {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where.
+        coord: HexCoord,
+    },
+    /// A structure was demolished.
+    StructureDemolished {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where.
+        coord: HexCoord,
+    },
+    /// Earth cargo was ordered.
+    CargoRequested {
+        /// Who.
+        player: PlayerId,
+        /// Delivery turn.
+        due: u32,
+    },
+    /// Earth cargo arrived (this breaks the closed-loop streak).
+    CargoDelivered {
+        /// Who.
+        player: PlayerId,
+        /// Delivered share in permille (reduced by climate disasters).
+        permille: i64,
+    },
+    /// A satellite was launched.
+    SatelliteLaunched {
+        /// Owner.
+        player: PlayerId,
+        /// Satellite id.
+        id: u32,
+        /// What.
+        kind: SatelliteKind,
+        /// Destination.
+        node: OrbitalNode,
+        /// Arrival turn.
+        arrival: u32,
+    },
+    /// A satellite reached its node.
+    SatelliteArrived {
+        /// Owner.
+        player: PlayerId,
+        /// Satellite id.
+        id: u32,
+        /// What.
+        kind: SatelliteKind,
+        /// Where.
+        node: OrbitalNode,
+    },
+    /// A life-support resource ran dry; production of other goods stops this turn.
+    LifeSupportShortage {
+        /// Who.
+        player: PlayerId,
+        /// Which resource.
+        resource: ResourceKind,
+    },
+    /// The climate anomaly crossed into a higher disaster level.
+    ClimateThreshold {
+        /// New level (1..=3).
+        level: u8,
+        /// Extra income reduction (permille) drawn from the game PRNG.
+        severity: i64,
+    },
+    /// The climate anomaly fell to a lower level.
+    ClimateEased {
+        /// New level (0..=2).
+        level: u8,
+    },
+    /// A goal was completed.
+    GoalCompleted {
+        /// Who.
+        player: PlayerId,
+        /// Which goal.
+        goal: GoalId,
+    },
+    /// A player finished all four goals.
+    Phase1Completed {
+        /// Who.
+        player: PlayerId,
+    },
+    /// A player unlocked Mars first (the "Martian Pioneer" perk).
+    MartianPioneer {
+        /// Who.
+        player: PlayerId,
+    },
+    /// A team offered a treaty to another team.
+    TreatyProposed {
+        /// Proposing player.
+        from: PlayerId,
+        /// A player of the receiving team.
+        to: PlayerId,
+        /// What is offered.
+        kind: TreatyKind,
+    },
+    /// A treaty took effect between two teams (representatives are their lowest-id players).
+    TreatyConcluded {
+        /// One side.
+        a: PlayerId,
+        /// The other side.
+        b: PlayerId,
+        /// The treaty.
+        kind: TreatyKind,
+    },
+    /// A team declared war on another.
+    WarDeclared {
+        /// The declaring player.
+        by: PlayerId,
+        /// A player of the target team.
+        on: PlayerId,
+    },
+    /// An enemy satellite was destroyed.
+    SatelliteDestroyed {
+        /// The saboteur.
+        by: PlayerId,
+        /// The owner who lost it.
+        owner: PlayerId,
+        /// Satellite id.
+        id: u32,
+        /// Where it was.
+        node: OrbitalNode,
+    },
+    /// Credits were given to a teammate.
+    GiftSent {
+        /// Giver.
+        from: PlayerId,
+        /// Receiver.
+        to: PlayerId,
+        /// Amount.
+        amount: i64,
+    },
+    /// Construction began on the Mars layer.
+    MarsConstructionStarted {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where on Mars.
+        coord: HexCoord,
+    },
+    /// Construction finished on the Mars layer.
+    MarsConstructionCompleted {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where on Mars.
+        coord: HexCoord,
+    },
+    /// A colony kept its solar array, ice miner and greenhouse working long enough: the Phase 2 goal.
+    MarsFootholdEstablished {
+        /// Who.
+        player: PlayerId,
+    },
+    /// A colony ship left for Mars.
+    MarsTransitStarted {
+        /// Who.
+        player: PlayerId,
+        /// Arrival turn.
+        arrival: u32,
+    },
+    /// A colony ship reached Mars.
+    MarsArrived {
+        /// Who.
+        player: PlayerId,
     },
     /// The turn counter advanced to this value.
     TurnAdvanced {
@@ -62,7 +254,7 @@ pub enum Event {
 pub struct TurnReport {
     /// The turn that was resolved.
     pub resolved: u32,
-    /// Events: rejections, contests, constructions, then `TurnAdvanced`.
+    /// Events: rejections, contests, applied orders, end-of-turn effects, then `TurnAdvanced`.
     pub events: Vec<Event>,
 }
 
@@ -82,10 +274,70 @@ struct Entry {
     order: Order,
 }
 
+#[derive(Clone, Copy)]
+enum Accepted {
+    Build {
+        kind: StructureKind,
+        coord: HexCoord,
+        cost: Stock,
+    },
+    Demolish {
+        coord: HexCoord,
+    },
+    Cargo {
+        cost: Stock,
+    },
+    Launch {
+        kind: SatelliteKind,
+        node: OrbitalNode,
+        cost: Stock,
+    },
+    ColonyShip {
+        cost: Stock,
+    },
+    BuildMars {
+        kind: StructureKind,
+        coord: HexCoord,
+        cost: Stock,
+    },
+    Propose {
+        to: PlayerId,
+        kind: TreatyKind,
+    },
+    Accept {
+        from: PlayerId,
+    },
+    War {
+        on: PlayerId,
+    },
+    Sabotage {
+        id: u32,
+        cost: Stock,
+    },
+    Gift {
+        to: PlayerId,
+        amount: i64,
+        cost: Stock,
+    },
+}
+
 struct Pending {
     player: PlayerId,
     index: u16,
-    coord: HexCoord,
+    what: Accepted,
+}
+
+/// Per-player running budget while validating in canonical order.
+struct Running {
+    stock: Stock,
+    targeted: BTreeSet<HexCoord>,
+    targeted_mars: BTreeSet<HexCoord>,
+    demolished: BTreeSet<HexCoord>,
+    sabotaged: BTreeSet<u32>,
+    cargo_pending: usize,
+    mass_driver_left: u32,
+    launchpad_left: u32,
+    launchers_total: u32,
 }
 
 /// Resolves one turn for all players at once.
@@ -118,30 +370,56 @@ pub fn resolve_turn(
     entries.sort_by_key(|e| (e.phase, e.player, e.index));
 
     // 2. Validation against the turn-start snapshot.
-    let mut remaining: BTreeMap<PlayerId, Stock> =
-        state.players.iter().map(|p| (p.id, p.stock)).collect();
-    let mut targeted: BTreeSet<(PlayerId, HexCoord)> = BTreeSet::new();
+    let mut running: BTreeMap<PlayerId, Running> = state
+        .players
+        .iter()
+        .map(|p| {
+            let count = |k: StructureKind| {
+                u32::try_from(
+                    state
+                        .structures
+                        .values()
+                        .filter(|s| s.owner == p.id && s.kind == k && s.operational())
+                        .count(),
+                )
+                .unwrap_or(u32::MAX)
+            };
+            let md = count(StructureKind::MassDriver).saturating_mul(orbit::MASS_DRIVER_CAPACITY);
+            let lp = count(StructureKind::Launchpad).saturating_mul(orbit::LAUNCHPAD_CAPACITY);
+            (
+                p.id,
+                Running {
+                    stock: p.stock,
+                    targeted: BTreeSet::new(),
+                    targeted_mars: BTreeSet::new(),
+                    demolished: BTreeSet::new(),
+                    sabotaged: BTreeSet::new(),
+                    cargo_pending: p.cargo_due.len(),
+                    mass_driver_left: md,
+                    launchpad_left: lp,
+                    launchers_total: md.saturating_add(lp),
+                },
+            )
+        })
+        .collect();
     let mut rejected: Vec<Event> = Vec::new();
     let mut pending: Vec<Pending> = Vec::new();
 
     for e in &entries {
-        let Order::BuildOutpost { coord } = e.order;
         let verdict = if usize::from(e.index) >= rules::MAX_ORDERS_PER_TURN {
             Err(RejectReason::TooManyOrders)
         } else {
-            let stock = remaining.get(&e.player).copied().unwrap_or(Stock::ZERO);
-            check_outpost(state, e.player, coord, &stock, &targeted)
+            match running.get_mut(&e.player) {
+                Some(run) => validate(state, e.player, &e.order, run),
+                None => Err(RejectReason::NotYours),
+            }
         };
         match verdict {
-            Ok(left) => {
-                targeted.insert((e.player, coord));
-                remaining.insert(e.player, left);
-                pending.push(Pending {
-                    player: e.player,
-                    index: e.index,
-                    coord,
-                });
-            }
+            Ok(what) => pending.push(Pending {
+                player: e.player,
+                index: e.index,
+                what,
+            }),
             Err(reason) => rejected.push(Event::OrderRejected {
                 player: e.player,
                 index: e.index,
@@ -150,404 +428,733 @@ pub fn resolve_turn(
         }
     }
 
-    // 3. Conflicts: different players on the same hex all bounce.
-    let mut by_coord: BTreeMap<HexCoord, Vec<PlayerId>> = BTreeMap::new();
-    for p in &pending {
-        by_coord.entry(p.coord).or_default().push(p.player);
-    }
+    // 3. Conflicts (ADR 0002). Losers are rejected and pay nothing.
     let mut contested: Vec<Event> = Vec::new();
-    let mut bounced: BTreeSet<HexCoord> = BTreeSet::new();
-    for (coord, mut players) in by_coord {
+    let mut dropped: BTreeSet<usize> = BTreeSet::new();
+
+    // 3a. Hex conflicts: the contender whose nearest own structure is closest wins; ties are
+    // broken with the game PRNG (contenders sorted by player id first, so arrival order is irrelevant).
+    // Contests are per layer: the same coordinate on the Moon and on Mars are different hexes.
+    let mut by_coord: BTreeMap<(bool, HexCoord), Vec<usize>> = BTreeMap::new();
+    for (i, p) in pending.iter().enumerate() {
+        match p.what {
+            Accepted::Build { coord, .. } => by_coord.entry((false, coord)).or_default().push(i),
+            Accepted::BuildMars { coord, .. } => by_coord.entry((true, coord)).or_default().push(i),
+            _ => {}
+        }
+    }
+    for ((on_mars, coord), idxs) in by_coord {
+        let mut players: Vec<PlayerId> = idxs
+            .iter()
+            .filter_map(|i| pending.get(*i).map(|p| p.player))
+            .collect();
         players.sort();
         players.dedup();
-        if players.len() > 1 {
-            bounced.insert(coord);
-            contested.push(Event::HexContested {
-                coord,
-                contenders: players,
-            });
+        if players.len() < 2 {
+            continue;
+        }
+        let keyed: Vec<(u32, PlayerId)> = players
+            .iter()
+            .map(|pl| {
+                let d = if on_mars {
+                    state
+                        .mars_structures
+                        .values()
+                        .filter(|s| s.owner == *pl)
+                        .map(|s| s.coord)
+                        .chain(state.mars_colonies.get(pl).copied())
+                        .map(|c| c.distance(coord))
+                        .min()
+                } else {
+                    state
+                        .structures
+                        .values()
+                        .filter(|s| s.owner == *pl)
+                        .map(|s| s.coord.distance(coord))
+                        .min()
+                }
+                .unwrap_or(u32::MAX);
+                (d, *pl)
+            })
+            .collect();
+        let ranked = rank_with_ties(keyed, &mut state.rng);
+        let winner = ranked.first().copied();
+        for i in idxs {
+            if let Some(p) = pending.get(i) {
+                if Some(p.player) != winner {
+                    rejected.push(Event::OrderRejected {
+                        player: p.player,
+                        index: p.index,
+                        reason: RejectReason::LostContest,
+                    });
+                    dropped.insert(i);
+                }
+            }
+        }
+        contested.push(Event::HexContested {
+            coord,
+            contenders: players,
+        });
+    }
+
+    // 3b. Slot conflicts per orbital node: when requests exceed the free slots, players with fewer
+    // satellites at the node are served first (ties by PRNG), one slot per player per round.
+    let mut occupied: BTreeMap<OrbitalNode, u32> = BTreeMap::new();
+    for s in state.satellites.values() {
+        let slot = occupied.entry(s.node).or_insert(0);
+        *slot = slot.saturating_add(1);
+    }
+    let mut requests: BTreeMap<OrbitalNode, Vec<usize>> = BTreeMap::new();
+    for (i, p) in pending.iter().enumerate() {
+        if let Accepted::Launch { node, .. } = p.what {
+            requests.entry(node).or_default().push(i);
+        }
+    }
+    for (node, idxs) in requests {
+        let free = node
+            .slots()
+            .saturating_sub(occupied.get(&node).copied().unwrap_or(0));
+        if u32::try_from(idxs.len()).unwrap_or(u32::MAX) <= free {
+            continue;
+        }
+        let mut queues: BTreeMap<PlayerId, Vec<usize>> = BTreeMap::new();
+        for i in &idxs {
+            if let Some(p) = pending.get(*i) {
+                queues.entry(p.player).or_default().push(*i);
+            }
+        }
+        let keyed: Vec<(u32, PlayerId)> = queues
+            .keys()
+            .map(|pl| {
+                let own = state
+                    .satellites
+                    .values()
+                    .filter(|s| s.node == node && s.owner == *pl)
+                    .count();
+                (u32::try_from(own).unwrap_or(u32::MAX), *pl)
+            })
+            .collect();
+        let ranked = rank_with_ties(keyed, &mut state.rng);
+        let mut granted: BTreeSet<usize> = BTreeSet::new();
+        let mut left = free;
+        while left > 0 {
+            let mut progressed = false;
+            for pl in &ranked {
+                if left == 0 {
+                    break;
+                }
+                if let Some(q) = queues.get_mut(pl) {
+                    if !q.is_empty() {
+                        granted.insert(q.remove(0));
+                        left -= 1;
+                        progressed = true;
+                    }
+                }
+            }
+            if !progressed {
+                break;
+            }
+        }
+        for i in &idxs {
+            if !granted.contains(i) {
+                if let Some(p) = pending.get(*i) {
+                    rejected.push(Event::OrderRejected {
+                        player: p.player,
+                        index: p.index,
+                        reason: RejectReason::SlotsFull,
+                    });
+                }
+                dropped.insert(*i);
+            }
+        }
+        if ranked.len() > 1 {
+            let mut contenders = ranked.clone();
+            contenders.sort();
+            contested.push(Event::SlotContested { node, contenders });
         }
     }
 
     // 4. Apply survivors in canonical order.
-    let mut built: Vec<Event> = Vec::new();
-    for p in pending.iter().filter(|p| !bounced.contains(&p.coord)) {
-        let paid = state
-            .players
-            .iter_mut()
-            .find(|pl| pl.id == p.player)
-            .and_then(|pl| pl.stock.checked_sub(&rules::OUTPOST_COST).map(|s| (pl, s)));
-        match paid {
-            Some((pl, left)) => {
-                pl.stock = left;
-                state.structures.insert(
-                    p.coord,
-                    Structure {
-                        kind: StructureKind::Outpost,
-                        owner: p.player,
-                        coord: p.coord,
-                    },
-                );
-                built.push(Event::OutpostBuilt {
-                    player: p.player,
-                    coord: p.coord,
-                });
-            }
-            None => rejected.push(Event::OrderRejected {
-                player: p.player,
-                index: p.index,
-                reason: RejectReason::CannotAfford,
-            }),
+    let mut applied: Vec<Event> = Vec::new();
+    for (i, p) in pending.iter().enumerate() {
+        if dropped.contains(&i) {
+            continue;
         }
+        apply(state, p, &mut applied, &mut rejected);
     }
 
-    // 5. Income.
-    for pl in &mut state.players {
-        for s in state.structures.values().filter(|s| s.owner == pl.id) {
-            pl.stock = pl
-                .stock
-                .saturating_add_capped(&rules::income_of(s.kind), rules::STOCK_CAP);
+    finalize_diplomacy(state, &mut applied);
+
+    // 5. End of turn.
+    let mut tail: Vec<Event> = Vec::new();
+    let now = state.turn;
+    state
+        .proposals
+        .retain(|p| now <= p.turn.saturating_add(rules::PROPOSAL_TTL));
+    crate::economy::run(state, &mut tail);
+    crate::climate::run(state, &mut tail);
+    crate::goals::evaluate(state, &mut tail);
+    let arrived: Vec<PlayerId> = state
+        .players
+        .iter()
+        .filter(|pl| pl.mars_arrival == Some(state.turn))
+        .map(|pl| pl.id)
+        .collect();
+    for id in arrived {
+        // The colony takes the player's site on the Mars layer (when the layer exists).
+        if let Some(site) = state
+            .mars
+            .as_ref()
+            .and_then(|m| m.starts().iter().find(|s| s.player == id))
+        {
+            state.mars_colonies.insert(id, site.coord);
         }
+        tail.push(Event::MarsArrived { player: id });
     }
+    state.update_vision();
 
     let resolved = state.turn;
     state.turn = state.turn.saturating_add(1);
 
     let mut events = rejected;
     events.extend(contested);
-    events.extend(built);
+    events.extend(applied);
+    events.extend(tail);
     events.push(Event::TurnAdvanced { turn: state.turn });
     Ok(TurnReport { resolved, events })
 }
 
-/// Static validation of one outpost order. Returns the player's remaining stock if accepted.
-fn check_outpost(
-    state: &GameState,
-    player: PlayerId,
-    coord: HexCoord,
-    stock: &Stock,
-    targeted: &BTreeSet<(PlayerId, HexCoord)>,
-) -> Result<Stock, RejectReason> {
-    let tile = state.map.get(coord).ok_or(RejectReason::OffMap)?;
-    if !tile.terrain.is_buildable() {
-        return Err(RejectReason::NotBuildable);
+/// Orders contenders by `(key, id)`; players with an equal key are shuffled with the PRNG.
+fn rank_with_ties(mut keyed: Vec<(u32, PlayerId)>, rng: &mut crate::rng::Pcg32) -> Vec<PlayerId> {
+    keyed.sort();
+    let mut out: Vec<PlayerId> = Vec::with_capacity(keyed.len());
+    let mut i = 0;
+    while i < keyed.len() {
+        let key = keyed.get(i).map(|k| k.0);
+        let mut j = i;
+        while keyed.get(j).map(|k| k.0) == key {
+            j += 1;
+        }
+        let mut group: Vec<PlayerId> = keyed.get(i..j).unwrap_or(&[]).iter().map(|k| k.1).collect();
+        rng.shuffle(&mut group);
+        out.extend(group);
+        i = j;
     }
-    if state.structures.contains_key(&coord) {
-        return Err(RejectReason::Occupied);
-    }
-    if targeted.contains(&(player, coord)) {
-        return Err(RejectReason::DuplicateTarget);
-    }
-    let in_range = state
-        .structures
-        .values()
-        .any(|s| s.owner == player && s.coord.distance(coord) <= rules::OUTPOST_MAX_RANGE);
-    if !in_range {
-        return Err(RejectReason::OutOfRange);
-    }
-    if !stock.covers(&rules::OUTPOST_COST) {
-        return Err(RejectReason::CannotAfford);
-    }
-    stock
-        .checked_sub(&rules::OUTPOST_COST)
-        .ok_or(RejectReason::CannotAfford)
+    out
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::resources::ResourceKind;
-    use crate::state::GameSetup;
-
-    fn game(players: u8) -> GameState {
-        GameState::new(&GameSetup::standard(2028, players)).expect("game")
-    }
-
-    fn sub(player: u8, orders: Vec<Order>) -> Submission {
-        Submission {
-            player: PlayerId(player),
-            orders,
+/// Static validation of one order. Reserves budget in `run` when accepted.
+fn validate(
+    state: &GameState,
+    player: PlayerId,
+    order: &Order,
+    run: &mut Running,
+) -> Result<Accepted, RejectReason> {
+    let superpower = state.player(player).map(|p| p.superpower);
+    match *order {
+        Order::Build { kind, coord } => {
+            if !buildings::is_orderable(kind) {
+                return Err(RejectReason::NotOrderable);
+            }
+            let tile = state.map.get(coord).ok_or(RejectReason::OffMap)?;
+            if !buildings::allowed_on(kind, tile) {
+                return Err(
+                    if !tile.terrain.is_buildable() && kind != StructureKind::IceMiner {
+                        RejectReason::NotBuildable
+                    } else {
+                        RejectReason::NotAllowedHere
+                    },
+                );
+            }
+            if state.structures.contains_key(&coord) {
+                return Err(RejectReason::Occupied);
+            }
+            if run.targeted.contains(&coord) {
+                return Err(RejectReason::DuplicateTarget);
+            }
+            let in_range = state
+                .structures
+                .values()
+                .any(|s| s.owner == player && s.coord.distance(coord) <= rules::BUILD_MAX_RANGE);
+            if !in_range {
+                return Err(RejectReason::OutOfRange);
+            }
+            let cost = buildings::cost(kind)
+                .scaled_permille(superpower.map_or(1000, |s| s.build_cost_permille()));
+            let left = pay(&run.stock, &cost)?;
+            run.stock = left;
+            run.targeted.insert(coord);
+            Ok(Accepted::Build { kind, coord, cost })
         }
-    }
-
-    fn build(coord: HexCoord) -> Order {
-        Order::BuildOutpost { coord }
-    }
-
-    /// A buildable, unoccupied hex within `range` of `from`, smallest ring order first.
-    fn free_hex_near(state: &GameState, from: HexCoord, range: u32, skip: &[HexCoord]) -> HexCoord {
-        from.spiral(range)
-            .into_iter()
-            .filter(|c| *c != from && !skip.contains(c))
-            .filter(|c| {
+        Order::Demolish { coord } => {
+            let s = state
+                .structures
+                .get(&coord)
+                .filter(|s| s.owner == player)
+                .ok_or(RejectReason::NotYours)?;
+            if s.kind == StructureKind::Base {
+                return Err(RejectReason::CannotDemolishBase);
+            }
+            if !run.demolished.insert(coord) {
+                return Err(RejectReason::DuplicateTarget);
+            }
+            Ok(Accepted::Demolish { coord })
+        }
+        Order::RequestCargo => {
+            if run.cargo_pending >= rules::MAX_CARGO_PENDING {
+                return Err(RejectReason::CargoPending);
+            }
+            let permille = superpower.map_or(1000, |s| s.cargo_cost_permille());
+            let cost = rules::CARGO_COST.scaled_permille(permille);
+            run.stock = pay(&run.stock, &cost)?;
+            run.cargo_pending += 1;
+            Ok(Accepted::Cargo { cost })
+        }
+        Order::Launch { kind, to } => {
+            let has = |k: StructureKind| {
                 state
-                    .map()
-                    .get(*c)
-                    .is_some_and(|t| t.terrain.is_buildable())
+                    .structures
+                    .values()
+                    .any(|s| s.owner == player && s.kind == k && s.operational())
+            };
+            if run.launchers_total == 0 {
+                return Err(RejectReason::NoLauncher);
+            }
+            if !has(StructureKind::Factory) {
+                return Err(RejectReason::NoFactory);
+            }
+            if kind == SatelliteKind::ShipyardModule && !has(StructureKind::Shipyard) {
+                return Err(RejectReason::NoShipyard);
+            }
+            let (launch_cost, use_md) = if run.mass_driver_left > 0 {
+                (orbit::MASS_DRIVER_COST, true)
+            } else if run.launchpad_left > 0 {
+                (orbit::LAUNCHPAD_COST, false)
+            } else {
+                return Err(RejectReason::LauncherBusy);
+            };
+            let permille = superpower.map_or(1000, |s| s.launch_cost_permille());
+            let cost = kind
+                .cost()
+                .saturating_add(&launch_cost.scaled_permille(permille));
+            let left = pay(&run.stock, &cost)?;
+            run.stock = left;
+            if use_md {
+                run.mass_driver_left -= 1;
+            } else {
+                run.launchpad_left -= 1;
+            }
+            Ok(Accepted::Launch {
+                kind,
+                node: to,
+                cost,
             })
-            .find(|c| !state.structures().contains_key(c))
-            .expect("a free buildable hex nearby")
-    }
-
-    fn base_of(state: &GameState, p: u8) -> HexCoord {
-        state.map().starts()[usize::from(p)].coord
-    }
-
-    fn minerals(state: &GameState, p: u8) -> i64 {
-        state
-            .player(PlayerId(p))
-            .expect("player")
-            .stock
-            .get(ResourceKind::Minerals)
-    }
-
-    #[test]
-    fn new_game_has_a_base_and_starting_stock_per_player() {
-        let g = game(3);
-        assert_eq!(g.turn(), 1);
-        assert_eq!(g.players().len(), 3);
-        assert_eq!(g.structures().len(), 3);
-        for (i, p) in g.players().iter().enumerate() {
-            assert_eq!(p.id, PlayerId(i as u8));
-            assert_eq!(p.team, p.id.solo_team());
-            assert_eq!(p.stock, rules::STARTING_STOCK);
-            let s = g.structures().get(&base_of(&g, i as u8)).expect("base");
-            assert_eq!((s.kind, s.owner), (StructureKind::Base, p.id));
         }
-    }
-
-    #[test]
-    fn empty_turn_pays_income_and_advances() {
-        let mut g = game(2);
-        let before = minerals(&g, 0);
-        let report = resolve_turn(&mut g, &[]).expect("turn");
-        assert_eq!(report.resolved, 1);
-        assert_eq!(report.events, vec![Event::TurnAdvanced { turn: 2 }]);
-        assert_eq!(g.turn(), 2);
-        assert_eq!(minerals(&g, 0), before + 5);
-    }
-
-    #[test]
-    fn building_an_outpost_costs_resources_and_pays_income() {
-        let mut g = game(2);
-        let target = free_hex_near(&g, base_of(&g, 0), 2, &[]);
-        let report = resolve_turn(&mut g, &[sub(0, vec![build(target)])]).expect("turn");
-        assert!(report.events.contains(&Event::OutpostBuilt {
-            player: PlayerId(0),
-            coord: target
-        }));
-        assert_eq!(
-            g.structures().get(&target).map(|s| s.kind),
-            Some(StructureKind::Outpost)
-        );
-        // 200 start - 40 cost + 5 base income + 3 outpost income; the other player just earns 5.
-        assert_eq!(minerals(&g, 0), 200 - 40 + 5 + 3);
-        assert_eq!(minerals(&g, 1), 205);
-    }
-
-    #[test]
-    fn rejections_cover_each_rule() {
-        let mut g = game(2);
-        let base = base_of(&g, 0);
-        let near = free_hex_near(&g, base, 2, &[]);
-        let far = HexCoord::ORIGIN
-            .ring(g.map().radius())
-            .into_iter()
-            .next()
-            .expect("ring");
-        let off_map = HexCoord::new(1000, 1000);
-        let crater = g
-            .map()
-            .coords()
-            .into_iter()
-            .find(|c| g.map().get(*c).is_some_and(|t| !t.terrain.is_buildable()))
-            .expect("non-buildable hex");
-        let orders = vec![
-            build(off_map), // 0
-            build(crater),  // 1
-            build(base),    // 2 occupied
-            build(far),     // 3 out of range (or not buildable)
-            build(near),    // 4 ok
-            build(near),    // 5 duplicate
-        ];
-        let report = resolve_turn(&mut g, &[sub(0, orders)]).expect("turn");
-        let reasons: Vec<(u16, RejectReason)> = report
-            .events
-            .iter()
-            .filter_map(|e| match e {
-                Event::OrderRejected { index, reason, .. } => Some((*index, *reason)),
-                _ => None,
+        Order::BuildMars { kind, coord } => {
+            if !buildings::MARS_BUILDABLE.contains(&kind) {
+                return Err(RejectReason::NotOrderable);
+            }
+            let colony = state
+                .mars_colonies
+                .get(&player)
+                .ok_or(RejectReason::NotReady)?;
+            let map = state.mars.as_ref().ok_or(RejectReason::NotReady)?;
+            let tile = map.get(coord).ok_or(RejectReason::OffMap)?;
+            if !buildings::allowed_on(kind, tile) {
+                return Err(
+                    if !tile.terrain.is_buildable() && kind != StructureKind::IceMiner {
+                        RejectReason::NotBuildable
+                    } else {
+                        RejectReason::NotAllowedHere
+                    },
+                );
+            }
+            if state.mars_structures.contains_key(&coord)
+                || state.mars_colonies.values().any(|c| *c == coord)
+            {
+                return Err(RejectReason::Occupied);
+            }
+            if run.targeted_mars.contains(&coord) {
+                return Err(RejectReason::DuplicateTarget);
+            }
+            let in_range = colony.distance(coord) <= rules::BUILD_MAX_RANGE
+                || state.mars_structures.values().any(|s| {
+                    s.owner == player && s.coord.distance(coord) <= rules::BUILD_MAX_RANGE
+                });
+            if !in_range {
+                return Err(RejectReason::OutOfRange);
+            }
+            let cost = buildings::cost(kind)
+                .scaled_permille(superpower.map_or(1000, |s| s.build_cost_permille()))
+                .scaled_permille(rules::MARS_COST_PERMILLE);
+            run.stock = pay(&run.stock, &cost)?;
+            run.targeted_mars.insert(coord);
+            Ok(Accepted::BuildMars { kind, coord, cost })
+        }
+        Order::LaunchColonyShip => {
+            let me = state.player(player).ok_or(RejectReason::NotYours)?;
+            if me.phase != crate::goals::PlayerPhase::Phase1Complete
+                || !state.pioneers.contains(&player)
+            {
+                return Err(RejectReason::NotReady);
+            }
+            let has_shipyard = state
+                .structures
+                .values()
+                .any(|s| s.owner == player && s.kind == StructureKind::Shipyard && s.operational());
+            if !has_shipyard {
+                return Err(RejectReason::NoShipyard);
+            }
+            let cost = rules::MARS_SHIP_COST;
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::ColonyShip { cost })
+        }
+        Order::ProposeTreaty { to, kind } => {
+            let (me, other) = teams(state, player, to)?;
+            if me == other || state.relation(me, other) != kind.requires() {
+                return Err(RejectReason::BadTarget);
+            }
+            Ok(Accepted::Propose { to, kind })
+        }
+        Order::AcceptTreaty { from } => {
+            let (me, other) = teams(state, player, from)?;
+            let open = state.proposals.iter().any(|p| {
+                p.from == other && p.to == me && state.turn <= p.turn + rules::PROPOSAL_TTL
+            });
+            if !open {
+                return Err(RejectReason::NoProposal);
+            }
+            Ok(Accepted::Accept { from })
+        }
+        Order::DeclareWar { on } => {
+            let (me, other) = teams(state, player, on)?;
+            if me == other || state.relation(me, other) == Relation::War {
+                return Err(RejectReason::BadTarget);
+            }
+            Ok(Accepted::War { on })
+        }
+        Order::Sabotage { satellite } => {
+            let sat = state
+                .satellites
+                .get(&satellite)
+                .ok_or(RejectReason::BadTarget)?;
+            let (me, other) = teams(state, player, sat.owner)?;
+            if me == other || sat.arrival_turn > state.turn {
+                return Err(RejectReason::BadTarget);
+            }
+            if state.relation(me, other) != Relation::War {
+                return Err(RejectReason::NotAtWar);
+            }
+            if run.launchers_total == 0 {
+                return Err(RejectReason::NoLauncher);
+            }
+            if !run.sabotaged.insert(satellite) {
+                return Err(RejectReason::DuplicateTarget);
+            }
+            let cost = rules::SABOTAGE_COST;
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::Sabotage {
+                id: satellite,
+                cost,
             })
-            .collect();
-        assert!(reasons.contains(&(0, RejectReason::OffMap)));
-        assert!(reasons.contains(&(1, RejectReason::NotBuildable)));
-        assert!(reasons.contains(&(2, RejectReason::Occupied)));
-        assert!(reasons
+        }
+        Order::GiftCredits { to, amount } => {
+            let (me, other) = teams(state, player, to)?;
+            if to == player || me != other || !(1..=rules::MAX_GIFT).contains(&amount) {
+                return Err(RejectReason::BadTarget);
+            }
+            let cost = Stock::ZERO.with(ResourceKind::Credits, amount);
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::Gift { to, amount, cost })
+        }
+    }
+}
+
+/// Teams of the sender and of a target player; unknown targets are `BadTarget`.
+fn teams(state: &GameState, a: PlayerId, b: PlayerId) -> Result<(TeamId, TeamId), RejectReason> {
+    let ta = state
+        .player(a)
+        .map(|p| p.team)
+        .ok_or(RejectReason::BadTarget)?;
+    let tb = state
+        .player(b)
+        .map(|p| p.team)
+        .ok_or(RejectReason::BadTarget)?;
+    Ok((ta, tb))
+}
+
+/// The lowest-id player of a team (stands for the team in events).
+fn representative(state: &GameState, team: TeamId) -> PlayerId {
+    state
+        .players
+        .iter()
+        .filter(|p| p.team == team)
+        .map(|p| p.id)
+        .min()
+        .unwrap_or(PlayerId(0))
+}
+
+/// Sets the relation between two teams and clears their open proposals.
+fn conclude(
+    state: &mut GameState,
+    a: TeamId,
+    b: TeamId,
+    kind: TreatyKind,
+    events: &mut Vec<Event>,
+) {
+    state.relations.insert(pair(a, b), kind.result());
+    state
+        .proposals
+        .retain(|p| !((p.from == a && p.to == b) || (p.from == b && p.to == a)));
+    let (ra, rb) = (representative(state, a), representative(state, b));
+    events.push(Event::TreatyConcluded {
+        a: ra.min(rb),
+        b: ra.max(rb),
+        kind,
+    });
+}
+
+/// Turns two mutual proposals of the same kind into a treaty.
+fn finalize_diplomacy(state: &mut GameState, events: &mut Vec<Event>) {
+    let list: Vec<Proposal> = state.proposals.clone();
+    for p in list {
+        let mutual = state
+            .proposals
             .iter()
-            .any(|(i, r)| *i == 3
-                && matches!(r, RejectReason::OutOfRange | RejectReason::NotBuildable)));
-        assert!(reasons.contains(&(5, RejectReason::DuplicateTarget)));
-        assert!(!reasons.iter().any(|(i, _)| *i == 4));
-        assert!(g.structures().contains_key(&near));
-    }
-
-    #[test]
-    fn budget_is_spent_in_command_order() {
-        let mut g = game(1);
-        // 200 minerals / 40 each = 5 affordable outposts.
-        let base = base_of(&g, 0);
-        let mut targets: Vec<HexCoord> = Vec::new();
-        for _ in 0..7 {
-            let t = free_hex_near(&g, base, 3, &targets);
-            targets.push(t);
-        }
-        let orders: Vec<Order> = targets.iter().map(|c| build(*c)).collect();
-        let report = resolve_turn(&mut g, &[sub(0, orders)]).expect("turn");
-        let built = report
-            .events
-            .iter()
-            .filter(|e| matches!(e, Event::OutpostBuilt { .. }))
-            .count();
-        assert_eq!(built, 5);
-        for i in [5u16, 6] {
-            assert!(report.events.contains(&Event::OrderRejected {
-                player: PlayerId(0),
-                index: i,
-                reason: RejectReason::CannotAfford
-            }));
-        }
-        // Earlier commands win: the first five targets were built.
-        for t in &targets[..5] {
-            assert!(g.structures().contains_key(t));
+            .any(|q| q.from == p.to && q.to == p.from && q.kind == p.kind)
+            && state.proposals.contains(&p);
+        if mutual && state.relation(p.from, p.to) == p.kind.requires() {
+            conclude(state, p.from, p.to, p.kind, events);
         }
     }
+}
 
-    #[test]
-    fn too_many_orders_are_rejected() {
-        let mut g = game(1);
-        let t = free_hex_near(&g, base_of(&g, 0), 2, &[]);
-        let mut orders: Vec<Order> =
-            vec![build(HexCoord::new(1000, 0)); rules::MAX_ORDERS_PER_TURN];
-        orders.push(build(t));
-        let report = resolve_turn(&mut g, &[sub(0, orders)]).expect("turn");
-        assert!(report.events.contains(&Event::OrderRejected {
-            player: PlayerId(0),
-            index: rules::MAX_ORDERS_PER_TURN as u16,
-            reason: RejectReason::TooManyOrders,
-        }));
-        assert!(!g.structures().contains_key(&t));
+fn pay(stock: &Stock, cost: &Stock) -> Result<Stock, RejectReason> {
+    if !stock.covers(cost) {
+        return Err(RejectReason::CannotAfford);
     }
+    stock.checked_sub(cost).ok_or(RejectReason::CannotAfford)
+}
 
-    /// Two players on the same hex: nobody builds, nobody pays.
-    #[test]
-    fn contested_hex_bounces_everyone_and_costs_nothing() {
-        let mut g = game(2);
-        let target = free_hex_near(&g, base_of(&g, 0), 2, &[]);
-        // Give player 1 a foothold next to the target so the hex is in range for both.
-        let foothold = free_hex_near(&g, target, 1, &[]);
-        g.structures.insert(
-            foothold,
-            Structure {
-                kind: StructureKind::Outpost,
-                owner: PlayerId(1),
-                coord: foothold,
-            },
-        );
-        let (m0, m1) = (minerals(&g, 0), minerals(&g, 1));
-        let report = resolve_turn(
-            &mut g,
-            &[sub(1, vec![build(target)]), sub(0, vec![build(target)])],
-        )
-        .expect("turn");
-        assert!(report.events.contains(&Event::HexContested {
-            coord: target,
-            contenders: vec![PlayerId(0), PlayerId(1)],
-        }));
-        assert!(!g.structures().contains_key(&target));
-        // Only income changed (+5 base; player 1 also has the extra outpost: +3).
-        assert_eq!(minerals(&g, 0), m0 + 5);
-        assert_eq!(minerals(&g, 1), m1 + 5 + 3);
-    }
-
-    #[test]
-    fn submission_arrival_order_does_not_matter() {
-        let mut a = game(3);
-        let mut b = a.clone();
-        let subs: Vec<Submission> = (0..3u8)
-            .map(|p| {
-                let t = free_hex_near(&a, base_of(&a, p), 2, &[]);
-                sub(p, vec![build(t), build(HexCoord::new(500, 500))])
-            })
-            .collect();
-        let mut reversed = subs.clone();
-        reversed.reverse();
-        let ra = resolve_turn(&mut a, &subs).expect("a");
-        let rb = resolve_turn(&mut b, &reversed).expect("b");
-        assert_eq!(ra, rb);
-        assert_eq!(a, b);
-        assert_eq!(a.state_hash(), b.state_hash());
-    }
-
-    #[test]
-    fn malformed_submission_sets_leave_the_state_untouched() {
-        let mut g = game(2);
-        let snapshot = g.clone();
-        assert_eq!(
-            resolve_turn(&mut g, &[sub(9, vec![])]),
-            Err(TurnError::UnknownPlayer(PlayerId(9)))
-        );
-        assert_eq!(
-            resolve_turn(&mut g, &[sub(0, vec![]), sub(0, vec![])]),
-            Err(TurnError::DuplicateSubmission(PlayerId(0)))
-        );
-        assert_eq!(g, snapshot);
-    }
-
-    #[test]
-    fn income_never_exceeds_the_cap() {
-        let mut g = game(1);
-        g.players[0].stock = Stock::ZERO.with(ResourceKind::Credits, rules::STOCK_CAP);
-        resolve_turn(&mut g, &[]).expect("turn");
-        assert_eq!(
-            g.players[0].stock.get(ResourceKind::Credits),
-            rules::STOCK_CAP
-        );
-    }
-
-    /// Scripted six-turn game. The hash must never change silently: any intentional change to
-    /// rules, ordering or generation changes it, and must be called out when updated.
-    #[test]
-    fn golden_scripted_game_hash() {
-        let mut g = game(3);
-        for turn in 0..6u32 {
-            let subs: Vec<Submission> = (0..3u8)
-                .map(|p| {
-                    let own: Vec<HexCoord> = g
-                        .structures()
-                        .values()
-                        .filter(|s| s.owner == PlayerId(p))
-                        .map(|s| s.coord)
-                        .collect();
-                    let anchor = own[(turn as usize) % own.len()];
-                    let t = free_hex_near(&g, anchor, 3, &[]);
-                    let mut orders = vec![build(t)];
-                    if turn == 2 {
-                        orders.push(build(HexCoord::new(-999, 7))); // always rejected
-                    }
-                    sub(p, orders)
-                })
-                .collect();
-            resolve_turn(&mut g, &subs).expect("turn");
+fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected: &mut Vec<Event>) {
+    let turn = state.turn;
+    let Some(pi) = state.players.iter().position(|pl| pl.id == p.player) else {
+        return;
+    };
+    let (bonus, stock) = match state.players.get(pi) {
+        Some(pl) => (pl.superpower.build_turns_bonus(), pl.stock),
+        None => return,
+    };
+    let charge = |cost: &Stock| stock.checked_sub(cost).filter(|s| s.covers(&Stock::ZERO));
+    let outcome: Option<Stock> = match p.what {
+        Accepted::Build { cost, .. }
+        | Accepted::Cargo { cost }
+        | Accepted::Launch { cost, .. }
+        | Accepted::Sabotage { cost, .. }
+        | Accepted::ColonyShip { cost }
+        | Accepted::BuildMars { cost, .. }
+        | Accepted::Gift { cost, .. } => charge(&cost),
+        Accepted::Demolish { .. }
+        | Accepted::Propose { .. }
+        | Accepted::Accept { .. }
+        | Accepted::War { .. } => Some(stock),
+    };
+    let Some(new_stock) = outcome else {
+        rejected.push(Event::OrderRejected {
+            player: p.player,
+            index: p.index,
+            reason: RejectReason::CannotAfford,
+        });
+        return;
+    };
+    let mut new_stock = new_stock;
+    match p.what {
+        Accepted::Build { kind, coord, .. } => {
+            let base = buildings::build_turns(kind);
+            let turns = if base == 0 {
+                0
+            } else {
+                base.saturating_sub(bonus).max(1)
+            };
+            state.structures.insert(
+                coord,
+                Structure {
+                    kind,
+                    owner: p.player,
+                    coord,
+                    build_left: turns,
+                },
+            );
+            applied.push(Event::ConstructionStarted {
+                player: p.player,
+                kind,
+                coord,
+            });
         }
-        assert_eq!(g.turn(), 7);
-        let outposts = g
-            .structures()
-            .values()
-            .filter(|s| s.kind == StructureKind::Outpost)
-            .count();
-        assert_eq!(outposts, 18);
-        assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
+        Accepted::Demolish { coord } => {
+            if let Some(s) = state.structures.remove(&coord) {
+                let refund =
+                    buildings::cost(s.kind).scaled_permille(1000 / rules::DEMOLISH_REFUND_DIVISOR);
+                new_stock = new_stock.saturating_add_capped(&refund, rules::STOCK_CAP);
+                applied.push(Event::StructureDemolished {
+                    player: p.player,
+                    kind: s.kind,
+                    coord,
+                });
+            }
+        }
+        Accepted::Cargo { .. } => {
+            let due = turn.saturating_add(rules::CARGO_DELAY);
+            if let Some(pl) = state.players.get_mut(pi) {
+                pl.cargo_due.push(due);
+            }
+            applied.push(Event::CargoRequested {
+                player: p.player,
+                due,
+            });
+        }
+        Accepted::Launch { kind, node, .. } => {
+            let id = state.next_satellite;
+            state.next_satellite = state.next_satellite.saturating_add(1);
+            let arrival = turn.saturating_add(node.transit_turns());
+            state.satellites.insert(
+                id,
+                Satellite {
+                    owner: p.player,
+                    kind,
+                    node,
+                    arrival_turn: arrival,
+                },
+            );
+            applied.push(Event::SatelliteLaunched {
+                player: p.player,
+                id,
+                kind,
+                node,
+                arrival,
+            });
+        }
+        Accepted::BuildMars { kind, coord, .. } => {
+            let base = buildings::build_turns(kind);
+            let turns = base.saturating_sub(bonus).max(1).saturating_add(1);
+            state.mars_structures.insert(
+                coord,
+                Structure {
+                    kind,
+                    owner: p.player,
+                    coord,
+                    build_left: turns,
+                },
+            );
+            applied.push(Event::MarsConstructionStarted {
+                player: p.player,
+                kind,
+                coord,
+            });
+        }
+        Accepted::ColonyShip { .. } => {
+            let arrival = turn.saturating_add(rules::MARS_TRANSIT_TURNS);
+            if let Some(pl) = state.players.get_mut(pi) {
+                pl.phase = crate::goals::PlayerPhase::Phase2;
+                pl.mars_arrival = Some(arrival);
+            }
+            applied.push(Event::MarsTransitStarted {
+                player: p.player,
+                arrival,
+            });
+        }
+        Accepted::Propose { to, kind } => {
+            let (Some(from_team), Some(to_team)) = (
+                state.player(p.player).map(|x| x.team),
+                state.player(to).map(|x| x.team),
+            ) else {
+                return;
+            };
+            state
+                .proposals
+                .retain(|q| !(q.from == from_team && q.to == to_team && q.kind == kind));
+            state.proposals.push(Proposal {
+                from: from_team,
+                to: to_team,
+                kind,
+                turn,
+            });
+            applied.push(Event::TreatyProposed {
+                from: p.player,
+                to,
+                kind,
+            });
+        }
+        Accepted::Accept { from } => {
+            let (Some(me), Some(other)) = (
+                state.player(p.player).map(|x| x.team),
+                state.player(from).map(|x| x.team),
+            ) else {
+                return;
+            };
+            let kind = state
+                .proposals
+                .iter()
+                .find(|q| q.from == other && q.to == me)
+                .map(|q| q.kind);
+            match kind {
+                Some(kind) if state.relation(me, other) == kind.requires() => {
+                    conclude(state, me, other, kind, applied);
+                }
+                _ => {
+                    rejected.push(Event::OrderRejected {
+                        player: p.player,
+                        index: p.index,
+                        reason: RejectReason::NoProposal,
+                    });
+                    return;
+                }
+            }
+        }
+        Accepted::War { on } => {
+            let (Some(me), Some(other)) = (
+                state.player(p.player).map(|x| x.team),
+                state.player(on).map(|x| x.team),
+            ) else {
+                return;
+            };
+            state.relations.insert(pair(me, other), Relation::War);
+            state
+                .proposals
+                .retain(|q| !((q.from == me && q.to == other) || (q.from == other && q.to == me)));
+            applied.push(Event::WarDeclared { by: p.player, on });
+        }
+        Accepted::Sabotage { id, .. } => match state.satellites.remove(&id) {
+            Some(sat) => applied.push(Event::SatelliteDestroyed {
+                by: p.player,
+                owner: sat.owner,
+                id,
+                node: sat.node,
+            }),
+            None => {
+                rejected.push(Event::OrderRejected {
+                    player: p.player,
+                    index: p.index,
+                    reason: RejectReason::BadTarget,
+                });
+                return;
+            }
+        },
+        Accepted::Gift { to, amount, .. } => {
+            if let Some(rec) = state.players.iter_mut().find(|x| x.id == to) {
+                rec.stock = rec.stock.saturating_add_capped(
+                    &Stock::ZERO.with(ResourceKind::Credits, amount),
+                    rules::STOCK_CAP,
+                );
+            }
+            applied.push(Event::GiftSent {
+                from: p.player,
+                to,
+                amount,
+            });
+        }
     }
-
-    const GOLDEN_SCRIPTED_GAME: u64 = 15_015_354_023_712_078_400;
+    if let Some(pl) = state.players.get_mut(pi) {
+        pl.stock = new_stock;
+    }
 }

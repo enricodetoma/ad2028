@@ -1,16 +1,7 @@
 import './style.css';
-import { CanvasMapRenderer, PLAYER_COLORS } from './canvas-renderer';
-import {
-  DepositKind,
-  LIMITS,
-  Light,
-  MapGenError,
-  Terrain,
-  generateMap,
-  loadCore,
-  type MapData,
-  type Tile,
-} from './core';
+import { LIMITS } from './core';
+import { byId, h } from './dom';
+import { GameScreen } from './game-ui';
 import {
   LOCALES,
   createTranslator,
@@ -20,40 +11,20 @@ import {
   type MessageKey,
   type Translator,
 } from './i18n';
-import { MapViewController } from './map-view';
+import type { GameConfig, SeatConfig, SuperpowerKey } from './protocol';
+import { SUPERPOWER_KEYS } from './protocol';
+import { SCENARIOS } from './scenarios';
+import { TutorialRunner, type Scenario, type Step } from './tutorial';
+import { AUTOSAVE_SLOT, StorageError, getSave, putSave } from './saves';
+import { Sfx } from './audio';
+import { Music } from './music';
+import { initOnline } from './online';
+import { clampSettings, loadSettings, saveSettings } from './settings';
+import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
 
 const U64_MAX = 2n ** 64n - 1n;
-const DEFAULTS = { seed: '2028', players: 4, radius: 24 };
+const DEFAULTS = { seed: '2028', opponents: 3, radius: 24, difficulty: 'normal' as SeatConfig };
 const LANG_STORAGE_KEY = 'ad2028.lang';
-
-const TERRAIN_KEYS: Record<Terrain, MessageKey> = {
-  [Terrain.Plain]: 'terrain.plain',
-  [Terrain.Highland]: 'terrain.highland',
-  [Terrain.CraterFloor]: 'terrain.crater_floor',
-  [Terrain.CraterRim]: 'terrain.crater_rim',
-  [Terrain.Peak]: 'terrain.peak',
-};
-const LIGHT_KEYS: Record<Light, MessageKey> = {
-  [Light.Variable]: 'light.variable',
-  [Light.EternalLight]: 'light.eternal_light',
-  [Light.PermanentShadow]: 'light.permanent_shadow',
-};
-const DEPOSIT_KEYS: Record<DepositKind, MessageKey> = {
-  [DepositKind.WaterIce]: 'deposit.water_ice',
-  [DepositKind.Helium3]: 'deposit.helium3',
-  [DepositKind.Minerals]: 'deposit.minerals',
-};
-const ERROR_KEYS: Record<MapGenError['code'], MessageKey> = {
-  'map_gen.invalid_radius': 'error.map_gen.invalid_radius',
-  'map_gen.invalid_player_count': 'error.map_gen.invalid_player_count',
-  'map_gen.no_valid_starts': 'error.map_gen.no_valid_starts',
-};
-
-function el<T extends HTMLElement>(id: string): T {
-  const found = document.getElementById(id);
-  if (!found) throw new Error(`missing element #${id}`);
-  return found as T;
-}
 
 function storedLocale(): Locale | undefined {
   try {
@@ -72,7 +43,6 @@ function storeLocale(locale: Locale): void {
   }
 }
 
-/** Parses the seed field; `undefined` if it is not a u64. */
 function parseSeed(text: string): bigint | undefined {
   if (!/^\d+$/.test(text.trim())) return undefined;
   const value = BigInt(text.trim());
@@ -90,15 +60,15 @@ function clampInt(text: string, min: number, max: number, fallback: number): num
   return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
 }
 
-function readHash(): { seed: string; players: number; radius: number } {
+function readHash(): { seed: string; opponents: number; radius: number } {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   return {
     seed: params.get('seed') ?? DEFAULTS.seed,
-    players: clampInt(
-      params.get('players') ?? '',
-      LIMITS.minPlayers,
-      LIMITS.maxPlayers,
-      DEFAULTS.players,
+    opponents: clampInt(
+      params.get('opponents') ?? '',
+      1,
+      LIMITS.maxPlayers - 1,
+      DEFAULTS.opponents,
     ),
     radius: clampInt(
       params.get('radius') ?? '',
@@ -109,208 +79,84 @@ function readHash(): { seed: string; players: number; radius: number } {
   };
 }
 
-function svgIcon(draw: (svg: SVGSVGElement) => void): SVGSVGElement {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('width', '20');
-  svg.setAttribute('height', '20');
-  svg.setAttribute('viewBox', '0 0 20 20');
-  svg.setAttribute('aria-hidden', 'true');
-  draw(svg);
-  return svg;
+/** Engine in a module worker when possible (keeps the UI responsive during AI turns). */
+function makeTransport(): Transport {
+  try {
+    return workerTransport(
+      new Worker(new URL('./game-worker.ts', import.meta.url), { type: 'module' }),
+    );
+  } catch {
+    return loopbackTransport();
+  }
 }
-
-function shape(
-  svg: SVGSVGElement,
-  tag: 'polygon' | 'circle' | 'rect' | 'line',
-  attrs: Record<string, string>,
-): void {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-  svg.appendChild(node);
-}
-
-const HEX_POINTS = '10,1.5 17.5,5.75 17.5,14.25 10,18.5 2.5,14.25 2.5,5.75';
 
 async function main(): Promise<void> {
-  let tr: Translator = createTranslator(storedLocale() ?? pickLocale(navigator.languages));
-  let map: MapData | undefined;
-  let hovered: Tile | null = null;
-
-  const langSelect = el<HTMLSelectElement>('lang');
-  const seedInput = el<HTMLInputElement>('seed');
-  const playersInput = el<HTMLInputElement>('players');
-  const radiusInput = el<HTMLInputElement>('radius');
-  const errorBox = el('error');
-
-  const initial = readHash();
-  seedInput.value = initial.seed;
-  playersInput.value = String(initial.players);
-  radiusInput.value = String(initial.radius);
-
-  const view = new MapViewController(el('map'), new CanvasMapRenderer(), {
-    onHover: (tile) => {
-      hovered = tile;
-      renderInfo();
-    },
+  const pseudo = new URLSearchParams(location.search).has('pseudo');
+  let tr: Translator = createTranslator(storedLocale() ?? pickLocale(navigator.languages), {
+    pseudo,
   });
 
-  function showError(key: MessageKey | undefined): void {
-    errorBox.hidden = key === undefined;
-    errorBox.textContent = key === undefined ? '' : tr.t(key);
-  }
+  const langSelect = byId<HTMLSelectElement>('lang');
+  const newGame = byId<HTMLDialogElement>('new-game-dialog');
+  const orbitDialog = byId<HTMLDialogElement>('orbit-dialog');
+  let orbit: { dispose(): void } | undefined;
 
-  function renderInfo(): void {
-    const box = el('info');
-    box.replaceChildren();
-    const start =
-      hovered && map ? map.starts.find((s) => s.q === hovered?.q && s.r === hovered?.r) : undefined;
-    if (!hovered) {
-      const p = document.createElement('p');
-      p.className = 'muted';
-      p.textContent = tr.t('info.hint');
-      box.appendChild(p);
-      return;
-    }
-    const title = document.createElement('p');
-    title.textContent = tr.t('info.coords', { q: hovered.q, r: hovered.r });
-    box.appendChild(title);
-    const dl = document.createElement('dl');
-    dl.className = 'info';
-    const rows: [MessageKey, string][] = [
-      ['info.terrain', tr.t(TERRAIN_KEYS[hovered.terrain])],
-      ['info.light', tr.t(LIGHT_KEYS[hovered.light])],
-      ['info.elevation_label', tr.t('info.elevation', { value: hovered.elevation })],
-      [
-        'info.deposit',
-        hovered.deposit
-          ? tr.t('info.deposit_value', {
-              kind: tr.t(DEPOSIT_KEYS[hovered.deposit.kind]),
-              amount: hovered.deposit.amount,
-            })
-          : tr.t('info.none'),
-      ],
-    ];
-    for (const [labelKey, value] of rows) {
-      const dt = document.createElement('dt');
-      dt.textContent = tr.t(labelKey);
-      const dd = document.createElement('dd');
-      dd.textContent = value;
-      dl.append(dt, dd);
-    }
-    box.appendChild(dl);
-    if (start) {
-      const p = document.createElement('p');
-      p.textContent = tr.t('info.start', { player: start.player + 1 });
-      box.appendChild(p);
-    }
-  }
+  let tutorial: TutorialRunner | undefined;
+  let tutorialStep: { step: Step | null; index: number; total: number } | undefined;
 
-  function renderLegend(): void {
-    const list = el('legend');
-    list.replaceChildren();
-    const add = (icon: SVGSVGElement, key: MessageKey): void => {
-      const li = document.createElement('li');
-      li.append(icon, document.createTextNode(tr.t(key)));
-      list.appendChild(li);
-    };
-    const terrainColors: [Terrain, string][] = [
-      [Terrain.Plain, '#84868e'],
-      [Terrain.Highland, '#a6a094'],
-      [Terrain.CraterFloor, '#3a3f4e'],
-      [Terrain.CraterRim, '#6c6868'],
-      [Terrain.Peak, '#d6d2c8'],
-    ];
-    for (const [terrain, color] of terrainColors) {
-      add(
-        svgIcon((s) => shape(s, 'polygon', { points: HEX_POINTS, fill: color })),
-        TERRAIN_KEYS[terrain],
-      );
-    }
-    add(
-      svgIcon((s) => {
-        shape(s, 'polygon', { points: HEX_POINTS, fill: '#84868e' });
-        shape(s, 'polygon', {
-          points: '10,5 14,7.3 14,12.7 10,15 6,12.7 6,7.3',
-          fill: 'none',
-          stroke: '#ffe066',
-          'stroke-width': '1.6',
-        });
-      }),
-      'light.eternal_light',
-    );
-    add(
-      svgIcon((s) => {
-        shape(s, 'polygon', { points: HEX_POINTS, fill: '#3a3f4e' });
-        for (const x of [4, 8, 12, 16]) {
-          shape(s, 'line', {
-            x1: String(x),
-            y1: '17',
-            x2: String(x + 4),
-            y2: '3',
-            stroke: '#bed2ff',
-            'stroke-opacity': '0.6',
-          });
-        }
-      }),
-      'light.permanent_shadow',
-    );
-    add(
-      svgIcon((s) =>
-        shape(s, 'polygon', {
-          points: '10,3 16,10 10,17 4,10',
-          fill: '#74c0fc',
-          stroke: '#0b0e16',
-        }),
+  function renderTutorial(): void {
+    const box = byId('tutorial');
+    const t = tutorialStep;
+    box.hidden = !tutorial || !t;
+    if (!tutorial || !t) return;
+    box.replaceChildren(
+      h('strong', {}, tr.t('tutorial.title')),
+      h(
+        'span',
+        {},
+        t.step
+          ? ` · ${tr.t('tutorial.step', { current: t.index + 1, total: t.total })}: ${tr.t(t.step.text)}`
+          : ` · ${tr.t('tutorial.done')}`,
       ),
-      'deposit.water_ice',
-    );
-    add(
-      svgIcon((s) =>
-        shape(s, 'polygon', {
-          points: '10,3.5 16.5,16 3.5,16',
-          fill: '#f783ac',
-          stroke: '#0b0e16',
-        }),
+      ' ',
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'secondary',
+          onclick: () => {
+            tutorial?.skip();
+            tutorial = undefined;
+            renderTutorial();
+          },
+        },
+        tr.t('tutorial.skip'),
       ),
-      'deposit.helium3',
-    );
-    add(
-      svgIcon((s) =>
-        shape(s, 'rect', {
-          x: '4.5',
-          y: '4.5',
-          width: '11',
-          height: '11',
-          fill: '#ffa94d',
-          stroke: '#0b0e16',
-        }),
-      ),
-      'deposit.minerals',
-    );
-    add(
-      svgIcon((s) =>
-        shape(s, 'circle', {
-          cx: '10',
-          cy: '10',
-          r: '7',
-          fill: PLAYER_COLORS[0],
-          stroke: '#0b0e16',
-          'stroke-width': '1.5',
-        }),
-      ),
-      'legend.start',
     );
   }
 
-  function renderSummary(): void {
-    if (!map) return;
-    el('summary').textContent = tr.t('map.summary', {
-      count: map.tiles.length,
-      players: map.starts.length,
-    });
-    el('hash').textContent = tr.t('map.hash', { hash: map.hash });
-  }
+  let settings = loadSettings();
+  const sfx = new Sfx(settings);
+  const music = new Music(settings);
+  const applyScale = (): void => {
+    document.documentElement.style.fontSize = `${settings.scale}%`;
+  };
+  applyScale();
+
+  const screen = new GameScreen(tr, {
+    onSound: (name) => sfx.play(name),
+    onUpdate: (view, draft, kindSelected) => tutorial?.update({ view, draft, kindSelected }),
+    onTurnResolved: async (session) => {
+      // Only single-player games autosave here; an online host autosaves from its own session.
+      if (!(session instanceof LocalSession)) return;
+      try {
+        await putSave(AUTOSAVE_SLOT, await session.save());
+      } catch {
+        screen.showBanner('error.storage');
+      }
+    },
+    onOpenOrbit: (view) => void openOrbit(view),
+  });
 
   function applyTranslations(): void {
     document.documentElement.lang = tr.locale;
@@ -322,75 +168,317 @@ async function main(): Promise<void> {
       node.setAttribute('aria-label', tr.t(node.dataset['i18nAriaLabel'] as MessageKey));
     }
     langSelect.replaceChildren(
-      ...LOCALES.map((code) => {
-        const option = document.createElement('option');
-        option.value = code;
-        option.textContent = tr.t(`lang.name.${code}`);
-        option.selected = code === tr.locale;
-        return option;
-      }),
+      ...LOCALES.map((code) =>
+        h('option', { value: code, selected: code === tr.locale }, tr.t(`lang.name.${code}`)),
+      ),
     );
-    renderLegend();
-    renderInfo();
-    renderSummary();
+    fillNewGameSelects();
+    online.fillSelects();
+    screen.setTranslator(tr);
+    renderTutorial();
   }
 
-  function generate(): void {
-    const seed = parseSeed(seedInput.value);
-    if (seed === undefined) {
-      showError('error.invalid_seed');
-      return;
-    }
-    const players = clampInt(
-      playersInput.value,
-      LIMITS.minPlayers,
-      LIMITS.maxPlayers,
-      DEFAULTS.players,
+  function fillNewGameSelects(): void {
+    const diff = byId<HTMLSelectElement>('ng-difficulty');
+    const prevDiff = diff.value || DEFAULTS.difficulty;
+    diff.replaceChildren(
+      ...(['easy', 'normal', 'hard'] as const).map((k) =>
+        h('option', { value: k, selected: k === prevDiff }, tr.t(`newgame.difficulty.${k}`)),
+      ),
     );
-    const radius = clampInt(radiusInput.value, LIMITS.minRadius, LIMITS.maxRadius, DEFAULTS.radius);
-    playersInput.value = String(players);
-    radiusInput.value = String(radius);
+    const sp = byId<HTMLSelectElement>('ng-superpower');
+    const prevSp = sp.value || 'auto';
+    sp.replaceChildren(
+      h('option', { value: 'auto', selected: prevSp === 'auto' }, tr.t('newgame.superpower_auto')),
+      ...SUPERPOWER_KEYS.map((k) =>
+        h('option', { value: k, selected: k === prevSp }, tr.t(`superpower.${k}.name`)),
+      ),
+    );
+  }
+
+  function ngError(key: MessageKey | undefined): void {
+    const box = byId('ng-error');
+    box.hidden = key === undefined;
+    box.textContent = key === undefined ? '' : tr.t(key);
+  }
+
+  function readConfig(): GameConfig | undefined {
+    const seed = parseSeed(byId<HTMLInputElement>('ng-seed').value);
+    if (seed === undefined) {
+      ngError('error.invalid_seed');
+      return undefined;
+    }
+    const opponents = clampInt(
+      byId<HTMLInputElement>('ng-opponents').value,
+      1,
+      LIMITS.maxPlayers - 1,
+      DEFAULTS.opponents,
+    );
+    const radius = clampInt(
+      byId<HTMLInputElement>('ng-radius').value,
+      LIMITS.minRadius,
+      LIMITS.maxRadius,
+      DEFAULTS.radius,
+    );
+    const level = byId<HTMLSelectElement>('ng-difficulty').value as SeatConfig;
+    const chosen = byId<HTMLSelectElement>('ng-superpower').value;
+    const players = opponents + 1;
+    const config: GameConfig = {
+      seed: seed.toString(),
+      radius,
+      players,
+      seats: ['human', ...Array.from({ length: opponents }, () => level)],
+    };
+    if (chosen !== 'auto') {
+      config.superpowers = [
+        chosen as SuperpowerKey,
+        ...Array.from({ length: opponents }, () => null),
+      ];
+    }
+    return config;
+  }
+
+  let lastSession: LocalSession | undefined;
+
+  async function begin(make: (t: Transport) => Promise<LocalSession>): Promise<boolean> {
+    online.leave();
+    const transport = makeTransport();
     try {
-      map = generateMap(seed, radius, players);
+      const session = await make(transport);
+      lastSession = session;
+      await screen.start(session);
+      screen.showBanner(undefined);
+      return true;
     } catch (e) {
-      if (e instanceof MapGenError) {
-        showError(ERROR_KEYS[e.code]);
+      transport.close();
+      screen.showEngineError(e);
+      return false;
+    }
+  }
+
+  async function startNew(config: GameConfig): Promise<boolean> {
+    const ok = await begin((t) => LocalSession.create(t, config));
+    if (ok) {
+      history.replaceState(
+        null,
+        '',
+        `#seed=${config.seed}&opponents=${config.players - 1}&radius=${config.radius}`,
+      );
+      try {
+        await putSave(AUTOSAVE_SLOT, await currentSave());
+      } catch {
+        // The first autosave is best effort.
+      }
+    }
+    return ok;
+  }
+
+  async function currentSave(): Promise<string> {
+    if (!lastSession) {
+      // An online game: only the host saves, and it does so automatically after every turn.
+      screen.showBanner('net.host_saves');
+      throw new StorageError();
+    }
+    return lastSession.save();
+  }
+
+  async function loadFromText(text: string): Promise<void> {
+    const ok = await begin((t) => LocalSession.load(t, text));
+    if (ok) screen.showBanner('save.loaded', 'ok');
+  }
+
+  async function openOrbit(view: NonNullable<GameScreen['currentView']>): Promise<void> {
+    byId('orbit-note').textContent = tr.t('orbit.view_loading');
+    orbitDialog.showModal();
+    try {
+      const mod = await import('./orbit-view');
+      if (!mod.webglAvailable()) {
+        byId('orbit-note').textContent = tr.t('orbit.view_unavailable');
         return;
       }
-      throw e;
+      byId('orbit-note').textContent = '';
+      orbit = mod.createOrbitView(byId('orbit-canvas'), view, (n) => tr.t(`orbit.${n}.name`));
+    } catch (e) {
+      console.error(e);
+      byId('orbit-note').textContent = tr.t('orbit.view_unavailable');
     }
-    showError(undefined);
-    history.replaceState(null, '', `#seed=${seed}&players=${players}&radius=${radius}`);
-    view.setMap(map);
-    renderSummary();
-    renderInfo();
   }
+  orbitDialog.addEventListener('close', () => {
+    orbit?.dispose();
+    orbit = undefined;
+  });
+  byId('orbit-close').addEventListener('click', () => orbitDialog.close());
 
+  const online = initOnline({
+    tr: () => tr,
+    makeTransport,
+    begin: async (session) => {
+      lastSession = undefined;
+      await screen.start(session);
+      screen.showBanner(undefined);
+    },
+    banner: (key) => screen.showBanner(key, 'ok'),
+  });
+  online.fillSelects();
+
+  // ---- menu -----------------------------------------------------------------
+  const initial = readHash();
+  byId<HTMLInputElement>('ng-seed').value = initial.seed;
+  byId<HTMLInputElement>('ng-opponents').value = String(initial.opponents);
+  byId<HTMLInputElement>('ng-radius').value = String(initial.radius);
+
+  const helpDialog = byId<HTMLDialogElement>('help-dialog');
+  byId('btn-help').addEventListener('click', () => helpDialog.showModal());
+  byId('help-close').addEventListener('click', () => helpDialog.close());
+  const settingsDialog = byId<HTMLDialogElement>('settings-dialog');
+  const setSound = byId<HTMLInputElement>('set-sound');
+  const setMusic = byId<HTMLInputElement>('set-music');
+  const setVolume = byId<HTMLInputElement>('set-volume');
+  const setScale = byId<HTMLInputElement>('set-scale');
+  const readSettings = (): void => {
+    settings = clampSettings({
+      sound: setSound.checked,
+      volume: Number(setVolume.value),
+      scale: Number(setScale.value),
+    });
+    saveSettings(settings);
+    sfx.update(settings);
+    music.update(settings);
+    applyScale();
+  };
+  byId('btn-settings').addEventListener('click', () => {
+    setSound.checked = settings.sound;
+    setMusic.checked = settings.music;
+    setVolume.value = String(settings.volume);
+    setScale.value = String(settings.scale);
+    settingsDialog.showModal();
+  });
+  for (const el of [setSound, setMusic, setVolume, setScale]) {
+    el.addEventListener('input', readSettings);
+  }
+  setSound.addEventListener('change', () => sfx.play('click'));
+  byId('settings-close').addEventListener('click', () => settingsDialog.close());
+
+  byId('btn-new').addEventListener('click', () => {
+    ngError(undefined);
+    newGame.showModal();
+  });
+  byId('ng-cancel').addEventListener('click', () => newGame.close());
+  byId('ng-random').addEventListener('click', () => {
+    byId<HTMLInputElement>('ng-seed').value = randomSeed().toString();
+  });
+  byId('new-game-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const config = readConfig();
+    if (!config) return;
+    void startNew(config).then((ok) => {
+      if (ok) newGame.close();
+      else ngError('error.game.invalid_config');
+    });
+  });
+  const tutorialDialog = byId<HTMLDialogElement>('tutorial-dialog');
+  function startTutorial(scenario: Scenario): void {
+    tutorialDialog.close();
+    void startNew(scenario.config).then((ok) => {
+      if (!ok) return;
+      tutorial = new TutorialRunner(scenario, {
+        onStep: (step, index, total) => {
+          tutorialStep = { step, index, total };
+          renderTutorial();
+        },
+      });
+      renderTutorial();
+    });
+  }
+  byId('btn-tutorial').addEventListener('click', () => {
+    byId('tutorial-list').replaceChildren(
+      ...SCENARIOS.map((sc) =>
+        h(
+          'button',
+          { type: 'button', class: 'build-btn', onclick: () => startTutorial(sc) },
+          tr.t(`tutorial.${sc.id as 'basics'}.title`),
+        ),
+      ),
+    );
+    tutorialDialog.showModal();
+  });
+  byId('tutorial-cancel').addEventListener('click', () => tutorialDialog.close());
+  byId('btn-continue').addEventListener('click', () => {
+    void (async () => {
+      try {
+        const text = await getSave(AUTOSAVE_SLOT);
+        if (text === undefined) screen.showBanner('save.none');
+        else await loadFromText(text);
+      } catch {
+        screen.showBanner('error.storage');
+      }
+    })();
+  });
+  byId('btn-save').addEventListener('click', () => {
+    void (async () => {
+      try {
+        await putSave(AUTOSAVE_SLOT, await currentSave());
+        screen.showBanner('save.saved', 'ok');
+      } catch {
+        screen.showBanner('error.storage');
+      }
+    })();
+  });
+  byId('btn-export').addEventListener('click', () => {
+    void (async () => {
+      try {
+        const text = await currentSave();
+        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        const a = h('a', {
+          href: url,
+          download: `ad2028-turn-${screen.currentView?.turn ?? 0}.json`,
+        });
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        screen.showEngineError(e);
+      }
+    })();
+  });
+  byId('btn-import').addEventListener('click', () => byId<HTMLInputElement>('import-file').click());
+  byId<HTMLInputElement>('import-file').addEventListener('change', (e) => {
+    const file = (e.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    void file.text().then((text) => loadFromText(text));
+    (e.target as HTMLInputElement).value = '';
+  });
   langSelect.addEventListener('change', () => {
     if (!isLocale(langSelect.value)) return;
-    tr = createTranslator(langSelect.value);
+    tr = createTranslator(langSelect.value, { pseudo });
     storeLocale(tr.locale);
-    applyTranslations();
-    showError(undefined);
-  });
-  el('controls').addEventListener('submit', (e) => {
-    e.preventDefault();
-    generate();
-  });
-  el('random').addEventListener('click', () => {
-    seedInput.value = randomSeed().toString();
-    generate();
+    applyTranslations(); // never touches game state
   });
 
   applyTranslations();
+
+  // Online first: an invite link, or a host returning to its room.
+  if (online.joinFromHash()) return;
+  if (await online.resume()) return;
+
+  // Resume the autosave if there is one, otherwise start a default game right away.
+  let resumed = false;
   try {
-    await loadCore();
-  } catch (e) {
-    console.error(e);
-    showError('error.core_load');
-    return;
+    const text = await getSave(AUTOSAVE_SLOT);
+    if (text !== undefined) {
+      resumed = await begin((t) => LocalSession.load(t, text));
+    }
+  } catch {
+    resumed = false;
   }
-  generate();
+  if (!resumed) {
+    const seed = parseSeed(initial.seed) ?? 2028n;
+    await startNew({
+      seed: seed.toString(),
+      radius: initial.radius,
+      players: initial.opponents + 1,
+      seats: ['human', ...Array.from({ length: initial.opponents }, () => DEFAULTS.difficulty)],
+    });
+  }
 }
 
 void main();

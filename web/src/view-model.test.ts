@@ -1,0 +1,129 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { indexOf } from './core';
+import type { Order } from './protocol';
+import { LocalSession, loopbackTransport } from './session';
+import {
+  mapFromTiles,
+  marsMapFromView,
+  budgetAfter,
+  goalStatuses,
+  launchCapacity,
+  mapFromView,
+  nodeUsage,
+  orderCost,
+  overlayFromView,
+  zeroStock,
+} from './view-model';
+
+const wasm = readFileSync(new URL('./wasm/ad2028_wasm_bg.wasm', import.meta.url));
+
+async function session(superpowers?: ('usa' | 'india' | null)[]) {
+  return LocalSession.create(loopbackTransport(wasm), {
+    seed: '2028',
+    radius: 24,
+    players: 3,
+    seats: ['human', 'normal', 'normal'],
+    ...(superpowers ? { superpowers } : {}),
+  });
+}
+
+describe('view model', () => {
+  it('builds MapData with fog: unknown hexes are not known', async () => {
+    const s = await session();
+    const v = await s.view();
+    const map = mapFromView(v);
+    expect(map.tiles.length).toBe(3 * 24 * 25 + 1);
+    const known = map.tiles.filter((t) => t.known).length;
+    expect(known).toBeGreaterThan(0);
+    expect(known).toBeLessThan(map.tiles.length);
+    for (const [i, t] of map.tiles.entries()) expect(indexOf(24, t.q, t.r)).toBe(i);
+    const base = v.structures.find((x) => x.kind === 'base');
+    expect(map.tiles[indexOf(24, base?.q ?? 0, base?.r ?? 0)]?.known).toBe(true);
+  });
+
+  it('prices orders with the superpower perks, like the core', async () => {
+    const s = await session(['india', 'usa', null]);
+    const [v, rules] = [await s.view(), await s.rules()];
+    const solar: Order = { type: 'build', kind: 'solar_array', q: 0, r: 0 };
+    expect(orderCost(v, rules, solar).minerals).toBe(39); // 40 x 0.975
+    const left = budgetAfter(v, rules, [solar, solar]);
+    expect(left.minerals).toBe(v.own.stock.minerals - 78);
+    expect(orderCost(v, rules, { type: 'demolish', q: 0, r: 0 })).toEqual(zeroStock());
+  });
+
+  it('the price shown matches what the core charges', async () => {
+    const s = await session(['india', 'usa', null]);
+    const [v, rules] = [await s.view(), await s.rules()];
+    const [q, r] = (await s.validSites('solar_array'))[0] ?? [0, 0];
+    const order: Order = { type: 'build', kind: 'solar_array', q, r };
+    const predicted = budgetAfter(v, rules, [order]);
+    await s.endTurn([order]);
+    const after = await s.view();
+    // One turn of base income and upkeep on top of the build price.
+    expect(after.own.stock.minerals).toBe(predicted.minerals + 4);
+  });
+
+  it('reports goal progress and capacity from the view', async () => {
+    const s = await session();
+    const [v, rules] = [await s.view(), await s.rules()];
+    const goals = goalStatuses(v, rules);
+    expect(goals.map((g) => g.key)).toEqual([
+      'closed_loop',
+      'mass_driver',
+      'solar_shield',
+      'cislunar_shipyard',
+    ]);
+    expect(goals.every((g) => g.doneTurn === null && g.current === 0)).toBe(true);
+    expect(launchCapacity(v)).toBe(0);
+    expect(nodeUsage(v, 'l1')).toEqual({ used: 0, own: 0 });
+  });
+
+  it('draws drafted builds as ghosts and maps highlights to tile indices', async () => {
+    const s = await session();
+    const v = await s.view();
+    const map = mapFromView(v);
+    const sites = await s.validSites('habitat');
+    const first = sites[0] ?? [0, 0];
+    const overlay = overlayFromView(v, map, {
+      orders: [{ type: 'build', kind: 'habitat', q: first[0], r: first[1] }],
+      selected: { q: first[0], r: first[1] },
+      highlights: sites,
+    });
+    expect(overlay.structures.filter((x) => x.ghost)).toHaveLength(1);
+    expect(overlay.highlights.size).toBe(sites.length);
+    expect(overlay.visible.length).toBe(map.tiles.length);
+    expect(overlay.visible.some(Boolean)).toBe(true);
+  });
+
+  it('builds the Mars layer map from its tiles and only when the view has one', async () => {
+    const s = await session();
+    const v = await s.view();
+    expect(v.mars).toBeNull();
+    expect(marsMapFromView(v)).toBeUndefined();
+    const radius = 3;
+    const n = 3 * radius * (radius + 1) + 1;
+    const flat = Array.from({ length: n }, (_, i) => [
+      i % 5,
+      1,
+      i === 4 ? 2 : 0,
+      i === 4 ? 9 : 0,
+      i,
+    ]).flat();
+    const map = mapFromTiles(radius, flat);
+    expect(map.tiles).toHaveLength(n);
+    expect(map.tiles.every((t) => t.known)).toBe(true);
+    expect(map.tiles[4]?.deposit).toEqual({ kind: 1, amount: 9 });
+    const withMars = {
+      ...v,
+      mars: {
+        layer: 'mars' as const,
+        radius,
+        tiles: flat,
+        colonies: [{ owner: 0, q: 0, r: 0 }],
+        structures: [],
+      },
+    };
+    expect(marsMapFromView(withMars)?.radius).toBe(3);
+  });
+});

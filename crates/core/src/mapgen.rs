@@ -332,7 +332,13 @@ fn deposit_is(kind: DepositKind) -> impl Fn(&Tile) -> bool {
     move |t| t.deposit.is_some_and(|d| d.kind == kind)
 }
 
-/// A start must be buildable, not in shadow, and have every key resource nearby.
+fn buildable_deposit_is(kind: DepositKind) -> impl Fn(&Tile) -> bool {
+    move |t| t.terrain.is_buildable() && t.deposit.is_some_and(|d| d.kind == kind)
+}
+
+/// A start must be buildable, not in shadow, and have every key resource nearby. Helium-3, minerals
+/// and eternal light only count on hexes where something can actually be built (crater rims and
+/// peaks cannot hold structures). Water ice lies on crater floors, where ice miners may be placed.
 fn is_fair_start(map: &LunarMap, c: HexCoord) -> bool {
     let Some(tile) = map.get(c) else { return false };
     tile.terrain.is_buildable()
@@ -347,16 +353,16 @@ fn is_fair_start(map: &LunarMap, c: HexCoord) -> bool {
             map,
             c,
             k::START_HE3_RADIUS,
-            deposit_is(DepositKind::Helium3),
+            buildable_deposit_is(DepositKind::Helium3),
         ) > 0
         && count_within(
             map,
             c,
             k::START_MINERALS_RADIUS,
-            deposit_is(DepositKind::Minerals),
+            buildable_deposit_is(DepositKind::Minerals),
         ) > 0
         && count_within(map, c, k::START_LIGHT_RADIUS, |t| {
-            t.light == Light::EternalLight
+            t.terrain.is_buildable() && t.light == Light::EternalLight
         }) > 0
 }
 

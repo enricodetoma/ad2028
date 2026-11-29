@@ -40,6 +40,20 @@ impl ResourceKind {
         ResourceKind::Helium3,
     ];
 
+    /// Stable snake_case key; locale keys are `resource.<key>`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            ResourceKind::Oxygen => "oxygen",
+            ResourceKind::Water => "water",
+            ResourceKind::Food => "food",
+            ResourceKind::Energy => "energy",
+            ResourceKind::Credits => "credits",
+            ResourceKind::Minerals => "minerals",
+            ResourceKind::Propellant => "propellant",
+            ResourceKind::Helium3 => "helium3",
+        }
+    }
+
     /// Stable numeric code.
     pub const fn code(self) -> u8 {
         self as u8
@@ -99,6 +113,29 @@ impl Stock {
             *o = a.saturating_mul(k);
         }
         Stock(out)
+    }
+
+    /// Component-wise halving (truncates toward zero), used for demolition refunds.
+    pub fn half(&self) -> Stock {
+        let mut out = self.0;
+        for v in &mut out {
+            *v /= 2;
+        }
+        Stock(out)
+    }
+
+    /// Component-wise multiplication by `permille / 1000`, truncating toward zero; saturating.
+    pub fn scaled_permille(&self, permille: i64) -> Stock {
+        let mut out = self.0;
+        for v in &mut out {
+            *v = crate::fixed::mul_div(*v, permille, 1000).unwrap_or(i64::MAX);
+        }
+        Stock(out)
+    }
+
+    /// Component-wise addition clamped to `[i64::MIN, i64::MAX]` (no cap).
+    pub fn saturating_add(&self, other: &Stock) -> Stock {
+        self.saturating_add_capped(other, i64::MAX)
     }
 
     /// Iterates `(kind, amount)` in code order.

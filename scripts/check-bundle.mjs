@@ -1,0 +1,45 @@
+#!/usr/bin/env node
+// Fails if the production bundle exceeds its size budget (gzip). The lazily loaded Three.js chunk is
+// budgeted separately: the surface view must never pay for it. Run after `npm run build` in web/.
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+const dist = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'dist');
+const assets = join(dist, 'assets');
+
+const BUDGETS = {
+  // Everything a first visit downloads before the game is playable (HTML, CSS, JS, worker, WASM).
+  initialGzipKiB: 260,
+  // The WebAssembly engine alone.
+  wasmGzipKiB: 220,
+  // The lazily loaded Three.js orbit view.
+  orbitGzipKiB: 160,
+  // Any single initial JS chunk.
+  jsChunkGzipKiB: 60,
+};
+
+const gz = (file) => gzipSync(readFileSync(file)).length / 1024;
+const files = readdirSync(assets).filter((f) => !f.endsWith('.map'));
+const sizes = Object.fromEntries(files.map((f) => [f, gz(join(assets, f))]));
+const isOrbit = (f) => f.startsWith('orbit-view');
+const initial = files.filter((f) => !isOrbit(f));
+const initialTotal = initial.reduce((n, f) => n + (sizes[f] ?? 0), 0) + gz(join(dist, 'index.html'));
+const wasm = files.filter((f) => f.endsWith('.wasm')).reduce((n, f) => n + (sizes[f] ?? 0), 0);
+const orbit = files.filter(isOrbit).reduce((n, f) => n + (sizes[f] ?? 0), 0);
+const biggestJs = Math.max(0, ...initial.filter((f) => f.endsWith('.js')).map((f) => sizes[f] ?? 0));
+
+const rows = [
+  ['initial download', initialTotal, BUDGETS.initialGzipKiB],
+  ['wasm engine', wasm, BUDGETS.wasmGzipKiB],
+  ['orbit view (lazy)', orbit, BUDGETS.orbitGzipKiB],
+  ['largest initial js chunk', biggestJs, BUDGETS.jsChunkGzipKiB],
+];
+let failed = false;
+for (const [name, size, budget] of rows) {
+  const ok = size <= budget;
+  failed ||= !ok;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}: ${size.toFixed(1)} KiB gzip (budget ${budget})`);
+}
+process.exit(failed ? 1 : 0);

@@ -7,7 +7,8 @@
  */
 import { DepositKind, Light, Terrain, indexOf, type MapData, type Tile } from './core';
 import { HEX_CORNERS, discBounds, hexToWorld, worldToHex } from './hexmath';
-import type { MapRenderer, Scene, ViewState } from './renderer';
+import { shapeOf } from './building-shapes';
+import type { MapRenderer, Scene, StructureMark, ViewState } from './renderer';
 
 const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.Plain]: [132, 134, 142],
@@ -30,6 +31,7 @@ export const PLAYER_COLORS = [
 ] as const;
 
 const BACKGROUND = '#07090f';
+const UNKNOWN_FILL = '#0d1019';
 const MIN_SCALE_FOR_DETAIL = 9;
 
 function shade([r, g, b]: [number, number, number], elevation: number): string {
@@ -98,9 +100,11 @@ export class CanvasMapRenderer implements MapRenderer {
   draw(scene: Scene): void {
     const ctx = this.ctx;
     if (!ctx) return;
-    const { map, hover } = scene;
+    const { map, hover, overlay } = scene;
     if (this.cachedMap !== map) {
-      this.fills = map.tiles.map((t) => shade(TERRAIN_FILL[t.terrain], t.elevation));
+      this.fills = map.tiles.map((t) =>
+        t.known ? shade(TERRAIN_FILL[t.terrain], t.elevation) : UNKNOWN_FILL,
+      );
       this.cachedMap = map;
     }
     const { scale } = this.view;
@@ -121,6 +125,7 @@ export class CanvasMapRenderer implements MapRenderer {
       this.hexPath(ctx, sx, sy, scale - inset);
       ctx.fillStyle = this.fills[i] ?? '#888';
       ctx.fill();
+      if (!tile.known) continue;
       if (tile.light === Light.PermanentShadow) this.hatch(ctx, sx, sy, scale - inset, detail);
       if (tile.light === Light.EternalLight) {
         this.hexPath(ctx, sx, sy, (scale - inset) * 0.72);
@@ -129,9 +134,46 @@ export class CanvasMapRenderer implements MapRenderer {
         ctx.stroke();
       }
       if (tile.deposit) this.deposit(ctx, sx, sy, scale, tile.deposit.kind);
+      if (overlay && overlay.visible[i] === false) {
+        // Explored but out of sight: veiled, so it reads as "remembered" without relying on colour only
+        // (structures of others are not drawn there at all).
+        this.hexPath(ctx, sx, sy, scale - inset);
+        ctx.fillStyle = 'rgba(7,9,15,0.5)';
+        ctx.fill();
+      }
+      if (overlay?.highlights.has(i)) this.highlight(ctx, sx, sy, scale);
     }
 
-    for (const s of map.starts) {
+    if (overlay) {
+      for (const m of overlay.structures) {
+        const w = hexToWorld(m.q, m.r);
+        const [sx, sy] = this.toScreen(w.x, w.y);
+        if (sx < -margin || sy < -margin || sx > this.width + margin || sy > this.height + margin) {
+          continue;
+        }
+        this.structure(ctx, sx, sy, scale, m);
+      }
+      for (const ping of overlay.pings ?? []) {
+        const w = hexToWorld(ping.q, ping.r);
+        const [sx, sy] = this.toScreen(w.x, w.y);
+        ctx.strokeStyle = PLAYER_COLORS[ping.owner % PLAYER_COLORS.length] ?? '#fff';
+        ctx.lineWidth = Math.max(2, scale * 0.12);
+        for (const k of [1, 1.7, 2.4]) {
+          this.hexPath(ctx, sx, sy, scale * k);
+          ctx.stroke();
+        }
+      }
+      if (overlay.selected) {
+        const w = hexToWorld(overlay.selected.q, overlay.selected.r);
+        const [sx, sy] = this.toScreen(w.x, w.y);
+        this.hexPath(ctx, sx, sy, scale);
+        ctx.strokeStyle = '#ffe066';
+        ctx.lineWidth = Math.max(2.5, scale * 0.16);
+        ctx.stroke();
+      }
+    }
+
+    for (const s of overlay ? [] : map.starts) {
       const w = hexToWorld(s.q, s.r);
       const [sx, sy] = this.toScreen(w.x, w.y);
       this.startMarker(ctx, sx, sy, scale, s.player);
@@ -220,6 +262,61 @@ export class CanvasMapRenderer implements MapRenderer {
     ctx.strokeStyle = '#0b0e16';
     ctx.lineWidth = Math.max(1, scale * 0.06);
     ctx.stroke();
+  }
+
+  /** Dashed ring plus a faint fill: a hex where the selected building may go. */
+  private highlight(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
+    this.hexPath(ctx, x, y, scale * 0.86);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    ctx.fill();
+    ctx.setLineDash([Math.max(2, scale * 0.25), Math.max(2, scale * 0.2)]);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1.5, scale * 0.1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  /** A structure: its own silhouette in the owner's colour; dashed when unfinished or only drafted. */
+  private structure(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    scale: number,
+    m: StructureMark,
+  ): void {
+    const color = PLAYER_COLORS[m.owner % PLAYER_COLORS.length] ?? '#fff';
+    const poly = shapeOf(m.kind);
+    const size = scale * (m.kind === 'base' ? 0.66 : 0.58);
+    ctx.save();
+    ctx.beginPath();
+    if (poly) {
+      poly.forEach(([px, py], i) => {
+        if (i === 0) ctx.moveTo(x + px * size, y + py * size);
+        else ctx.lineTo(x + px * size, y + py * size);
+      });
+      ctx.closePath();
+    } else {
+      ctx.arc(x, y, size, 0, Math.PI * 2);
+    }
+    ctx.globalAlpha = m.building && !m.ghost ? 0.55 : 1;
+    if (!m.ghost) {
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = m.ghost ? color : '#0b0e16';
+    ctx.lineWidth = Math.max(1.5, scale * 0.12);
+    if (m.building || m.ghost)
+      ctx.setLineDash([Math.max(2, scale * 0.2), Math.max(2, scale * 0.16)]);
+    ctx.stroke();
+    ctx.restore();
+    if (m.kind === 'base' && scale >= 7) {
+      ctx.fillStyle = '#0b0e16';
+      ctx.font = `700 ${Math.round(size * 1.1)}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(m.owner + 1), x, y + size * 0.06);
+    }
   }
 
   private startMarker(

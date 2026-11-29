@@ -1,0 +1,18 @@
+[package]
+name = "ad2028-ai"
+description = "Goal-driven AI for A.D. 2028 that plays from a PlayerView only"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "ad2028_ai"
+
+[dependencies]
+ad2028-core = { path = "../core" }
+
+[lints]
+workspace = true

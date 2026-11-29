@@ -1,0 +1,212 @@
+/**
+ * Three.js orbital view (Stage 2 step 2.14). Loaded with a dynamic `import()` only when the player
+ * opens it, so the surface view never pays for Three.js. It is a schematic (not to scale) of the
+ * Sun–Earth system: Earth, the Moon, the lunar orbit and L1–L5 with the satellites on station.
+ * Labels and the accessible slot list are DOM; the canvas is decorative.
+ */
+import {
+  AmbientLight,
+  BufferGeometry,
+  Color,
+  ConeGeometry,
+  DirectionalLight,
+  Group,
+  Line,
+  LineBasicMaterial,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  OctahedronGeometry,
+  PerspectiveCamera,
+  Scene,
+  SphereGeometry,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { PLAYER_COLORS } from './canvas-renderer';
+import type { NodeKey, PlayerViewMsg } from './protocol';
+
+export interface OrbitView {
+  /** Updates the scene for a new turn. */
+  update(view: PlayerViewMsg): void;
+  /** Screen positions (CSS pixels inside the container) of each node, for DOM labels. */
+  dispose(): void;
+}
+
+/** Schematic positions (units are arbitrary). The Sun lies towards -x. */
+export const NODE_POSITIONS: Record<NodeKey, [number, number, number]> = {
+  lunar_orbit: [0.55, 0, 3.4],
+  l1: [-3, 0, 0],
+  l2: [3, 0, 0],
+  l3: [0, 0, -7],
+  l4: [-3.5, 0, -6.06],
+  l5: [-3.5, 0, 6.06],
+};
+
+export function webglAvailable(): boolean {
+  try {
+    const canvas = document.createElement('canvas');
+    return !!(canvas.getContext('webgl2') ?? canvas.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
+
+export function createOrbitView(
+  container: HTMLElement,
+  initial: PlayerViewMsg,
+  label: (node: NodeKey) => string,
+): OrbitView {
+  const renderer = new WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  container.appendChild(renderer.domElement);
+  renderer.domElement.setAttribute('aria-hidden', 'true');
+
+  const scene = new Scene();
+  const camera = new PerspectiveCamera(45, 1, 0.1, 100);
+  camera.position.set(0, 9, 12);
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.maxDistance = 30;
+  controls.minDistance = 4;
+
+  scene.add(new AmbientLight(0x8899bb, 0.7));
+  const sun = new DirectionalLight(0xfff4d6, 2.2);
+  sun.position.set(-10, 2, 0);
+  scene.add(sun);
+
+  const earth = new Mesh(
+    new SphereGeometry(0.9, 32, 24),
+    new MeshStandardMaterial({ color: 0x2f6fb5, roughness: 0.8 }),
+  );
+  scene.add(earth);
+  const moonPivot = new Group();
+  const moon = new Mesh(
+    new SphereGeometry(0.28, 24, 16),
+    new MeshStandardMaterial({ color: 0xbbb8b0, roughness: 1 }),
+  );
+  moon.position.set(0, 0, 3.4);
+  moonPivot.add(moon);
+  scene.add(moonPivot);
+
+  // Moon orbit ring and the Sun–Earth axis.
+  const ring = new BufferGeometry().setFromPoints(
+    Array.from({ length: 65 }, (_, i) => {
+      const a = (i / 64) * Math.PI * 2;
+      return new Vector3(Math.sin(a) * 3.4, 0, Math.cos(a) * 3.4);
+    }),
+  );
+  scene.add(new Line(ring, new LineBasicMaterial({ color: 0x445066 })));
+  scene.add(
+    new Line(
+      new BufferGeometry().setFromPoints([new Vector3(-8, 0, 0), new Vector3(8, 0, 0)]),
+      new LineBasicMaterial({ color: 0x2b3345 }),
+    ),
+  );
+
+  // Node markers.
+  const nodeGroup = new Group();
+  for (const [key, p] of Object.entries(NODE_POSITIONS)) {
+    const marker = new Mesh(
+      new SphereGeometry(0.1, 12, 8),
+      new MeshBasicMaterial({ color: key === 'l1' ? 0xffe066 : 0x9aa3ba }),
+    );
+    marker.position.set(...p);
+    nodeGroup.add(marker);
+  }
+  scene.add(nodeGroup);
+
+  // Shade cone from L1 towards Earth: wider when the anomaly is high (a hint, the numbers are in the HUD).
+  const cone = new Mesh(
+    new ConeGeometry(0.5, 2.1, 24, 1, true),
+    new MeshBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.18, wireframe: true }),
+  );
+  cone.rotation.z = Math.PI / 2;
+  cone.position.set(-1.9, 0, 0);
+  scene.add(cone);
+
+  const satellites = new Group();
+  scene.add(satellites);
+
+  function update(view: PlayerViewMsg): void {
+    satellites.clear();
+    const perNode = new Map<string, number>();
+    for (const s of view.satellites) {
+      const i = perNode.get(s.node) ?? 0;
+      perNode.set(s.node, i + 1);
+      const base = NODE_POSITIONS[s.node];
+      const angle = i * 0.9;
+      const radius = 0.22 + Math.floor(i / 7) * 0.12;
+      const mesh = new Mesh(
+        new OctahedronGeometry(s.kind === 'shipyard_module' ? 0.11 : 0.08),
+        new MeshBasicMaterial({
+          color: new Color(PLAYER_COLORS[s.owner % PLAYER_COLORS.length] ?? '#ffffff'),
+          wireframe: s.arrival_turn > view.turn,
+        }),
+      );
+      mesh.position.set(
+        base[0] + Math.cos(angle) * radius,
+        0.05 * (i % 3),
+        base[2] + Math.sin(angle) * radius,
+      );
+      satellites.add(mesh);
+    }
+    const level = Math.min(3, view.climate.level);
+    cone.material.opacity = 0.12 + level * 0.08;
+  }
+
+  function resize(): void {
+    const rect = container.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    renderer.setSize(w, h, false);
+    renderer.domElement.style.width = `${w}px`;
+    renderer.domElement.style.height = `${h}px`;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  const observer = new ResizeObserver(resize);
+  observer.observe(container);
+  resize();
+
+  // DOM labels positioned over the canvas.
+  const labels = new Map<NodeKey, HTMLElement>();
+  for (const key of Object.keys(NODE_POSITIONS) as NodeKey[]) {
+    const el = document.createElement('span');
+    el.className = 'orbit-label';
+    el.textContent = label(key);
+    container.appendChild(el);
+    labels.set(key, el);
+  }
+
+  let frame = 0;
+  const tmp = new Vector3();
+  const loop = (t: number): void => {
+    frame = requestAnimationFrame(loop);
+    moonPivot.rotation.y = t * 0.00005;
+    controls.update();
+    renderer.render(scene, camera);
+    const rect = container.getBoundingClientRect();
+    for (const [key, el] of labels) {
+      tmp.set(...NODE_POSITIONS[key]).project(camera);
+      el.style.left = `${((tmp.x + 1) / 2) * rect.width}px`;
+      el.style.top = `${((1 - tmp.y) / 2) * rect.height - 14}px`;
+      el.style.display = tmp.z < 1 ? 'block' : 'none';
+    }
+  };
+  update(initial);
+  frame = requestAnimationFrame(loop);
+
+  return {
+    update,
+    dispose(): void {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      controls.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+      for (const el of labels.values()) el.remove();
+    },
+  };
+}

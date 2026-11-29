@@ -1,0 +1,11 @@
+{
+  "id": "lifesupport",
+  "config": { "seed": "2028", "radius": 24, "players": 2, "seats": ["human", "easy"], "superpowers": ["usa", null] },
+  "steps": [
+    { "id": "solar", "text": "tutorial.lifesupport.solar", "highlight": "#panel-build", "until": { "type": "building_count", "kind": "solar_array", "count": 1 } },
+    { "id": "ice", "text": "tutorial.lifesupport.ice", "highlight": "#panel-hex", "until": { "type": "building_count", "kind": "ice_miner", "count": 2 } },
+    { "id": "air", "text": "tutorial.lifesupport.air", "highlight": "#panel-colony", "until": { "type": "building_count", "kind": "electrolyzer", "count": 1 } },
+    { "id": "food", "text": "tutorial.lifesupport.food", "highlight": "#panel-colony", "until": { "type": "building_count", "kind": "greenhouse", "count": 1 } },
+    { "id": "balance", "text": "tutorial.lifesupport.balance", "highlight": "#panel-colony", "until": { "type": "life_support_positive" } }
+  ]
+}

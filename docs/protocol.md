@@ -1,0 +1,42 @@
+# Wire protocol (Stage 3 step 3.1)
+
+Two layers, both JSON tagged by `type` (snake_case). Errors are keyed codes (`relay.*`, `game.*`, `protocol.*`), never text.
+
+## 1. Relay envelope (`server/src/protocol.ts`, `RELAY_PROTOCOL_VERSION = 1`)
+
+The only thing the relay reads. It never parses `payload`.
+
+HTTP: `POST /api/rooms {seats}` → `201 {room, host_token}` (origin allow-list, per-IP rate limit);
+`GET|PUT /api/rooms/CODE/save` (header `x-host-token`, opaque encrypted blob ≤ 100 KiB);
+`GET /api/rooms/CODE/ws` upgrades to a WebSocket (browser `Origin` must be allowed).
+
+| Direction      | Message                                                                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| client → relay | `hello {protocol_version, role: "host", host_token}` or `hello {protocol_version, role: "guest", seat_token?, name?}`                     |
+|                | `configure {seats: ("open"\|"ai")[]}` (host, lobby only; choosing `ai` for a claimed seat kicks the guest)                                |
+|                | `start` (host; unclaimed seats become AI; new guests are refused afterwards, returning ones are not)                                      |
+|                | `forward {to: "host" \| seat, payload}` (guests reach only the host)                                                                      |
+|                | `ping`                                                                                                                                    |
+| relay → client | `welcome {room, role, seat, seat_token?, seats, status}`, `presence {seats, status}`, `forwarded {from, payload}`, `error {code}`, `pong` |
+
+Tokens are 128-bit random hex; the relay stores only SHA-256 hashes. Frame caps: guests 64 KiB, host 1 MiB. Rate limits: guests 30 msg/s
+(burst 60), host 300 msg/s (burst 600). A room without its host for 7 days is deleted.
+
+## 2. Game messages (`web/src/net-protocol.ts`, `PROTOCOL_VERSION = 1`)
+
+Carried as the `payload` string. Guests never run the core; they receive only their own filtered `PlayerView` and the events of that seat.
+
+| Direction    | Message                                                                                                                                                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| host → guest | `game_start {seat, rules, view, deadline}`, `view_snapshot {seat, rules, view, deadline, submitted}`, `turn_resolved {resolved, turn, events, view, deadline}`, `order_ack`, `sites {kind, sites}`, `status {turn, waiting, deadline}`, `error {code}` |
+| guest → host | `submit_orders {turn, orders}`, `query_sites {kind}`, `request_view`                                                                                                                                                                                   |
+
+Rules of the game:
+
+- every message carries `protocol_version`; a mismatch is answered with `protocol.version_mismatch`;
+- the host validates every order through the core; stale turns are refused (`game.stale_turn`); order errors never reveal hidden hexes;
+- a returning guest (same seat token) gets a fresh `view_snapshot`; previously sent orders are never replayed blindly;
+- an absent seat never blocks the turn; after 3 missed turns the AI takes it over and the player gets it back when they return;
+- the host's turn timer (off, 2/5/15 minutes, 24 h) resolves the turn with the orders received so far.
+
+The view and event JSON are produced by `crates/wasm/src/game.rs` and typed in `web/src/protocol.ts`.

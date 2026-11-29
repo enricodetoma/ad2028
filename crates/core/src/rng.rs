@@ -24,6 +24,12 @@ impl Pcg32 {
         rng
     }
 
+    /// Mixes the exact generator position into a state hash.
+    pub fn hash_into(&self, h: &mut crate::hash::Fnv1a64) {
+        h.write_u64(self.state);
+        h.write_u64(self.inc);
+    }
+
     /// Next uniformly distributed `u32`.
     pub fn next_u32(&mut self) -> u32 {
         let old = self.state;
@@ -50,6 +56,12 @@ impl Pcg32 {
                 return r % bound;
             }
         }
+    }
+
+    /// Uniform index in `0..len`, or `None` if `len` is zero or does not fit in `u32`.
+    pub fn pick_index(&mut self, len: usize) -> Option<usize> {
+        let bound = NonZeroU32::new(u32::try_from(len).ok()?)?;
+        Some(self.below(bound) as usize)
     }
 
     /// Uniform value in the inclusive range `lo..=hi`. If `hi < lo` the bounds are swapped.

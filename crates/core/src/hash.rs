@@ -42,6 +42,11 @@ impl Fnv1a64 {
         self.write(&v.to_le_bytes());
     }
 
+    /// Mixes an `i64` (little endian).
+    pub fn write_i64(&mut self, v: i64) {
+        self.write(&v.to_le_bytes());
+    }
+
     /// Mixes a `u64` (little endian).
     pub fn write_u64(&mut self, v: u64) {
         self.write(&v.to_le_bytes());

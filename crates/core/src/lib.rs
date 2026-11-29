@@ -16,14 +16,27 @@
     )
 )]
 
+pub mod data;
 pub mod fixed;
 pub mod hash;
 pub mod hex;
 pub mod ids;
+pub mod map;
+pub mod mapgen;
+pub mod orders;
+pub mod resources;
 pub mod rng;
+pub mod state;
+pub mod turn;
 
 pub use fixed::Permille;
 pub use hash::Fnv1a64;
 pub use hex::{HexCoord, HexDir};
 pub use ids::{PlayerId, TeamId};
+pub use map::{Crater, Deposit, DepositKind, Light, LunarMap, StartSite, Terrain, Tile};
+pub use mapgen::{generate, MapGenError, MapParams};
+pub use orders::{Order, OrderPhase, RejectReason, Submission};
+pub use resources::{ResourceKind, Stock};
 pub use rng::Pcg32;
+pub use state::{GameSetup, GameState, PlayerState, SetupError, Structure, StructureKind};
+pub use turn::{resolve_turn, Event, TurnError, TurnReport};

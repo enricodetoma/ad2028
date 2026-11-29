@@ -1,1 +1,39 @@
-# ad2028
+# A.D. 2028
+
+An open source, browser-based, turn-based **4X strategy game about the conquest of space**, with
+**simultaneous turn resolution**, online multiplayer and single player vs AI. English and Italian from day one.
+
+Each player leads a superpower. Starting in **2028**, you build an autonomous **Moon base** and launch satellites to the
+Sun–Earth **Lagrange point L1** to shade the Earth and fight climate change, while rivals compete for the best lunar hexes
+and orbital slots. Complete four structural goals (closed-loop self-sufficiency, a Mass Driver, the L1 solar shield,
+a cislunar shipyard) to unlock the next phase: **colonizing Mars**.
+
+Inspired, in architecture, by [Legatum](https://playlegatum.com): a deterministic Rust core compiled to WebAssembly,
+a TypeScript client with a 2D renderer, and a thin Cloudflare relay.
+
+## Status
+
+**Pre-alpha — Stage 1 in progress.** Today the repository contains the deterministic Rust core
+(`crates/core`): seeded lunar map generator, resources, and a simultaneous-turn resolver, with tests and CI.
+There is no playable UI yet.
+
+## Build and test
+
+Requires a recent stable Rust toolchain.
+
+```bash
+scripts/check-no-float.sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+## Documentation
+
+- [`AGENTS.md`](AGENTS.md) — project guide: design, architecture, hard rules, conventions, roadmap, decisions log, and a
+  **session handoff** section (start here, whether you are a human or an AI agent).
+- [`docs/stage-2-plan.md`](docs/stage-2-plan.md) — concrete steps for Stage 2 (single-player Phase 1 loop vs AI).
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

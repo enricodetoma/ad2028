@@ -1,0 +1,34 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "ad2028-rl"
+version = "0.1.0"
+description = "CPU-only RL balance probe for A.D. 2028 Phase 1"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "torch>=2.3",
+    "gymnasium>=1.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "maturin>=1.7,<2.0",
+]
+
+[project.scripts]
+ad2028-rl-train = "ad2028_rl.train:main"
+ad2028-rl-eval = "ad2028_rl.eval:main"
+ad2028-rl-sweep = "ad2028_rl.sweep:main"
+
+[tool.maturin]
+manifest-path = "crates/ad2028-rl-env/Cargo.toml"
+features = ["python"]
+python-packages = ["ad2028_rl"]
+module-name = "ad2028_rl_env"

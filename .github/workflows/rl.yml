@@ -1,0 +1,50 @@
+name: RL Balance Probe (optional)
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly on Mondays at 04:00 UTC.
+    - cron: "0 4 * * 1"
+  pull_request:
+    paths:
+      - "rl/**"
+      - ".github/workflows/rl.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  rl-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rl/crates/ad2028-rl-env -> target
+      - name: Native Rust env tests (determinism, mask, RL.2 parity)
+        run: cargo test --manifest-path rl/crates/ad2028-rl-env/Cargo.toml --release
+      - name: Install Python dependencies (CPU torch)
+        working-directory: rl
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch
+          .venv/bin/pip install -e ".[dev]"
+      - name: Build PyO3 extension with maturin
+        working-directory: rl
+        run: .venv/bin/maturin develop --release
+      - name: Python integration tests
+        working-directory: rl
+        run: .venv/bin/pytest -q
+      - name: Smoke training run
+        working-directory: rl
+        run: .venv/bin/python -m ad2028_rl.train --config configs/smoke.yaml --report reports/ci_smoke.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rl-smoke-report
+          path: rl/reports/ci_smoke.json
+          retention-days: 7

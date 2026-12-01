@@ -7,3 +7,5 @@ node_modules/
 .env
 /tests/e2e/test-results/
 /tests/e2e/playwright-report/
+/rl/logs/
+/rl/reports/

@@ -228,6 +228,10 @@ impl TurnPlan {
                     return false;
                 }
                 let cost = buildings::cost(kind).scaled_permille(sp.build_cost_permille());
+                // `Stock::checked_sub` only fails on overflow: check affordability like the mask.
+                if !self.stock.covers(&cost) {
+                    return false;
+                }
                 let Some(left) = self.stock.checked_sub(&cost) else {
                     return false;
                 };
@@ -262,6 +266,10 @@ impl TurnPlan {
                 let Some((cost, use_md)) = self.next_launch_cost(view, kind) else {
                     return false;
                 };
+                // `Stock::checked_sub` only fails on overflow: check affordability like the mask.
+                if !self.stock.covers(&cost) {
+                    return false;
+                }
                 let Some(left) = self.stock.checked_sub(&cost) else {
                     return false;
                 };
@@ -285,6 +293,10 @@ impl TurnPlan {
                     return false;
                 }
                 let cost = rules::CARGO_COST.scaled_permille(sp.cargo_cost_permille());
+                // `Stock::checked_sub` only fails on overflow: check affordability like the mask.
+                if !self.stock.covers(&cost) {
+                    return false;
+                }
                 let Some(left) = self.stock.checked_sub(&cost) else {
                     return false;
                 };

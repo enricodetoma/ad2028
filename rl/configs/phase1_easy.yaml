@@ -28,7 +28,7 @@ ppo:
   update_epochs: 4
   conv_channels: 48
   scalar_hidden: 128
-  torch_threads: 2
+  torch_threads: 16
   shaping_decay_fraction: 0.4
   log_interval: 10
   checkpoint_dir: checkpoints

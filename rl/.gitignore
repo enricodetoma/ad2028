@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+checkpoints/
+crates/ad2028-rl-env/target/
+*.pt
+*.pyd
+*.so
+*.egg-info/
+build/
+dist/

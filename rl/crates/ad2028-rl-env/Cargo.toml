@@ -1,0 +1,26 @@
+[package]
+name = "ad2028-rl-env"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Fast Rust RL environment and VecEnv for A.D. 2028 Phase 1 balance probing"
+
+[lib]
+name = "ad2028_rl_env"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+python = ["dep:pyo3", "dep:numpy"]
+
+[dependencies]
+ad2028-core = { path = "../../../crates/core" }
+ad2028-ai = { path = "../../../crates/ai" }
+rayon = "1.10"
+pyo3 = { version = "0.23", features = ["extension-module"], optional = true }
+numpy = { version = "0.23", optional = true }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

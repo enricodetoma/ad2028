@@ -1,0 +1,35 @@
+# RL.3: PPO vs easy scripted AI (Phase 1, 2 players, default radius 24).
+env:
+  num_envs: 16
+  radius: 24
+  max_turns: 300
+  agent_superpower: usa
+  opponent_superpower: usa
+  opponent_difficulty: easy
+  reward_mode: absolute
+  r_done: 10.0
+  r_goal: 1.0
+  r_turn: -0.01
+  r_win: 5.0
+  shape_minerals: 0.05
+  shape_shade: 0.1
+  shape_streak: 0.05
+  seed_start: 1000
+  seed_range_len: 20000
+
+ppo:
+  seed: 42
+  total_timesteps: 2000000
+  num_steps: 128
+  learning_rate: 0.0003
+  gamma_turn: 0.995
+  gae_lambda: 0.95
+  num_minibatches: 4
+  update_epochs: 4
+  conv_channels: 48
+  scalar_hidden: 128
+  torch_threads: 2
+  shaping_decay_fraction: 0.4
+  log_interval: 10
+  checkpoint_dir: checkpoints
+  report_path: reports/phase1_easy.json

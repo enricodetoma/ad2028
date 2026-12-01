@@ -229,6 +229,7 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 /web/src/assets/mars-terrain.webp   ✅ [P2.12] Mars terrain texture atlas
 /web/src/assets/mars-globe.webp     ✅ [P2.13] Mars globe texture for the orbital view
 /server/                           ✅ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler), pure `RoomCore` + adapters + tests
+/rl/                               ✅ [RL] CPU-only RL balance probe (`crates/ad2028-rl-env` excluded from workspace, spatial-head masked PPO, eval & sweeps; optional `.github/workflows/rl.yml`)
 /tests/e2e/                        ✅ [2.13] Playwright specs against the production build
 /docs/
   stage-2-plan.md                  ✅ concrete Stage 2 steps, acceptance criteria, open questions
@@ -536,7 +537,7 @@ Record decisions here (or link an ADR). Add the date.
 | 2026-11-29 | Versioning and compatibility: ADR 0003. Open question 'contribution workflow after going public' (PRs from forks, maintainer pushes to `main`) is *proposed* in `CONTRIBUTING.md` and not yet an owner decision. |
 | 2026-11-29 | Tutorial: a first-class track with its own goals (`docs/tutorial-plan.md`). Lessons teach what, why and how; numbers come from the engine's rules, never typed into texts; a step is done when the game state says so; every lesson must be finishable by `lessons.test.ts`. Lessons that need a mid-game state wait for scenario starting kits (T.7, an ADR). |
 | 2026-11-29 | Mars Phase 2 decisions (ADRs 0004–0006, `docs/mars-plan.md` §5): hybrid economy (shared strategic `Stock` + isolated Mars life support with `SendMarsSupply`), `Reactor` as the lunar `Helium3` sink on Mars, `OrbitalNode::MarsOrbit` with `OrbitalMirror`/`MarsComms`, catch-up Mars launches unlocked alongside concrete Pioneer discounts/head start, 3 Mars goals deciding campaign victory (`VictoryMode::{FullCampaign, Phase1Only, MarsScenario}`), and `ScenarioKit` enabling standalone Mars matches and Mars tutorials. |
-| 2026-12-01 | RL balance probe *planned* (`docs/rl-plan.md`, nothing implemented): goal is balance testing, CPU only, Phase 1 with 2 players; Python under `rl/` with its own dependencies, Rust env crate outside the workspace, optional non-required CI job; `crates/core` is not touched. |
+| 2026-12-01 | RL balance probe *confirmed* (`docs/rl-plan.md`): goal is balance testing, CPU only, Phase 1 with 2 players; Python under `rl/` with its own dependencies and CleanRL-style spatial-head masked PPO, Rust `VecEnv` crate (`rl/crates/ad2028-rl-env`) excluded from the workspace, optional non-required CI job (`.github/workflows/rl.yml`); `crates/core` is not touched. |
 | _open_ | Stage 2 design questions (serialization, turn length, shade quota, goal-3 hold time, vision, climate randomness): see `docs/stage-2-plan.md` table. |
 | _open_ | Mars unlock under co-op: proposed rule is that a team unlocks Mars when **all** its members complete the 4 goals; the "first to complete" perk goes to that team. |
 | _open_ | Whether teammates share vision and unit control (Legatum's rules reference was not verified on this). |

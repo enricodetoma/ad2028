@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/ai", "crates/sim", "crates/wasm"]
+exclude = ["rl/crates/ad2028-rl-env"]
 
 [workspace.package]
 version = "0.0.1"

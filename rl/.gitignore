@@ -10,3 +10,4 @@ crates/ad2028-rl-env/target/
 *.egg-info/
 build/
 dist/
+logs/

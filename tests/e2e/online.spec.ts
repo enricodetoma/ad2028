@@ -75,6 +75,9 @@ test('a guest that reloads rejoins its seat and keeps playing', async ({ browser
   const guest = await newPlayer(browser);
   const link = await hostRoom(host);
   await joinRoom(guest, link, 'Grace');
+  // Start only once the host's lobby lists the guest as connected; otherwise the seat can start as an AI seat.
+  await expect(host.locator('#lobby-body')).toContainText('Grace');
+  await expect(host.locator('#lobby-body')).toContainText('connected');
   await host.getByRole('button', { name: 'Start game' }).click();
   await expect(guest.locator('#turn-label')).toHaveText('Turn 1', { timeout: 20_000 });
 

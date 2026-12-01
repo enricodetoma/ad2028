@@ -30,6 +30,8 @@ class EnvSpec:
     stop_on_opponent_finish: bool = False
     seed_start: int = 1000
     seed_range_len: int = 10000
+    # Scripted AI used as the behaviour-cloning demonstrator (`expert_actions`).
+    expert_difficulty: str = "hard"
 
 
 class Ad2028VecEnv:
@@ -55,6 +57,7 @@ class Ad2028VecEnv:
             stop_on_opponent_finish=spec.stop_on_opponent_finish,
             seed_start=spec.seed_start,
             seed_range_len=spec.seed_range_len,
+            expert_difficulty=spec.expert_difficulty,
         )
         self.num_envs: int = self._env.num_envs
         self.radius: int = self._env.radius
@@ -69,6 +72,10 @@ class Ad2028VecEnv:
 
     def set_shaping_weights(self, minerals: float, shade: float, streak: float) -> None:
         self._env.set_shaping_weights(minerals, shade, streak)
+
+    def expert_actions(self) -> np.ndarray:
+        """Scripted-demonstrator action per env for the current state, shape `(N,)` int64."""
+        return self._env.expert_actions()
 
     def reset(
         self, seeds: list[int] | None = None

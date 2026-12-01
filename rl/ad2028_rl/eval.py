@@ -217,6 +217,11 @@ def main() -> None:
     p.add_argument("--opp-sp", type=str, default="usa")
     p.add_argument("--out-json", type=str, default=None)
     p.add_argument("--out-md", type=str, default=None)
+    p.add_argument(
+        "--sample",
+        action="store_true",
+        help="Sample actions from the policy instead of argmax (BC-initialised policies need it)",
+    )
     args = p.parse_args()
 
     model: SpatialActorCritic | None = None
@@ -249,7 +254,7 @@ def main() -> None:
         model.eval()
 
     seeds = list(range(args.seed_start, args.seed_start + args.games))
-    agent_eps = evaluate_policy(model, spec, seeds, deterministic=True)
+    agent_eps = evaluate_policy(model, spec, seeds, deterministic=not args.sample)
     scripted_eps = _rust.eval_scripted_batch(
         seeds=seeds,
         radius=spec.radius,

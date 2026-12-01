@@ -91,7 +91,8 @@ mod py {
             shape_streak = 0.0,
             stop_on_opponent_finish = false,
             seed_start = 1000,
-            seed_range_len = 10000
+            seed_range_len = 10000,
+            expert_difficulty = "hard"
         ))]
         #[allow(clippy::too_many_arguments)]
         fn new(
@@ -112,6 +113,7 @@ mod py {
             stop_on_opponent_finish: bool,
             seed_start: u64,
             seed_range_len: u64,
+            expert_difficulty: &str,
         ) -> PyResult<Self> {
             let cfg = EnvConfig {
                 radius,
@@ -138,6 +140,13 @@ mod py {
                     shape_streak,
                 },
                 stop_on_opponent_finish,
+                expert_difficulty: OpponentDifficulty::parse(expert_difficulty).ok_or_else(
+                    || {
+                        PyValueError::new_err(format!(
+                            "unknown expert_difficulty: {expert_difficulty}"
+                        ))
+                    },
+                )?,
             };
             let inner = RustVecEnv::new(num_envs, cfg, seed_start, seed_range_len)
                 .map_err(|e| PyValueError::new_err(format!("env setup failed: {e:?}")))?;
@@ -187,6 +196,12 @@ mod py {
 
         fn set_shaping_weights(&mut self, minerals: f32, shade: f32, streak: f32) {
             self.inner.set_shaping_weights(minerals, shade, streak);
+        }
+
+        /// Scripted-demonstrator action per environment for the current state (`(N,)` int64).
+        fn expert_actions<'py>(&mut self, py: Python<'py>) -> Bound<'py, PyArray1<i64>> {
+            let acts = py.allow_threads(|| self.inner.expert_actions());
+            PyArray1::from_vec(py, acts.into_iter().map(|a| a as i64).collect())
         }
 
         /// Returns `(map_obs, scalar_obs, action_mask)` as contiguous NumPy arrays.
@@ -586,6 +601,61 @@ mod tests {
             assert_eq!(env_fin, sim_fin, "finish turn mismatch on seed {seed}");
             assert_eq!(env_h, sim_h, "state_hash mismatch on seed {seed}");
             assert!(env_fin.is_some(), "normal AI should finish Phase 1 on seed {seed}");
+        }
+    }
+
+    #[test]
+    fn expert_actions_are_legal_and_reproduce_scripted_finish() {
+        let (a, g) = (action_space_size(24), grid_size(24));
+        let mut map = vec![0.0f32; MAP_CHANNELS * g * g];
+        let mut scalar = vec![0.0f32; SCALAR_DIM];
+        let mut mask = vec![false; a];
+        for (seed, diff) in [(2028u64, OpponentDifficulty::Normal), (7001, OpponentDifficulty::Hard)] {
+            let cfg = EnvConfig {
+                expert_difficulty: diff,
+                opponent_difficulty: diff,
+                ..EnvConfig::default()
+            };
+            let mut env = SingleEnv::new(cfg, seed).expect("env");
+            while !env.is_done() {
+                env.write_obs_and_mask(&mut map, &mut scalar, &mut mask);
+                let act = env.expert_action();
+                assert!(mask[act], "expert action {act} must be legal (seed {seed})");
+                env.step(act);
+            }
+            assert_eq!(env.stats().validation_rejections, 0);
+            let (_, _, _, sim_fin, _) = run_scripted_parity(seed, 24, 300, diff).expect("parity");
+            assert_eq!(env.stats().agent_finished, sim_fin, "expert finish on seed {seed}");
+            assert!(sim_fin.is_some());
+        }
+    }
+
+    #[test]
+    fn expert_actions_stay_legal_after_off_expert_actions() {
+        let cfg = EnvConfig {
+            radius: 12,
+            ..EnvConfig::default()
+        };
+        let (a, g) = (action_space_size(12), grid_size(12));
+        let mut map = vec![0.0f32; MAP_CHANNELS * g * g];
+        let mut scalar = vec![0.0f32; SCALAR_DIM];
+        let mut mask = vec![false; a];
+        let mut rng = Pcg32::new(99, 1);
+        let mut env = SingleEnv::new(cfg, 4242).expect("env");
+        for _ in 0..3000 {
+            if env.is_done() {
+                env.reset(4243).expect("reset");
+            }
+            env.write_obs_and_mask(&mut map, &mut scalar, &mut mask);
+            let expert = env.expert_action();
+            assert!(mask[expert], "expert action {expert} must be legal");
+            let legal: Vec<usize> = (0..a).filter(|&i| mask[i]).collect();
+            let act = if rng.chance(1, 2) {
+                expert
+            } else {
+                legal[rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize]
+            };
+            env.step(act);
         }
     }
 

@@ -87,3 +87,25 @@ def test_ppo_smoke_run(tmp_path) -> None:
     summary = train_ppo(spec, cfg)
     assert summary["total_validation_rejections"] == 0
     assert (tmp_path / "smoke.json").exists()
+
+
+def test_expert_actions_are_legal_and_bc_runs() -> None:
+    from ad2028_rl.bc import BCConfig, train_bc
+
+    spec = EnvSpec(num_envs=2, radius=12, max_turns=30, expert_difficulty="hard")
+    vec = Ad2028VecEnv(spec)
+    _, _, mk = vec.reset([11, 12])
+    for _ in range(60):
+        acts = vec.expert_actions()
+        assert all(mk[i, acts[i]] for i in range(2))
+        _, _, mk, *_ = vec.step(acts, auto_reset=True)
+
+    summary = train_bc(
+        spec,
+        PPOConfig(conv_channels=8, scalar_hidden=16, torch_threads=1, checkpoint_dir="checkpoints"),
+        BCConfig(total_timesteps=128, num_steps=32, checkpoint_path="checkpoints/test_bc.pt"),
+    )
+    assert summary["total_validation_rejections"] == 0
+    state = torch.load(summary["checkpoint"], map_location="cpu", weights_only=True)
+    model = SpatialActorCritic(radius=12, conv_channels=8, scalar_hidden=16)
+    model.load_state_dict(state["model"])

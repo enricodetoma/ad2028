@@ -26,7 +26,8 @@ python -m venv .venv
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch
 .venv/bin/pip install -e ".[dev]"
-.venv/bin/maturin develop --release
+.venv/bin/maturin develop --release   # with the venv activated (or VIRTUAL_ENV set): maturin
+                                      # installs into CONDA_PREFIX/VIRTUAL_ENV, not the venv it runs from
 # Windows (PowerShell):
 # .venv\Scripts\pip install --upgrade pip
 # .venv\Scripts\pip install --index-url https://download.pytorch.org/whl/cpu torch
@@ -42,6 +43,14 @@ python -m venv .venv
 
 # Smoke training (~1–2 min on CPU)
 .venv/bin/python -m ad2028_rl.train --config configs/smoke.yaml
+
+# Behaviour-cloning warm start (recommended before PPO). Pure PPO from a random policy never
+# completes a Phase 1 goal in 300 turns (reward too sparse), so the policy first imitates the
+# scripted AI (DAgger-style, `env.expert_difficulty`), then PPO fine-tunes from that checkpoint.
+# Fast check on radius 12 (~6 min BC + PPO):
+.venv/bin/python -m ad2028_rl.bc --config configs/r12_bc.yaml
+.venv/bin/python -m ad2028_rl.train --config configs/r12_bc.yaml --init-checkpoint checkpoints/bc_r12.pt
+.venv/bin/python -m ad2028_rl.eval --checkpoint checkpoints/bc_r12.pt --radius 12 --opponent easy --games 50 --sample
 
 # Curriculum training (RL.3 -> RL.4)
 .venv/bin/python -m ad2028_rl.train --config configs/phase1_easy.yaml

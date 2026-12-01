@@ -102,6 +102,8 @@ pub struct EnvConfig {
     /// If true in `Relative` mode, stop as soon as either player finishes Phase 1;
     /// if false, continue until seat 0 finishes (useful for evaluation finish-turn stats).
     pub stop_on_opponent_finish: bool,
+    /// Scripted AI used as the demonstrator for [`SingleEnv::expert_action`] (behaviour cloning).
+    pub expert_difficulty: OpponentDifficulty,
 }
 
 impl Default for EnvConfig {
@@ -114,6 +116,7 @@ impl Default for EnvConfig {
             opponent_difficulty: OpponentDifficulty::Easy,
             reward: RewardConfig::default(),
             stop_on_opponent_finish: false,
+            expert_difficulty: OpponentDifficulty::Hard,
         }
     }
 }
@@ -168,8 +171,14 @@ pub struct SingleEnv {
     prev_shade: i64,
     prev_streak: u32,
     opponent_params: AiParams,
+    /// Seat-0 scripted demonstrator and its orders for the current turn (`(turn, orders)`).
+    expert_params: AiParams,
+    expert_cache: Option<(u32, Vec<Order>)>,
     done: bool,
 }
+
+/// Seed salt for the seat-0 demonstrator (same as the RL.2 parity check).
+const EXPERT_SEED_SALT: u64 = 0x1234_5678;
 
 impl SingleEnv {
     /// Creates and resets a new environment on `seed`.
@@ -194,6 +203,8 @@ impl SingleEnv {
 
         Ok(Self {
             opponent_params: cfg.opponent_difficulty.params(used_seed ^ 0xA1_5EED),
+            expert_params: cfg.expert_difficulty.params(used_seed ^ EXPERT_SEED_SALT),
+            expert_cache: None,
             cfg,
             game,
             view,
@@ -223,6 +234,8 @@ impl SingleEnv {
         self.prev_streak = u32::from(self.view.own.goals.closed_loop_streak)
             + u32::from(self.view.own.goals.shield_streak);
         self.opponent_params = self.cfg.opponent_difficulty.params(used_seed ^ 0xA1_5EED);
+        self.expert_params = self.cfg.expert_difficulty.params(used_seed ^ EXPERT_SEED_SALT);
+        self.expert_cache = None;
         self.stats = EpisodeStats {
             seed: used_seed,
             map_resamples: resamples,
@@ -272,6 +285,40 @@ impl SingleEnv {
         write_map_obs(&self.view, &self.plan, &self.coords, map_out);
         write_scalar_obs(&self.view, &self.plan, self.cfg.max_turns, scalar_out);
         self.plan.write_mask(&self.view, &self.coords, mask_out);
+    }
+
+    /// Returns the action the scripted demonstrator (`expert_difficulty`) would take now.
+    ///
+    /// The demonstrator plans the whole turn from the turn-start `PlayerView` with
+    /// `ad2028_ai::decide` (cached per turn); the expert action is its first order that is
+    /// not queued yet and is still legal under the current `TurnPlan`, else `EndTurn`.
+    /// Works after off-expert actions too (DAgger-style labelling of learner states).
+    pub fn expert_action(&mut self) -> usize {
+        let end_turn = crate::actions::end_turn_action(self.coords.len());
+        if self.done {
+            return end_turn;
+        }
+        let turn = self.stats.turns;
+        let stale = !matches!(&self.expert_cache, Some((t, _)) if *t == turn);
+        if stale {
+            self.expert_cache = Some((turn, decide(&self.view, &self.expert_params)));
+        }
+        let Some((_, orders)) = &self.expert_cache else {
+            return end_turn;
+        };
+        for order in orders {
+            if self.plan.orders.contains(order) {
+                continue;
+            }
+            let index_of = |c| self.view.index_of(c);
+            let Some(act) = crate::actions::encode_order(order, self.coords.len(), index_of) else {
+                continue;
+            };
+            if self.plan.clone().apply_order(&self.view, *order) {
+                return act;
+            }
+        }
+        end_turn
     }
 
     /// Executes one agent action (a single `Order` or `EndTurn`).

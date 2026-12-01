@@ -62,6 +62,11 @@ impl RustVecEnv {
         }
     }
 
+    /// Scripted-demonstrator action for every environment (see [`SingleEnv::expert_action`]).
+    pub fn expert_actions(&mut self) -> Vec<usize> {
+        self.envs.par_iter_mut().map(SingleEnv::expert_action).collect()
+    }
+
     /// Resets all environments with explicit seeds (length `num_envs`).
     pub fn reset_seeds(
         &mut self,

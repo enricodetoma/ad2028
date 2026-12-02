@@ -8,8 +8,9 @@ use crate::data::mapgen as mk;
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
+use crate::data::titan_climate as titan_tables;
 use crate::diplomacy::{pair, Proposal, Relation};
-use crate::goals::{GoalProgress, MarsGoalProgress, PlayerPhase};
+use crate::goals::{GoalProgress, MarsGoalProgress, PlayerPhase, TitanGoalProgress};
 use crate::hash::Fnv1a64;
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
@@ -18,6 +19,7 @@ use crate::mapgen::{generate, MapGenError, MapParams};
 use crate::mars_climate::DustLevel;
 use crate::resources::Stock;
 use crate::rng::Pcg32;
+use crate::titan_climate::TitanWeather;
 
 /// Kind of structure on the map. Codes are stable (saves, hashes, locale keys `building.<name>.*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,6 +63,20 @@ pub enum StructureKind {
     MarsLaunchpad = 17,
     /// Thickens the Martian atmosphere for terraforming.
     AtmoProcessor = 18,
+    /// Extracts liquid methane/ethane (`Hydrocarbons`) from Titan's lakes and seas.
+    MethaneHarvester = 19,
+    /// Refines `Hydrocarbons` on tholin dunes into structural polymer `Minerals` and `Credits`.
+    TholinRefinery = 20,
+    /// Generates dense-air wind `Energy` on Titan (output rises during storms).
+    CryoTurbine = 21,
+    /// Steady storm-proof radioisotope power on Titan (no Helium-3 needed).
+    RtgArray = 22,
+    /// Rotorcraft survey base on Titan; expands vision and maps the subsurface ocean.
+    AeroHub = 23,
+    /// Cryovolcanic fracture drill on Titan; extracts `Water` and advances subsurface ocean science.
+    OceanDrill = 24,
+    /// Refines/exports Titan hydrocarbon `Propellant` and launches `TitanOrbit` satellites.
+    TitanSpaceport = 25,
 }
 
 impl StructureKind {
@@ -91,6 +107,13 @@ impl StructureKind {
             StructureKind::Reactor => "reactor",
             StructureKind::MarsLaunchpad => "mars_launchpad",
             StructureKind::AtmoProcessor => "atmo_processor",
+            StructureKind::MethaneHarvester => "methane_harvester",
+            StructureKind::TholinRefinery => "tholin_refinery",
+            StructureKind::CryoTurbine => "cryo_turbine",
+            StructureKind::RtgArray => "rtg_array",
+            StructureKind::AeroHub => "aero_hub",
+            StructureKind::OceanDrill => "ocean_drill",
+            StructureKind::TitanSpaceport => "titan_spaceport",
         }
     }
 
@@ -179,6 +202,22 @@ pub struct PlayerState {
     pub explored: Vec<bool>,
     /// Hexes ever seen on Mars, indexed like `mars.tiles()`.
     pub mars_explored: Vec<bool>,
+    /// Turn on which the Titan expedition reaches Titan, once launched.
+    pub titan_arrival: Option<u32>,
+    /// Titan-local life-support buffer (`Oxygen`, `Water`, `Food`, `Energy`).
+    pub titan_life_stock: Stock,
+    /// Net Titan production minus upkeep of the last resolved turn.
+    pub titan_last_net: Stock,
+    /// Whether Titan life support ran dry on the last resolved turn.
+    pub titan_in_shortage: bool,
+    /// Delivery turns of Titan supply pods in flight, ascending.
+    pub titan_supply_due: Vec<u32>,
+    /// Last turn a Titan supply pod arrived.
+    pub last_titan_supply_turn: Option<u32>,
+    /// Phase 3 (Titan) goal progress.
+    pub titan_goals: TitanGoalProgress,
+    /// Hexes ever seen on Titan, indexed like `titan.tiles()`.
+    pub titan_explored: Vec<bool>,
 }
 
 /// Parameters for a new game.
@@ -227,11 +266,38 @@ impl GameSetup {
         }
     }
 
-    /// Effective starting kit (`MarsScenario` defaults to `MarsStart` if `kit` is `None`).
+    /// Full three-phase campaign (Moon → Mars → Titan).
+    pub const fn grand_campaign(seed: u64, players: u8) -> GameSetup {
+        GameSetup {
+            seed,
+            radius: mk::DEFAULT_RADIUS,
+            players,
+            superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::GrandCampaign,
+            kit: None,
+        }
+    }
+
+    /// Standalone Titan scenario starting directly on Titan with mature Moon and Mars bases.
+    pub const fn titan_scenario(seed: u64, players: u8) -> GameSetup {
+        GameSetup {
+            seed,
+            radius: mk::DEFAULT_RADIUS,
+            players,
+            superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::TitanScenario,
+            kit: Some(ScenarioKit::TitanStart),
+        }
+    }
+
+    /// Effective starting kit (`MarsScenario`/`TitanScenario` default to `MarsStart`/`TitanStart` if `kit` is `None`).
     pub const fn effective_kit(&self) -> Option<ScenarioKit> {
         match (self.kit, self.victory_mode) {
             (Some(k), _) => Some(k),
             (None, VictoryMode::MarsScenario) => Some(ScenarioKit::MarsStart),
+            (None, VictoryMode::TitanScenario) => Some(ScenarioKit::TitanStart),
             (None, _) => None,
         }
     }
@@ -261,6 +327,8 @@ pub struct GameState {
     pub(crate) climate_penalty: i64,
     pub(crate) pioneers: Vec<PlayerId>,
     pub(crate) mars_winners: Vec<PlayerId>,
+    pub(crate) titan_pioneers: Vec<PlayerId>,
+    pub(crate) titan_winners: Vec<PlayerId>,
     pub(crate) relations: BTreeMap<(TeamId, TeamId), Relation>,
     pub(crate) proposals: Vec<Proposal>,
     pub(crate) map: LunarMap,
@@ -274,6 +342,16 @@ pub struct GameState {
     pub(crate) mars_dust_cooldown: u8,
     pub(crate) mars_active_turns: u32,
     pub(crate) mars_atmosphere: i64,
+    /// The Titan surface, generated from the seed; `None` if no fair map existed.
+    pub(crate) titan: Option<LunarMap>,
+    /// Colony of each player whose expedition has arrived on Titan.
+    pub(crate) titan_colonies: BTreeMap<PlayerId, HexCoord>,
+    pub(crate) titan_structures: BTreeMap<HexCoord, Structure>,
+    pub(crate) titan_weather: TitanWeather,
+    pub(crate) titan_weather_turns_left: u8,
+    pub(crate) titan_weather_cooldown: u8,
+    pub(crate) titan_active_turns: u32,
+    pub(crate) titan_ocean_mapped: i64,
     pub(crate) rng: Pcg32,
 }
 
@@ -290,9 +368,11 @@ impl GameState {
         })
         .map_err(SetupError::Map)?;
         let mars = crate::layer::generate_mars(setup.seed, setup.players);
+        let titan = crate::layer::generate_titan(setup.seed, setup.players);
 
         let tiles = map.len();
         let mars_tiles = mars.as_ref().map_or(0, LunarMap::len);
+        let titan_tiles = titan.as_ref().map_or(0, LunarMap::len);
         let players = map
             .starts()
             .iter()
@@ -329,6 +409,14 @@ impl GameState {
                     mars_goals: MarsGoalProgress::default(),
                     explored: vec![false; tiles],
                     mars_explored: vec![false; mars_tiles],
+                    titan_arrival: None,
+                    titan_life_stock: Stock::ZERO,
+                    titan_last_net: Stock::ZERO,
+                    titan_in_shortage: false,
+                    titan_supply_due: Vec::new(),
+                    last_titan_supply_turn: None,
+                    titan_goals: TitanGoalProgress::default(),
+                    titan_explored: vec![false; titan_tiles],
                 }
             })
             .collect();
@@ -362,6 +450,8 @@ impl GameState {
             climate_penalty: 0,
             pioneers: Vec::new(),
             mars_winners: Vec::new(),
+            titan_pioneers: Vec::new(),
+            titan_winners: Vec::new(),
             relations: BTreeMap::new(),
             proposals: Vec::new(),
             mars,
@@ -372,6 +462,14 @@ impl GameState {
             mars_dust_cooldown: 0,
             mars_active_turns: 0,
             mars_atmosphere: 0,
+            titan,
+            titan_colonies: BTreeMap::new(),
+            titan_structures: BTreeMap::new(),
+            titan_weather: TitanWeather::Haze,
+            titan_weather_turns_left: 0,
+            titan_weather_cooldown: 0,
+            titan_active_turns: 0,
+            titan_ocean_mapped: 0,
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
         };
@@ -383,7 +481,26 @@ impl GameState {
         Ok(state)
     }
 
-    /// Marks every hex within vision of an own/allied structure (or Mars colony) as explored.
+    /// Whether `viewer` (or an allied/teammate seat) has an operational `RadarOrbiter` at `TitanOrbit`.
+    pub(crate) fn has_titan_radar(&self, viewer: PlayerId) -> bool {
+        self.satellites.values().any(|s| {
+            s.kind == SatelliteKind::RadarOrbiter
+                && s.node == OrbitalNode::TitanOrbit
+                && s.arrival_turn <= self.turn
+                && (s.owner == viewer || self.shares_vision(viewer, s.owner))
+        })
+    }
+
+    /// Titan vision base radius for `viewer` (reduced during `CryoSquall` unless `RadarOrbiter` is active).
+    pub(crate) fn titan_base_vision(&self, viewer: PlayerId) -> u32 {
+        if self.titan_weather == TitanWeather::CryoSquall && !self.has_titan_radar(viewer) {
+            rules::VISION_RADIUS.saturating_sub(titan_tables::TITAN_SQUALL_VISION_PENALTY)
+        } else {
+            rules::VISION_RADIUS
+        }
+    }
+
+    /// Marks every hex within vision of an own/allied structure (or Mars/Titan colony) as explored.
     pub(crate) fn update_vision(&mut self) {
         let radius = rules::VISION_RADIUS;
         for pi in 0..self.players.len() {
@@ -416,6 +533,33 @@ impl GameState {
                         .collect()
                 })
                 .unwrap_or_default();
+            let titan_base = self.titan_base_vision(owner);
+            let titan_seen: Vec<usize> = self
+                .titan
+                .as_ref()
+                .map(|titan_map| {
+                    self.titan_colonies
+                        .iter()
+                        .filter(|(p, _)| **p == owner || self.shares_vision(owner, **p))
+                        .flat_map(|(_, c)| c.spiral(titan_base))
+                        .chain(
+                            self.titan_structures
+                                .values()
+                                .filter(|s| s.owner == owner || self.shares_vision(owner, s.owner))
+                                .flat_map(|s| {
+                                    let r = if s.kind == StructureKind::AeroHub && s.operational() {
+                                        titan_base
+                                            .saturating_add(titan_tables::AERO_HUB_VISION_BONUS)
+                                    } else {
+                                        titan_base
+                                    };
+                                    s.coord.spiral(r)
+                                }),
+                        )
+                        .filter_map(|c| titan_map.index_of(c))
+                        .collect()
+                })
+                .unwrap_or_default();
             if let Some(p) = self.players.get_mut(pi) {
                 for i in seen {
                     if let Some(slot) = p.explored.get_mut(i) {
@@ -424,6 +568,11 @@ impl GameState {
                 }
                 for i in mars_seen {
                     if let Some(slot) = p.mars_explored.get_mut(i) {
+                        *slot = true;
+                    }
+                }
+                for i in titan_seen {
+                    if let Some(slot) = p.titan_explored.get_mut(i) {
                         *slot = true;
                     }
                 }
@@ -550,6 +699,46 @@ impl GameState {
         self.mars_atmosphere
     }
 
+    /// Players who unlocked Titan first (the "Saturnian Pioneer" perk).
+    pub fn titan_pioneers(&self) -> &[PlayerId] {
+        &self.titan_pioneers
+    }
+
+    /// Players on the winning team of the Titan / Grand campaign.
+    pub fn titan_winners(&self) -> &[PlayerId] {
+        &self.titan_winners
+    }
+
+    /// The Titan surface, if one could be generated for this game.
+    pub fn titan(&self) -> Option<&LunarMap> {
+        self.titan.as_ref()
+    }
+
+    /// Structures on the Titan layer, by coordinate.
+    pub fn titan_structures(&self) -> &BTreeMap<HexCoord, Structure> {
+        &self.titan_structures
+    }
+
+    /// Titan colonies by owner (only players whose expedition arrived).
+    pub fn titan_colonies(&self) -> &BTreeMap<PlayerId, HexCoord> {
+        &self.titan_colonies
+    }
+
+    /// Current Titan methane weather state.
+    pub fn titan_weather(&self) -> TitanWeather {
+        self.titan_weather
+    }
+
+    /// Remaining turns of the current Titan weather event (0 in `Haze`).
+    pub fn titan_weather_turns_left(&self) -> u8 {
+        self.titan_weather_turns_left
+    }
+
+    /// Global Titan subsurface ocean science progress.
+    pub fn titan_ocean_mapped(&self) -> i64 {
+        self.titan_ocean_mapped
+    }
+
     /// Hash of the whole state, including rules version and PRNG position.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv1a64::new();
@@ -592,6 +781,18 @@ impl GameState {
             for e in &p.mars_explored {
                 h.write_u8(u8::from(*e));
             }
+            h.write_u32(p.titan_arrival.unwrap_or(0));
+            p.titan_life_stock.hash_into(&mut h);
+            p.titan_last_net.hash_into(&mut h);
+            h.write_u8(u8::from(p.titan_in_shortage));
+            for d in &p.titan_supply_due {
+                h.write_u32(*d);
+            }
+            h.write_u32(p.last_titan_supply_turn.unwrap_or(0));
+            p.titan_goals.hash_into(&mut h);
+            for e in &p.titan_explored {
+                h.write_u8(u8::from(*e));
+            }
         }
         for s in self.structures.values() {
             h.write_u8(s.kind.code());
@@ -612,6 +813,12 @@ impl GameState {
         for p in &self.mars_winners {
             h.write_u8(p.0);
         }
+        for p in &self.titan_pioneers {
+            h.write_u8(p.0);
+        }
+        for p in &self.titan_winners {
+            h.write_u8(p.0);
+        }
         h.write_u64(self.mars.as_ref().map_or(0, LunarMap::state_hash));
         for (p, c) in &self.mars_colonies {
             h.write_u8(p.0);
@@ -628,6 +835,22 @@ impl GameState {
         h.write_u8(self.mars_dust_cooldown);
         h.write_u32(self.mars_active_turns);
         h.write_i64(self.mars_atmosphere);
+        h.write_u64(self.titan.as_ref().map_or(0, LunarMap::state_hash));
+        for (p, c) in &self.titan_colonies {
+            h.write_u8(p.0);
+            c.hash_into(&mut h);
+        }
+        for s in self.titan_structures.values() {
+            h.write_u8(s.kind.code());
+            h.write_u8(s.owner.0);
+            h.write_u8(s.build_left);
+            s.coord.hash_into(&mut h);
+        }
+        h.write_u8(self.titan_weather.code());
+        h.write_u8(self.titan_weather_turns_left);
+        h.write_u8(self.titan_weather_cooldown);
+        h.write_u32(self.titan_active_turns);
+        h.write_i64(self.titan_ocean_mapped);
         for ((a, b), r) in &self.relations {
             h.write_u8(a.0);
             h.write_u8(b.0);

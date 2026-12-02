@@ -22,14 +22,16 @@ HTTP: `POST /api/rooms {seats}` → `201 {room, host_token}` (origin allow-list,
 Tokens are 128-bit random hex; the relay stores only SHA-256 hashes. Frame caps: guests 64 KiB, host 1 MiB. Rate limits: guests 30 msg/s
 (burst 60), host 300 msg/s (burst 600). A room without its host for 7 days is deleted.
 
-## 2. Game messages (`web/src/net-protocol.ts`, `PROTOCOL_VERSION = 1`)
+## 2. Game messages (`web/src/net-protocol.ts`, `PROTOCOL_VERSION = 3`)
 
 Carried as the `payload` string. Guests never run the core; they receive only their own filtered `PlayerView` and the events of that seat.
 
 | Direction    | Message                                                                                                                                                                                                                                                |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| host → guest | `game_start {seat, rules, view, deadline}`, `view_snapshot {seat, rules, view, deadline, submitted}`, `turn_resolved {resolved, turn, events, view, deadline}`, `order_ack`, `sites {kind, sites}`, `status {turn, waiting, deadline}`, `error {code}` |
-| guest → host | `submit_orders {turn, orders}`, `query_sites {kind}`, `request_view`                                                                                                                                                                                   |
+| host → guest | `game_start {seat, rules, view, deadline}`, `view_snapshot {seat, rules, view, deadline, submitted}`, `turn_resolved {resolved, turn, events, view, deadline}`, `order_ack`, `sites {kind, layer?, sites}`, `status {turn, waiting, deadline}`, `error {code}` |
+| guest → host | `submit_orders {turn, orders}`, `query_sites {kind, layer?}`, `request_view`                                                                                                                                                                           |
+
+Note (`PROTOCOL_VERSION = 3`): adds Phase 3 (Titan) support alongside Phase 1/2: `victory_mode` (`full_campaign | phase1_only | mars_scenario | grand_campaign | titan_scenario`), `ResourceKind::Hydrocarbons`, `Terrain::HydrocarbonSea`, `Light::DenseHaze`, `DepositKind::{HydrocarbonLake, TholinDunes, CryoVent}`, `TitanOrbital` node (`titan_orbit`), `RadarOrbiter`/`SaturnDepot`, `Order::{LaunchTitanExpedition, BuildTitan, DemolishTitan, SendTitanSupply}`, `RejectReason::SquallBlocked`, `PlayerView.titan`, Titan perks/goals/life-support fields, and 17 Titan/He-3 starvation `GameEvent` variants.
 
 Rules of the game:
 

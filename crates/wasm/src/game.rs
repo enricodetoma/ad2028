@@ -13,16 +13,17 @@ use ad2028_core::data::climate as climate_tables;
 use ad2028_core::data::mars_climate;
 use ad2028_core::data::orbit;
 use ad2028_core::data::rules;
+use ad2028_core::data::titan_climate;
 use ad2028_core::{
     visible_events, Event, Game, GameSetup, GoalId, HexCoord, LayerId, MarsGoalId, OrbitalNode,
     Order, PlayerId, PlayerView, ResourceKind, SatelliteKind, ScenarioKit, Stock, Submission,
-    Superpower, TreatyKind, VictoryMode,
+    Superpower, TitanGoalId, TreatyKind, VictoryMode,
 };
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 /// Wire protocol version carried by every message; peers must match.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Who controls a seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,10 +95,17 @@ fn order_from_json(v: &Value) -> Option<Order> {
         }),
         "demolish" => Some(Order::Demolish { coord: hex_of(v)? }),
         "demolish_mars" => Some(Order::DemolishMars { coord: hex_of(v)? }),
+        "demolish_titan" => Some(Order::DemolishTitan { coord: hex_of(v)? }),
         "request_cargo" => Some(Order::RequestCargo),
         "send_mars_supply" => Some(Order::SendMarsSupply),
+        "send_titan_supply" => Some(Order::SendTitanSupply),
         "launch_colony_ship" => Some(Order::LaunchColonyShip),
+        "launch_titan_expedition" => Some(Order::LaunchTitanExpedition),
         "build_mars" => Some(Order::BuildMars {
+            kind: find_key(&buildings::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
+            coord: hex_of(v)?,
+        }),
+        "build_titan" => Some(Order::BuildTitan {
             kind: find_key(&buildings::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
             coord: hex_of(v)?,
         }),
@@ -143,11 +151,17 @@ fn order_to_json(o: &Order) -> Value {
         }
         Order::Demolish { coord } => json!({"type":"demolish","q":coord.q,"r":coord.r}),
         Order::DemolishMars { coord } => json!({"type":"demolish_mars","q":coord.q,"r":coord.r}),
+        Order::DemolishTitan { coord } => json!({"type":"demolish_titan","q":coord.q,"r":coord.r}),
         Order::RequestCargo => json!({"type":"request_cargo"}),
         Order::SendMarsSupply => json!({"type":"send_mars_supply"}),
+        Order::SendTitanSupply => json!({"type":"send_titan_supply"}),
         Order::LaunchColonyShip => json!({"type":"launch_colony_ship"}),
+        Order::LaunchTitanExpedition => json!({"type":"launch_titan_expedition"}),
         Order::BuildMars { kind, coord } => {
             json!({"type":"build_mars","kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Order::BuildTitan { kind, coord } => {
+            json!({"type":"build_titan","kind":kind.key(),"q":coord.q,"r":coord.r})
         }
         Order::Launch { kind, to } => json!({"type":"launch","kind":kind.key(),"to":to.key()}),
         Order::ProposeTreaty { to, kind } => {
@@ -305,6 +319,67 @@ fn event_to_json(e: &Event) -> Value {
         Event::MarsCampaignWon { player } => {
             json!({"type":"mars_campaign_won","player":player.0})
         }
+        Event::TitanHexContested { coord, contenders } => json!({
+            "type":"titan_hex_contested","q":coord.q,"r":coord.r,
+            "contenders":contenders.iter().map(|p| p.0).collect::<Vec<_>>()}),
+        Event::TitanLifeSupportShortage { player, resource } => {
+            json!({"type":"titan_life_support_shortage","player":player.0,"resource":resource.key()})
+        }
+        Event::TitanConstructionStarted {
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"titan_construction_started","player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::TitanConstructionCompleted {
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"titan_construction_completed","player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::TitanStructureDemolished {
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"titan_structure_demolished","player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::TitanSupplyRequested { player, due } => {
+            json!({"type":"titan_supply_requested","player":player.0,"due":due})
+        }
+        Event::TitanSupplyDelivered { player } => {
+            json!({"type":"titan_supply_delivered","player":player.0})
+        }
+        Event::TitanWeatherChanged { weather, duration } => {
+            json!({"type":"titan_weather_changed","weather":weather.key(),"duration":duration})
+        }
+        Event::TitanOceanMilestone { level } => {
+            json!({"type":"titan_ocean_milestone","level":level})
+        }
+        Event::TitanGoalCompleted { player, goal } => {
+            json!({"type":"titan_goal_completed","player":player.0,"goal":goal.key()})
+        }
+        Event::TitanFootholdEstablished { player } => {
+            json!({"type":"titan_foothold_established","player":player.0})
+        }
+        Event::Phase3Completed { player } => {
+            json!({"type":"phase3_completed","player":player.0})
+        }
+        Event::SaturnianPioneer { player } => {
+            json!({"type":"saturnian_pioneer","player":player.0})
+        }
+        Event::TitanCampaignWon { player } => {
+            json!({"type":"titan_campaign_won","player":player.0})
+        }
+        Event::TitanTransitStarted { player, arrival } => {
+            json!({"type":"titan_transit_started","player":player.0,"arrival":arrival})
+        }
+        Event::TitanArrived { player } => json!({"type":"titan_arrived","player":player.0}),
+        Event::ReactorHe3Starved { player, layer } => {
+            json!({"type":"reactor_he3_starved","player":player.0,"layer":layer.key()})
+        }
         Event::TurnAdvanced { turn } => json!({"type":"turn_advanced","turn":turn}),
     }
 }
@@ -320,6 +395,14 @@ fn goals_done_json(done: &[Option<u32>; GoalId::COUNT]) -> Value {
 fn mars_goals_done_json(done: &[Option<u32>; MarsGoalId::COUNT]) -> Value {
     let mut m = serde_json::Map::new();
     for (g, d) in MarsGoalId::ALL.iter().zip(done.iter()) {
+        m.insert(g.key().to_string(), json!(d));
+    }
+    Value::Object(m)
+}
+
+fn titan_goals_done_json(done: &[Option<u32>; TitanGoalId::COUNT]) -> Value {
+    let mut m = serde_json::Map::new();
+    for (g, d) in TitanGoalId::ALL.iter().zip(done.iter()) {
         m.insert(g.key().to_string(), json!(d));
     }
     Value::Object(m)
@@ -380,6 +463,14 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "mars_supply_cost_permille": own.superpower.mars_supply_cost_permille(),
                 "mars_build_turns_bonus": own.superpower.mars_build_turns_bonus(),
                 "mars_ship_cost": stock_json(&own.mars_ship_cost),
+                "titan_cost_permille": own.titan_cost_permille,
+                "titan_supply_cost_permille": own.superpower.titan_supply_cost_permille(),
+                "titan_build_turns_bonus": own.superpower.titan_build_turns_bonus(),
+                "titan_drill_turns_bonus": own.superpower.titan_drill_turns_bonus(),
+                "titan_ship_cost": stock_json(&own.titan_ship_cost),
+                "titan_supply_cost": stock_json(&own.titan_supply_cost),
+                "titan_supply_delay": own.titan_supply_delay,
+                "titan_supply_via_mars": own.titan_supply_via_mars,
             },
             "stock": stock_json(&own.stock),
             "phase": own.phase.key(),
@@ -409,6 +500,22 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "streak": own.mars_goals.foothold_streak,
                 "done": own.mars_goals.done[MarsGoalId::Foothold as usize],
             },
+            "titan_arrival": own.titan_arrival,
+            "titan_life_stock": stock_json(&own.titan_life_stock),
+            "titan_last_net": stock_json(&own.titan_last_net),
+            "titan_in_shortage": own.titan_in_shortage,
+            "titan_supply_due": own.titan_supply_due,
+            "last_titan_supply_turn": own.last_titan_supply_turn,
+            "titan_goals": {
+                "done": titan_goals_done_json(&own.titan_goals.done),
+                "foothold_streak": own.titan_goals.foothold_streak,
+                "propellant_exported": own.titan_goals.propellant_exported,
+                "ocean_science": own.titan_goals.ocean_science,
+            },
+            "titan_foothold": {
+                "streak": own.titan_goals.foothold_streak,
+                "done": own.titan_goals.done[TitanGoalId::CryoFoothold as usize],
+            },
             "quota": own.quota,
             "share_permille": own.share_permille,
         },
@@ -421,13 +528,16 @@ fn view_to_json(v: &PlayerView) -> Value {
         "rivals": v.rivals.iter().map(|r| json!({
             "id": r.id.0, "team": r.team.0, "superpower": r.superpower.key(),
             "phase": r.phase.key(), "goals_done": goals_done_json(&r.goals_done),
-            "mars_goals_done": mars_goals_done_json(&r.mars_goals_done)})).collect::<Vec<_>>(),
+            "mars_goals_done": mars_goals_done_json(&r.mars_goals_done),
+            "titan_goals_done": titan_goals_done_json(&r.titan_goals_done)})).collect::<Vec<_>>(),
         "climate": {
             "anomaly": v.anomaly, "level": v.climate_level, "penalty_permille": v.climate_penalty,
             "thresholds": climate_tables::THRESHOLDS,
         },
         "pioneers": v.pioneers.iter().map(|p| p.0).collect::<Vec<_>>(),
         "mars_winners": v.mars_winners.iter().map(|p| p.0).collect::<Vec<_>>(),
+        "titan_pioneers": v.titan_pioneers.iter().map(|p| p.0).collect::<Vec<_>>(),
+        "titan_winners": v.titan_winners.iter().map(|p| p.0).collect::<Vec<_>>(),
         "mars": v.mars.as_ref().map(|m| {
             let mars_vis: String = m.visible.iter().map(|b| if *b { '1' } else { '0' }).collect();
             json!({
@@ -443,6 +553,26 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "dust_turns_left": m.dust_turns_left,
                 "atmosphere": m.atmosphere,
                 "atmo_global_target": m.atmo_global_target,
+            })
+        }),
+        "titan": v.titan.as_ref().map(|t| {
+            let titan_vis: String = t.visible.iter().map(|b| if *b { '1' } else { '0' }).collect();
+            json!({
+                "layer": ad2028_core::LayerId::Titan.key(),
+                "radius": t.radius,
+                "tiles": tiles_to_flat(&t.tiles),
+                "visible": titan_vis,
+                "colonies": t.colonies.iter().map(|(p, c)| json!({"owner": p.0, "q": c.q, "r": c.r})).collect::<Vec<_>>(),
+                "structures": t.structures.iter().map(|s| json!({
+                    "kind": s.kind.key(), "owner": s.owner.0, "q": s.coord.q, "r": s.coord.r,
+                    "build_left": s.build_left})).collect::<Vec<_>>(),
+                "weather": t.weather.key(),
+                "weather_turns_left": t.weather_turns_left,
+                "ocean_mapped": t.ocean_mapped,
+                "ocean_global_target": t.ocean_global_target,
+                "heating_permille": t.heating_permille,
+                "turbine_permille": t.turbine_permille,
+                "harvester_permille": t.harvester_permille,
             })
         }),
         "relations": v.relations.iter().map(|r| json!({
@@ -462,6 +592,7 @@ fn rules_json() -> Value {
                 "orderable": buildings::is_orderable(*k),
                 "lunar": buildings::available_on(*k, LayerId::Moon),
                 "mars": buildings::available_on(*k, LayerId::Mars),
+                "titan": buildings::available_on(*k, LayerId::Titan),
                 "cost": stock_json(&buildings::cost(*k)),
                 "build_turns": buildings::build_turns(*k),
                 "output": stock_json(&buildings::output(*k)),
@@ -497,6 +628,18 @@ fn rules_json() -> Value {
         "mars_supply_delay": rules::MARS_SUPPLY_DELAY,
         "mars_ship_cost": stock_json(&rules::MARS_SHIP_COST),
         "mars_transit_turns": rules::MARS_TRANSIT_TURNS,
+        "titan_buildable": buildings::TITAN_BUILDABLE.iter().map(|k| k.key()).collect::<Vec<_>>(),
+        "titan_cost_permille": rules::TITAN_COST_PERMILLE,
+        "titan_foothold_turns": rules::TITAN_FOOTHOLD_TURNS,
+        "titan_propellant_export_target": rules::TITAN_PROPELLANT_EXPORT_TARGET,
+        "titan_ocean_player_target": titan_climate::TITAN_OCEAN_PLAYER_TARGET,
+        "titan_supply_cost_mars": stock_json(&rules::TITAN_SUPPLY_COST_MARS),
+        "titan_supply_cost_moon": stock_json(&rules::TITAN_SUPPLY_COST_MOON),
+        "titan_supply_content": stock_json(&rules::TITAN_SUPPLY_CONTENT),
+        "titan_supply_delay_mars": rules::TITAN_SUPPLY_DELAY_MARS,
+        "titan_supply_delay_moon": rules::TITAN_SUPPLY_DELAY_MOON,
+        "titan_ship_cost": stock_json(&rules::TITAN_SHIP_COST),
+        "titan_transit_turns": rules::TITAN_TRANSIT_TURNS,
         "reactor_he3_upkeep": rules::REACTOR_HE3_UPKEEP,
         "max_gift": rules::MAX_GIFT,
         "proposal_ttl": rules::PROPOSAL_TTL,
@@ -505,6 +648,7 @@ fn rules_json() -> Value {
         "cargo_delay": rules::CARGO_DELAY,
         "launchpad_cost": stock_json(&orbit::LAUNCHPAD_COST),
         "mass_driver_cost": stock_json(&orbit::MASS_DRIVER_COST),
+        "titan_spaceport_launch_cost": stock_json(&orbit::TITAN_SPACEPORT_LAUNCH_COST),
         "shade_per_satellite": orbit::SHADE_PER_SATELLITE,
         "shipyard_modules_required": orbit::SHIPYARD_MODULES_REQUIRED,
         "closed_loop_turns": climate_tables::CLOSED_LOOP_TURNS,
@@ -513,6 +657,7 @@ fn rules_json() -> Value {
         "superpowers": Superpower::ALL.iter().map(|s| s.key()).collect::<Vec<_>>(),
         "goals": GoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
         "mars_goals": MarsGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
+        "titan_goals": TitanGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
         "victory_modes": VictoryMode::ALL.iter().map(|m| m.key()).collect::<Vec<_>>(),
     })
 }
@@ -719,50 +864,82 @@ impl GameHandle {
         Ok(out)
     }
 
-    /// Hexes on the Mars layer where `kind` could be built now from this seat's view (respects fog of war).
-    fn valid_sites_mars_for(&self, player: u8, kind: &str) -> Result<Vec<i32>, Code> {
+    fn valid_surface_sites(
+        &self,
+        layer: LayerId,
+        player: u8,
+        kind: &str,
+    ) -> Result<Vec<i32>, Code> {
         let kind = find_key(&buildings::ALL, kind, |k| k.key()).ok_or("game.bad_orders")?;
         let view =
             PlayerView::of(self.game.state(), PlayerId(player)).ok_or("game.unknown_player")?;
-        let Some(mars) = view.mars.as_ref() else {
-            return Ok(Vec::new());
-        };
-        if !buildings::is_orderable(kind) || !buildings::available_on(kind, LayerId::Mars) {
+        if !buildings::is_orderable(kind) || !buildings::available_on(kind, layer) {
             return Ok(Vec::new());
         }
-        let occupied: std::collections::BTreeSet<HexCoord> = mars
-            .structures
-            .iter()
-            .map(|s| s.coord)
-            .chain(mars.colonies.iter().map(|(_, c)| *c))
-            .collect();
-        let Some(colony) = mars
-            .colonies
-            .iter()
-            .find(|(p, _)| *p == view.viewer)
-            .map(|(_, c)| *c)
-        else {
-            return Ok(Vec::new());
-        };
-        let mine: Vec<HexCoord> = mars
-            .structures
-            .iter()
-            .filter(|s| s.owner == view.viewer)
-            .map(|s| s.coord)
-            .chain([colony])
-            .collect();
-        let mut out = Vec::new();
-        for c in mars.coords() {
-            let free = !occupied.contains(&c);
-            let ok = mars
-                .tile_at(c)
-                .is_some_and(|t| buildings::allowed_on(kind, t));
-            let near = mine.iter().any(|m| m.distance(c) <= rules::BUILD_MAX_RANGE);
-            if free && ok && near {
-                out.extend([c.q, c.r]);
+        fn collect<'a>(
+            viewer: PlayerId,
+            kind: ad2028_core::StructureKind,
+            structures: &[ad2028_core::Structure],
+            colonies: &[(PlayerId, HexCoord)],
+            coords: Vec<HexCoord>,
+            tile_at: impl Fn(HexCoord) -> Option<&'a ad2028_core::Tile>,
+        ) -> Vec<i32> {
+            let occupied: std::collections::BTreeSet<HexCoord> = structures
+                .iter()
+                .map(|s| s.coord)
+                .chain(colonies.iter().map(|(_, c)| *c))
+                .collect();
+            let Some(colony) = colonies.iter().find(|(p, _)| *p == viewer).map(|(_, c)| *c) else {
+                return Vec::new();
+            };
+            let mine: Vec<HexCoord> = structures
+                .iter()
+                .filter(|s| s.owner == viewer)
+                .map(|s| s.coord)
+                .chain([colony])
+                .collect();
+            let mut out = Vec::new();
+            for c in coords {
+                let free = !occupied.contains(&c);
+                let ok = tile_at(c).is_some_and(|t| buildings::allowed_on(kind, t));
+                let near = mine.iter().any(|m| m.distance(c) <= rules::BUILD_MAX_RANGE);
+                if free && ok && near {
+                    out.extend([c.q, c.r]);
+                }
             }
+            out
         }
-        Ok(out)
+        Ok(match layer {
+            LayerId::Mars => view.mars.as_ref().map_or_else(Vec::new, |m| {
+                collect(
+                    view.viewer,
+                    kind,
+                    &m.structures,
+                    &m.colonies,
+                    m.coords(),
+                    |c| m.tile_at(c),
+                )
+            }),
+            LayerId::Titan => view.titan.as_ref().map_or_else(Vec::new, |t| {
+                collect(
+                    view.viewer,
+                    kind,
+                    &t.structures,
+                    &t.colonies,
+                    t.coords(),
+                    |c| t.tile_at(c),
+                )
+            }),
+            LayerId::Moon | LayerId::Orbit => Vec::new(),
+        })
+    }
+
+    fn valid_sites_mars_for(&self, player: u8, kind: &str) -> Result<Vec<i32>, Code> {
+        self.valid_surface_sites(LayerId::Mars, player, kind)
+    }
+
+    fn valid_sites_titan_for(&self, player: u8, kind: &str) -> Result<Vec<i32>, Code> {
+        self.valid_surface_sites(LayerId::Titan, player, kind)
     }
 
     fn load_session(text: &str) -> Result<GameHandle, Code> {
@@ -875,6 +1052,11 @@ impl GameHandle {
         self.valid_sites_mars_for(player, kind).map_err(js)
     }
 
+    /// Like `valid_sites` for the Titan layer (empty before the player's colony exists).
+    pub fn valid_sites_titan(&self, player: u8, kind: &str) -> Result<Vec<i32>, JsValue> {
+        self.valid_sites_titan_for(player, kind).map_err(js)
+    }
+
     /// Fills AI seats, resolves the turn and returns a `turn_resolved` message holding, per human
     /// seat, only the events that seat may see.
     pub fn resolve(&mut self) -> Result<String, JsValue> {
@@ -967,10 +1149,19 @@ mod tests {
                 amount: 250,
             },
             Order::LaunchColonyShip,
+            Order::LaunchTitanExpedition,
             Order::BuildMars {
                 kind: StructureKind::Greenhouse,
                 coord: HexCoord::new(2, 1),
             },
+            Order::BuildTitan {
+                kind: StructureKind::MethaneHarvester,
+                coord: HexCoord::new(-1, 2),
+            },
+            Order::DemolishTitan {
+                coord: HexCoord::new(0, 1),
+            },
+            Order::SendTitanSupply,
         ];
         let text = Value::Array(orders.iter().map(order_to_json).collect()).to_string();
         assert_eq!(orders_from_json(&text), Some(orders));
@@ -1155,7 +1346,7 @@ mod tests {
             code(r#"{"protocol_version":99}"#),
             Some("protocol.version_mismatch")
         );
-        assert_eq!(code(r#"{"protocol_version":2}"#), Some("save.bad_format"));
+        assert_eq!(code(r#"{"protocol_version":3}"#), Some("save.bad_format"));
         let bad = handle().save().replace(
             &format!("ad2028-save {}", ad2028_core::data::rules::RULES_VERSION),
             "ad2028-save 1",
@@ -1333,5 +1524,40 @@ mod tests {
             .expect("g");
         let v = json_of(&g.view_json(1).expect("v"));
         assert_eq!(v["own"]["superpower"], "india");
+    }
+
+    #[test]
+    fn titan_scenario_and_rules_work_through_the_json_api() {
+        let mut g = GameHandle::create(
+            r#"{"seed":"2028","players":2,"victory_mode":"titan_scenario","kit":"titan_start"}"#,
+        )
+        .expect("titan scenario");
+        let v = json_of(&g.view_json(0).expect("view"));
+        assert_eq!(v["own"]["phase"], "phase3");
+        assert_eq!(v["titan"]["layer"], "titan");
+        assert!(v["own"]["stock"]["hydrocarbons"].as_i64().is_some());
+        let sites = g
+            .valid_sites_titan_for(0, "methane_harvester")
+            .expect("titan sites");
+        assert!(!sites.is_empty());
+        assert!(g
+            .valid_sites_titan_for(0, "solar_array")
+            .expect("zero solar on titan")
+            .is_empty());
+        let build =
+            json!([{"type":"build_titan","kind":"methane_harvester","q":sites[0],"r":sites[1]}]);
+        g.submit_orders(0, &build.to_string()).expect("submit");
+        let msg = json_of(&g.resolve_turn().expect("resolve"));
+        let mine = msg["events"]["0"].as_array().expect("events");
+        assert!(mine
+            .iter()
+            .any(|e| e["type"] == "titan_construction_started"));
+        let r = json_of(&rules_json().to_string());
+        assert_eq!(r["titan_cost_permille"], rules::TITAN_COST_PERMILLE);
+        assert!(r["titan_buildable"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|k| k == "ocean_drill"));
     }
 }

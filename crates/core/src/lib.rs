@@ -34,6 +34,7 @@ pub mod resources;
 pub mod rng;
 pub mod save;
 pub mod state;
+pub mod titan_climate;
 pub mod turn;
 pub mod view;
 
@@ -45,7 +46,9 @@ pub use data::orbit::{OrbitalNode, SatelliteKind};
 pub use data::superpowers::Superpower;
 pub use diplomacy::{Proposal, Relation, TreatyKind};
 pub use fixed::Permille;
-pub use goals::{GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase};
+pub use goals::{
+    GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase, TitanGoalId, TitanGoalProgress,
+};
 pub use hash::Fnv1a64;
 pub use hex::{HexCoord, HexDir};
 pub use ids::{PlayerId, TeamId};
@@ -60,5 +63,6 @@ pub use save::{Game, SaveError};
 pub use state::{
     GameSetup, GameState, PlayerState, Satellite, SetupError, Structure, StructureKind,
 };
+pub use titan_climate::TitanWeather;
 pub use turn::{resolve_turn, Event, TurnError, TurnReport};
-pub use view::{visible_events, MarsView, OwnView, PlayerView, RivalView, VisibleEvent};
+pub use view::{visible_events, MarsView, OwnView, PlayerView, RivalView, TitanView, VisibleEvent};

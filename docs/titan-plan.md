@@ -2,7 +2,7 @@
 
 ## Status (2026-12-02)
 
-**Planned — design decisions locked (`§6`, 2026-12-02); nothing implemented yet.** Phase 2 (Mars) is complete in code and automated tests (`RULES_VERSION` = 10, `PROTOCOL_VERSION` = 2; see [`docs/mars-plan.md`](mars-plan.md)). This document plans **Phase 3 (Titan)**: a post-Mars outer Solar System phase grounded in empirical surface and atmospheric measurements from the **Huygens probe** (launched from **Cassini**, landed 14 January 2005) and the **Cassini orbiter**, designed to create a distinct cryogenic, zero-solar hydrocarbon gameplay loop (centered on a new 9th resource, `ResourceKind::Hydrocarbons`) without breaking Moon (Phase 1) or Mars (Phase 2) rules and baselines.
+**Implemented in code, assets, tests, and simulator baseline (`RULES_VERSION` = 11, `PROTOCOL_VERSION` = 3); human playtesting pending.** All implementation tracks (`P3.1`–`P3.15`) are complete alongside `docs/adr/0007`–`0009`, `docs/balance/titan.md`, `docs/balance/titan-baseline.json`, `web/src/assets/titan-terrain.webp` / `titan-globe.webp`, `data/scenarios/titan.json`, and `tests/e2e/titan.spec.ts`. Phase 2 (Mars) and Phase 1 regression baselines remain intact (`baseline.json`, `mars-baseline.json`).
 
 ---
 
@@ -284,10 +284,10 @@ Track E (Tutorial & exit):     P3.15 Titan tutorial lesson & E2E ─► P3.16 Ph
 #### P3.16 Phase 3 acceptance
 - **Goal:** verify every quality gate and update repository documentation before merging to `main`.
 - **Acceptance criteria:**
-  - [ ] All baseline checks in `AGENTS.md` §0 pass (`check-no-float.sh`, `cargo fmt`, `cargo clippy`, `cargo test --workspace`, `build:wasm`, `check:locales`, `lint`, `typecheck`, `vitest`, `build`, `check:bundle`, `check-licenses.mjs`, server tests, Playwright e2e).
-  - [ ] Headless simulator (`ad2028-sim`) passes `docs/balance/baseline.json`, `docs/balance/mars-baseline.json`, and `docs/balance/titan-baseline.json` in `phase1`, `mars`, `titan`, and `grand` modes.
+  - [x] All baseline checks in `AGENTS.md` §0 pass (`check-no-float.sh`, `cargo fmt`, `cargo clippy`, `cargo test --workspace`, `build:wasm`, `check:locales`, `lint`, `typecheck`, `vitest`, `build`, `check:bundle`, `check-licenses.mjs`, server tests, Playwright e2e).
+  - [x] Headless simulator (`ad2028-sim`) passes `docs/balance/baseline.json`, `docs/balance/mars-baseline.json`, and `docs/balance/titan-baseline.json` in `phase1`, `mars`, `titan`, and `grand` modes.
   - [ ] A human completes a standalone Titan Scenario and a Grand Campaign in the browser (single-player and online via relay) in both `en` and `it` with zero console or CSP errors.
-  - [ ] `AGENTS.md`, `docs/extending.md`, `docs/art/style.md`, `docs/protocol.md`, and `CHANGELOG.md` updated for Phase 3.
+  - [x] `AGENTS.md`, `docs/extending.md`, `docs/art/style.md`, `docs/protocol.md`, and `CHANGELOG.md` updated for Phase 3.
 
 ---
 

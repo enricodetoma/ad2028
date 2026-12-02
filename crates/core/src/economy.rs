@@ -1,14 +1,20 @@
-//! Per-turn economy: Earth cargo, Mars supply pods, lunar and Martian production,
-//! isolated per-layer life-support shortages, satellite arrivals and construction.
+//! Per-turn economy: Earth cargo, Mars & Titan supply pods, lunar/Martian/Titan production,
+//! isolated per-layer life-support shortages, Mars-then-Titan He-3 priority, satellite arrivals and construction.
+
+use std::collections::BTreeMap;
 
 use crate::data::buildings;
 use crate::data::climate;
 use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
+use crate::hex::HexCoord;
+use crate::ids::PlayerId;
+use crate::layer::LayerId;
 use crate::map::Tile;
 use crate::mars_climate::DustLevel;
 use crate::resources::{ResourceKind, Stock};
-use crate::state::{GameState, StructureKind};
+use crate::state::{GameState, Structure, StructureKind};
+use crate::titan_climate::TitanWeather;
 use crate::turn::Event;
 
 /// Whether a resource is one of the four life-support resources.
@@ -16,11 +22,73 @@ fn is_life_support(k: ResourceKind) -> bool {
     rules::LIFE_SUPPORT.contains(&k)
 }
 
-/// Runs deliveries, lunar & Martian economy, satellite arrivals and construction progress.
-pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
-    let turn = state.turn;
+/// Applies Earth climate Credits penalty (permille) to a strategic gain stock.
+fn apply_credit_penalty(gain: Stock, penalty: i64) -> Stock {
+    let credits = gain.get(ResourceKind::Credits);
+    let reduced = credits.saturating_mul(1000 - penalty.clamp(0, 1000)) / 1000;
+    gain.saturating_add(&Stock::ZERO.with(ResourceKind::Credits, reduced - credits))
+}
 
-    // 1. Earth cargo and Mars supply deliveries (reduced by Earth climate disasters).
+/// Evaluates isolated life support shortage for a colony layer and clamps negative life-support stock to 0.
+fn resolve_isolated_life_support(
+    player: PlayerId,
+    life_stock: &mut Stock,
+    life_net: &Stock,
+    events: &mut Vec<Event>,
+    make_shortage: impl Fn(PlayerId, ResourceKind) -> Event,
+) -> bool {
+    let mut shortage = false;
+    for k in rules::LIFE_SUPPORT {
+        let after = life_stock.get(k).saturating_add(life_net.get(k));
+        if after < 0 {
+            shortage = true;
+            events.push(make_shortage(player, k));
+        }
+    }
+    let mut next = life_stock.saturating_add_capped(life_net, rules::STOCK_CAP);
+    for k in rules::LIFE_SUPPORT {
+        if next.get(k) < 0 {
+            next = next.with(k, 0);
+        }
+    }
+    *life_stock = next;
+    shortage
+}
+
+/// Scales only the `Energy` component of an upkeep stock by `heating_pm` (Titan cryo-heating).
+fn scale_titan_upkeep(up: Stock, heating_pm: i64) -> Stock {
+    let e = up.get(ResourceKind::Energy);
+    if e == 0 || heating_pm == 1000 {
+        return up;
+    }
+    let scaled_e = crate::fixed::mul_div(e, heating_pm, 1000).unwrap_or(e);
+    up.with(ResourceKind::Energy, scaled_e)
+}
+
+/// Decrements remaining construction turns for one surface layer and emits completion events.
+fn advance_construction(
+    structures: &mut BTreeMap<HexCoord, Structure>,
+    events: &mut Vec<Event>,
+    make_done: impl Fn(PlayerId, StructureKind, HexCoord) -> Event,
+) {
+    for s in structures.values_mut() {
+        if s.build_left > 0 {
+            s.build_left -= 1;
+            if s.build_left == 0 {
+                events.push(make_done(s.owner, s.kind, s.coord));
+            }
+        }
+    }
+}
+
+/// Runs deliveries, lunar/Martian/Titan economy, satellite arrivals and construction progress.
+/// Returns `(active_titan_drills, active_titan_aero_hubs)` per player index for `titan_climate::run`.
+pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>, Vec<usize>) {
+    let turn = state.turn;
+    let mut active_titan_drills = vec![0usize; state.players.len()];
+    let mut active_titan_hubs = vec![0usize; state.players.len()];
+
+    // 1. Earth cargo, Mars supply, and Titan supply deliveries (Earth cargo reduced by disasters).
     let cargo_permille = if state.climate_level >= climate::CARGO_PENALTY_LEVEL {
         (1000 - state.climate_penalty).clamp(0, 1000)
     } else {
@@ -48,12 +116,25 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             p.last_mars_supply_turn = Some(turn);
             events.push(Event::MarsSupplyDelivered { player: p.id });
         }
+
+        let titan_arrived = p.titan_supply_due.iter().filter(|d| **d <= turn).count();
+        p.titan_supply_due.retain(|d| *d > turn);
+        for _ in 0..titan_arrived {
+            p.titan_life_stock = p
+                .titan_life_stock
+                .saturating_add_capped(&rules::TITAN_SUPPLY_CONTENT, rules::STOCK_CAP);
+            p.last_titan_supply_turn = Some(turn);
+            events.push(Event::TitanSupplyDelivered { player: p.id });
+        }
     }
 
-    // 2. Production, upkeep and shortages per player (Moon/Orbit isolated from Mars life support).
+    // 2. Production, upkeep and shortages per player (Moon/Orbit, Mars, and Titan life support isolated).
     let penalty = state.climate_penalty;
     let dust_level = state.mars_dust_level;
     let dust_solar_pm = dust_level.solar_permille();
+    let titan_weather = state.titan_weather;
+    let titan_heating_pm = titan_weather.heating_permille();
+
     for pi in 0..state.players.len() {
         let Some(id) = state.players.get(pi).map(|p| p.id) else {
             continue;
@@ -62,6 +143,7 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             continue;
         };
         let has_mars_colony = state.mars_colonies.contains_key(&id);
+        let has_titan_colony = state.titan_colonies.contains_key(&id);
 
         // 2a. Lunar surface + orbital satellites.
         let mut life_net = Stock::ZERO;
@@ -97,6 +179,7 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
         let mut relays = 0i64;
         let mut shades = 0i64;
         let mut mars_mirrors = 0i64;
+        let mut saturn_depots = 0i64;
         for sat in state
             .satellites
             .values()
@@ -107,11 +190,12 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
                 (OrbitalNode::L1, SatelliteKind::RelayPower) => relays += 1,
                 (OrbitalNode::L1, SatelliteKind::SolarShade) => shades += 1,
                 (OrbitalNode::MarsOrbit, SatelliteKind::OrbitalMirror) => mars_mirrors += 1,
+                (OrbitalNode::TitanOrbit, SatelliteKind::SaturnDepot) => saturn_depots += 1,
                 _ => {}
             }
         }
 
-        // 2b. Mars surface (isolated life support; strategic resources go to shared stock).
+        // 2b. Mars surface (Mars-then-Titan Helium-3 priority per ADR 0007).
         let mut mars_life_net = Stock::ZERO;
         let mut mars_other_out = Stock::ZERO;
         let mut mars_colony_out = Stock::ZERO;
@@ -122,6 +206,10 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             .players
             .get(pi)
             .map_or(0, |p| p.stock.get(ResourceKind::Helium3));
+        let initial_hc = state
+            .players
+            .get(pi)
+            .map_or(0, |p| p.stock.get(ResourceKind::Hydrocarbons));
 
         if has_mars_colony {
             for (k, v) in rules::MARS_COLONY_OUTPUT.iter() {
@@ -145,8 +233,11 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
                 .filter(|s| s.owner == id && s.operational())
             {
                 if s.kind == StructureKind::Reactor {
-                    // Burns lunar Helium-3 for high storm-proof Energy on Mars.
                     if initial_he3.saturating_sub(he3_used) < rules::REACTOR_HE3_UPKEEP {
+                        events.push(Event::ReactorHe3Starved {
+                            player: id,
+                            layer: LayerId::Mars,
+                        });
                         continue;
                     }
                     he3_used = he3_used.saturating_add(rules::REACTOR_HE3_UPKEEP);
@@ -182,6 +273,109 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             }
         }
 
+        // 2c. Titan surface (isolated life support, zero solar, two-stage Hydrocarbons loop).
+        let mut titan_life_net = Stock::ZERO;
+        let mut titan_other_out = Stock::ZERO;
+        let mut titan_colony_out = Stock::ZERO;
+        let mut titan_spaceports_active = 0i64;
+        let mut hc_available = initial_hc;
+        let mut hc_used = 0i64;
+
+        if has_titan_colony {
+            for (k, v) in rules::TITAN_COLONY_OUTPUT.iter() {
+                if is_life_support(k) {
+                    titan_life_net = titan_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                } else {
+                    titan_colony_out = titan_colony_out.saturating_add(&Stock::ZERO.with(k, v));
+                }
+            }
+            let colony_up = scale_titan_upkeep(rules::TITAN_COLONY_UPKEEP, titan_heating_pm);
+            titan_life_net = titan_life_net.saturating_add(&colony_up.scaled_permille(-1000));
+
+            let harvester_pm = titan_weather
+                .harvester_permille()
+                .saturating_mul(superpower.titan_hydrocarbon_permille())
+                / 1000;
+            let turbine_pm = titan_weather
+                .turbine_permille()
+                .saturating_mul(superpower.titan_turbine_permille())
+                / 1000;
+            let tholin_pm = superpower.titan_tholin_permille();
+
+            // Stage 1: MethaneHarvesters extract raw liquid Hydrocarbons first.
+            for s in state.titan_structures.values().filter(|s| {
+                s.owner == id && s.operational() && s.kind == StructureKind::MethaneHarvester
+            }) {
+                let out = buildings::output(s.kind).scaled_permille(harvester_pm);
+                let hc = out.get(ResourceKind::Hydrocarbons);
+                hc_available = hc_available.saturating_add(hc);
+                titan_other_out = titan_other_out.saturating_add(&out);
+                let up = scale_titan_upkeep(buildings::upkeep(s.kind), titan_heating_pm);
+                titan_life_net = titan_life_net.saturating_add(&up.scaled_permille(-1000));
+            }
+
+            // Stage 2: Downstream consumers & power plants in canonical coordinate order.
+            for s in state.titan_structures.values().filter(|s| {
+                s.owner == id && s.operational() && s.kind != StructureKind::MethaneHarvester
+            }) {
+                if s.kind == StructureKind::Reactor {
+                    if initial_he3.saturating_sub(he3_used) < rules::REACTOR_HE3_UPKEEP {
+                        events.push(Event::ReactorHe3Starved {
+                            player: id,
+                            layer: LayerId::Titan,
+                        });
+                        continue;
+                    }
+                    he3_used = he3_used.saturating_add(rules::REACTOR_HE3_UPKEEP);
+                }
+                let up_raw = buildings::upkeep(s.kind);
+                let hc_need = up_raw.get(ResourceKind::Hydrocarbons);
+                if hc_need > 0 {
+                    if hc_available < hc_need {
+                        // Insufficient Hydrocarbons: facility stalls cleanly (no output, no upkeep).
+                        continue;
+                    }
+                    hc_available -= hc_need;
+                    hc_used = hc_used.saturating_add(hc_need);
+                }
+
+                let mut out = buildings::output(s.kind);
+                out = match s.kind {
+                    StructureKind::CryoTurbine => out.scaled_permille(turbine_pm),
+                    StructureKind::TholinRefinery => out.scaled_permille(tholin_pm),
+                    _ => out,
+                };
+                match s.kind {
+                    StructureKind::OceanDrill => {
+                        if let Some(slot) = active_titan_drills.get_mut(pi) {
+                            *slot += 1;
+                        }
+                    }
+                    StructureKind::AeroHub => {
+                        if let Some(slot) = active_titan_hubs.get_mut(pi) {
+                            *slot += 1;
+                        }
+                    }
+                    StructureKind::TitanSpaceport => {
+                        titan_spaceports_active += 1;
+                    }
+                    _ => {}
+                }
+                for (k, v) in out.iter() {
+                    if is_life_support(k) {
+                        titan_life_net = titan_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                    } else {
+                        titan_other_out = titan_other_out.saturating_add(&Stock::ZERO.with(k, v));
+                    }
+                }
+                let up = scale_titan_upkeep(
+                    up_raw.with(ResourceKind::Hydrocarbons, 0),
+                    titan_heating_pm,
+                );
+                titan_life_net = titan_life_net.saturating_add(&up.scaled_permille(-1000));
+            }
+        }
+
         let Some(p) = state.players.get_mut(pi) else {
             continue;
         };
@@ -206,11 +400,12 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             );
         }
         let mut net_report = life_net;
+        if he3_used > 0 {
+            net_report =
+                net_report.saturating_add(&Stock::ZERO.with(ResourceKind::Helium3, -he3_used));
+        }
         if shortage {
-            let credits = base_out.get(ResourceKind::Credits);
-            let reduced = credits.saturating_mul(1000 - penalty.clamp(0, 1000)) / 1000;
-            let gain = base_out
-                .saturating_add(&Stock::ZERO.with(ResourceKind::Credits, reduced - credits));
+            let gain = apply_credit_penalty(base_out, penalty);
             next = next.saturating_add_capped(&gain, rules::STOCK_CAP);
             net_report = net_report.saturating_add(&gain);
         } else {
@@ -219,9 +414,7 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
                 ResourceKind::Credits,
                 relays.saturating_mul(orbit::RELAY_CREDITS),
             ));
-            let credits = gain.get(ResourceKind::Credits);
-            let reduced = credits.saturating_mul(1000 - penalty.clamp(0, 1000)) / 1000;
-            gain = gain.saturating_add(&Stock::ZERO.with(ResourceKind::Credits, reduced - credits));
+            gain = apply_credit_penalty(gain, penalty);
             next = next.saturating_add_capped(&gain, rules::STOCK_CAP);
             net_report = net_report.saturating_add(&gain);
         }
@@ -230,38 +423,22 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
         let mut mars_shortage = false;
         let mut mars_net_report = mars_life_net;
         if has_mars_colony {
-            for k in rules::LIFE_SUPPORT {
-                let after = p
-                    .mars_life_stock
-                    .get(k)
-                    .saturating_add(mars_life_net.get(k));
-                if after < 0 {
-                    mars_shortage = true;
-                    events.push(Event::MarsLifeSupportShortage {
-                        player: id,
-                        resource: k,
-                    });
-                }
-            }
-            let mut next_mars = p
-                .mars_life_stock
-                .saturating_add_capped(&mars_life_net, rules::STOCK_CAP);
-            for k in rules::LIFE_SUPPORT {
-                if next_mars.get(k) < 0 {
-                    next_mars = next_mars.with(k, 0);
-                }
-            }
-            p.mars_life_stock = next_mars;
+            mars_shortage = resolve_isolated_life_support(
+                id,
+                &mut p.mars_life_stock,
+                &mars_life_net,
+                events,
+                |player, resource| Event::MarsLifeSupportShortage { player, resource },
+            );
 
-            let mut mars_gain = if mars_shortage {
-                mars_colony_out
-            } else {
-                mars_other_out.saturating_add(&mars_colony_out)
-            };
-            let mc = mars_gain.get(ResourceKind::Credits);
-            let mc_reduced = mc.saturating_mul(1000 - penalty.clamp(0, 1000)) / 1000;
-            mars_gain =
-                mars_gain.saturating_add(&Stock::ZERO.with(ResourceKind::Credits, mc_reduced - mc));
+            let mars_gain = apply_credit_penalty(
+                if mars_shortage {
+                    mars_colony_out
+                } else {
+                    mars_other_out.saturating_add(&mars_colony_out)
+                },
+                penalty,
+            );
             next = next.saturating_add_capped(&mars_gain, rules::STOCK_CAP);
             mars_net_report = mars_net_report.saturating_add(&mars_gain);
 
@@ -280,17 +457,69 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
             }
         }
 
-        // Negative lunar life-support stock is clamped to zero.
+        // Apply isolated Titan life support & Titan strategic output (including Hydrocarbon balance).
+        let mut titan_shortage = false;
+        let mut titan_net_report = titan_life_net;
+        if has_titan_colony {
+            titan_shortage = resolve_isolated_life_support(
+                id,
+                &mut p.titan_life_stock,
+                &titan_life_net,
+                events,
+                |player, resource| Event::TitanLifeSupportShortage { player, resource },
+            );
+            if titan_shortage {
+                if let Some(slot) = active_titan_drills.get_mut(pi) {
+                    *slot = 0;
+                }
+                if let Some(slot) = active_titan_hubs.get_mut(pi) {
+                    *slot = 0;
+                }
+            }
+
+            let mut titan_gain = if titan_shortage {
+                titan_colony_out
+            } else {
+                titan_other_out.saturating_add(&titan_colony_out)
+            };
+            if !titan_shortage
+                && titan_spaceports_active > 0
+                && titan_weather != TitanWeather::CryoSquall
+            {
+                let depot_bonus = (saturn_depots.saturating_mul(orbit::SATURN_DEPOT_EXPORT_BONUS))
+                    .min(orbit::SATURN_DEPOT_EXPORT_CAP);
+                let per_port = rules::TITAN_SPACEPORT_EXPORT.saturating_add(depot_bonus);
+                let exported = titan_spaceports_active.saturating_mul(per_port);
+                p.titan_goals.propellant_exported =
+                    p.titan_goals.propellant_exported.saturating_add(exported);
+                titan_gain = titan_gain
+                    .saturating_add(&Stock::ZERO.with(ResourceKind::Propellant, exported));
+            }
+            if hc_used > 0 {
+                titan_gain = titan_gain
+                    .saturating_add(&Stock::ZERO.with(ResourceKind::Hydrocarbons, -hc_used));
+            }
+            titan_gain = apply_credit_penalty(titan_gain, penalty);
+            next = next.saturating_add_capped(&titan_gain, rules::STOCK_CAP);
+            titan_net_report = titan_net_report.saturating_add(&titan_gain);
+        }
+
+        // Negative lunar life-support stock (and Hydrocarbons) are clamped to zero.
         for k in rules::LIFE_SUPPORT {
             if next.get(k) < 0 {
                 next = next.with(k, 0);
             }
+        }
+        if next.get(ResourceKind::Hydrocarbons) < 0 {
+            next = next.with(ResourceKind::Hydrocarbons, 0);
         }
         p.stock = next;
         p.last_net = net_report;
         p.in_shortage = shortage;
         p.mars_last_net = mars_net_report;
         p.mars_in_shortage = mars_shortage;
+        p.titan_last_net = titan_net_report;
+        p.titan_in_shortage = titan_shortage;
         p.shade = if shortage {
             0
         } else {
@@ -310,29 +539,30 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
         }
     }
 
-    // 4. Construction progresses (Moon and Mars).
-    for s in state.structures.values_mut() {
-        if s.build_left > 0 {
-            s.build_left -= 1;
-            if s.build_left == 0 {
-                events.push(Event::ConstructionCompleted {
-                    player: s.owner,
-                    kind: s.kind,
-                    coord: s.coord,
-                });
-            }
+    // 4. Construction progresses (Moon, Mars, and Titan).
+    advance_construction(&mut state.structures, events, |player, kind, coord| {
+        Event::ConstructionCompleted {
+            player,
+            kind,
+            coord,
         }
-    }
-    for s in state.mars_structures.values_mut() {
-        if s.build_left > 0 {
-            s.build_left -= 1;
-            if s.build_left == 0 {
-                events.push(Event::MarsConstructionCompleted {
-                    player: s.owner,
-                    kind: s.kind,
-                    coord: s.coord,
-                });
-            }
+    });
+    advance_construction(&mut state.mars_structures, events, |player, kind, coord| {
+        Event::MarsConstructionCompleted {
+            player,
+            kind,
+            coord,
         }
-    }
+    });
+    advance_construction(
+        &mut state.titan_structures,
+        events,
+        |player, kind, coord| Event::TitanConstructionCompleted {
+            player,
+            kind,
+            coord,
+        },
+    );
+
+    (active_titan_drills, active_titan_hubs)
 }

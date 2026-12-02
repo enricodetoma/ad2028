@@ -2,7 +2,7 @@
 
 use ad2028_core::{
     Event, Game, GameSetup, GoalId, MarsGoalId, PlayerId, PlayerPhase, PlayerView, ScenarioKit,
-    SetupError, Submission, Superpower, VictoryMode,
+    SetupError, Submission, Superpower, TitanGoalId, TitanWeather, VictoryMode,
 };
 
 use crate::{decide, AiParams};
@@ -17,15 +17,21 @@ pub enum SimMode {
     Full,
     /// Standalone Mars scenario starting directly on Mars (`VictoryMode::MarsScenario`).
     Mars,
+    /// Grand Moon-to-Mars-to-Titan campaign (`VictoryMode::GrandCampaign`).
+    Grand,
+    /// Standalone Titan scenario starting directly on Titan (`VictoryMode::TitanScenario`).
+    Titan,
 }
 
 impl SimMode {
-    /// Parses `phase1`, `full` or `mars`.
+    /// Parses `phase1`, `full`, `mars`, `grand`, or `titan`.
     pub fn parse(s: &str) -> Option<SimMode> {
         match s {
             "phase1" => Some(SimMode::Phase1),
             "full" => Some(SimMode::Full),
             "mars" => Some(SimMode::Mars),
+            "grand" => Some(SimMode::Grand),
+            "titan" => Some(SimMode::Titan),
             _ => None,
         }
     }
@@ -36,6 +42,8 @@ impl SimMode {
             SimMode::Phase1 => "phase1",
             SimMode::Full => "full",
             SimMode::Mars => "mars",
+            SimMode::Grand => "grand",
+            SimMode::Titan => "titan",
         }
     }
 }
@@ -57,6 +65,12 @@ pub struct PlayerOutcome {
     pub mars_goal_turns: [Option<u32>; MarsGoalId::COUNT],
     /// Turn all three Mars goals were completed.
     pub mars_finished: Option<u32>,
+    /// Turn the expedition arrived on Titan.
+    pub titan_arrival: Option<u32>,
+    /// Turn each Phase 3 goal was completed.
+    pub titan_goal_turns: [Option<u32>; TitanGoalId::COUNT],
+    /// Turn all three Titan goals were completed.
+    pub titan_finished: Option<u32>,
     /// Orders submitted.
     pub orders: u32,
     /// Orders rejected.
@@ -74,6 +88,10 @@ pub struct GameOutcome {
     pub pioneers: Vec<PlayerId>,
     /// Seats on the winning Mars campaign team.
     pub mars_winners: Vec<PlayerId>,
+    /// Seats that unlocked Titan first.
+    pub titan_pioneers: Vec<PlayerId>,
+    /// Seats on the winning Titan / Grand campaign team.
+    pub titan_winners: Vec<PlayerId>,
     /// Highest Earth anomaly seen.
     pub anomaly_peak: i64,
     /// Highest Earth disaster level seen.
@@ -88,6 +106,10 @@ pub struct GameOutcome {
     pub mars_shortages: u32,
     /// Mars dust storms triggered over the game.
     pub dust_storms: u32,
+    /// Titan-local life-support shortage events over the game.
+    pub titan_shortages: u32,
+    /// Titan cryogenic squalls triggered over the game.
+    pub titan_squalls: u32,
     /// Final state hash (determinism checks).
     pub final_hash: u64,
 }
@@ -116,6 +138,13 @@ pub fn play_game_with_mode(
         }
     } else if mode == SimMode::Full {
         effective_setup.victory_mode = VictoryMode::FullCampaign;
+    } else if mode == SimMode::Grand {
+        effective_setup.victory_mode = VictoryMode::GrandCampaign;
+    } else if mode == SimMode::Titan {
+        effective_setup.victory_mode = VictoryMode::TitanScenario;
+        if effective_setup.kit.is_none() {
+            effective_setup.kit = Some(ScenarioKit::TitanStart);
+        }
     }
 
     let mut game = Game::new(effective_setup)?;
@@ -134,12 +163,17 @@ pub fn play_game_with_mode(
                 mars_arrival: p.mars_arrival,
                 mars_goal_turns: [None; MarsGoalId::COUNT],
                 mars_finished: None,
+                titan_arrival: p.titan_arrival,
+                titan_goal_turns: [None; TitanGoalId::COUNT],
+                titan_finished: None,
                 orders: 0,
                 rejected: 0,
             })
             .collect(),
         pioneers: Vec::new(),
         mars_winners: Vec::new(),
+        titan_pioneers: Vec::new(),
+        titan_winners: Vec::new(),
         anomaly_peak: game.state().anomaly(),
         climate_level_max: 0,
         hex_contests: 0,
@@ -147,6 +181,8 @@ pub fn play_game_with_mode(
         shortages: 0,
         mars_shortages: 0,
         dust_storms: 0,
+        titan_shortages: 0,
+        titan_squalls: 0,
         final_hash: 0,
     };
     while out.turns < max_turns {
@@ -178,13 +214,18 @@ pub fn play_game_with_mode(
                         o.rejected += 1;
                     }
                 }
-                Event::HexContested { .. } | Event::MarsHexContested { .. } => {
-                    out.hex_contests += 1
-                }
+                Event::HexContested { .. }
+                | Event::MarsHexContested { .. }
+                | Event::TitanHexContested { .. } => out.hex_contests += 1,
                 Event::SlotContested { .. } => out.slot_contests += 1,
                 Event::LifeSupportShortage { .. } => out.shortages += 1,
                 Event::MarsLifeSupportShortage { .. } => out.mars_shortages += 1,
                 Event::MarsDustStormStarted { .. } => out.dust_storms += 1,
+                Event::TitanLifeSupportShortage { .. } => out.titan_shortages += 1,
+                Event::TitanWeatherChanged {
+                    weather: TitanWeather::CryoSquall,
+                    ..
+                } => out.titan_squalls += 1,
                 _ => {}
             }
         }
@@ -200,13 +241,27 @@ pub fn play_game_with_mode(
                 o.mars_arrival = p.mars_arrival.or(Some(out.turns));
             }
             o.mars_goal_turns = p.mars_goals.done;
-            if p.phase == PlayerPhase::Phase2Complete && o.mars_finished.is_none() {
+            if matches!(
+                p.phase,
+                PlayerPhase::Phase2Complete | PlayerPhase::Phase3 | PlayerPhase::Phase3Complete
+            ) && o.mars_finished.is_none()
+            {
                 o.mars_finished = p.mars_goals.done.iter().flatten().max().copied();
+            }
+            if st.titan_colonies().contains_key(&p.id) && o.titan_arrival.is_none() {
+                o.titan_arrival = p.titan_arrival.or(Some(out.turns));
+            }
+            o.titan_goal_turns = p.titan_goals.done;
+            if p.phase == PlayerPhase::Phase3Complete && o.titan_finished.is_none() {
+                o.titan_finished = p.titan_goals.done.iter().flatten().max().copied();
             }
         }
         let done = match mode {
             SimMode::Phase1 => out.players.iter().all(|o| o.finished.is_some()),
             SimMode::Full | SimMode::Mars => out.players.iter().all(|o| o.mars_finished.is_some()),
+            SimMode::Grand | SimMode::Titan => {
+                out.players.iter().all(|o| o.titan_finished.is_some())
+            }
         };
         if done {
             break;
@@ -214,6 +269,8 @@ pub fn play_game_with_mode(
     }
     out.pioneers = game.state().pioneers().to_vec();
     out.mars_winners = game.state().mars_winners().to_vec();
+    out.titan_pioneers = game.state().titan_pioneers().to_vec();
+    out.titan_winners = game.state().titan_winners().to_vec();
     out.final_hash = game.state().state_hash();
     Ok(out)
 }
@@ -373,5 +430,64 @@ mod tests {
         let params = [AiParams::hard(1), AiParams::normal(1), AiParams::easy(1)];
         let o = play_game(&setup, &params, 400).expect("game");
         assert_eq!(o.players.len(), 3);
+    }
+
+    #[test]
+    fn normal_ai_completes_standalone_titan_scenario_for_every_seat() {
+        for seed in [2028u64, 7, 42] {
+            let setup = GameSetup::titan_scenario(seed, 4);
+            let o = play_game_with_mode(&setup, &[AiParams::normal(seed)], 180, SimMode::Titan)
+                .expect("titan game");
+            assert!(
+                o.players.iter().all(|p| p.titan_finished.is_some()),
+                "seed {seed}: {:?}",
+                o.players
+                    .iter()
+                    .map(|p| p.titan_finished)
+                    .collect::<Vec<_>>()
+            );
+            assert!(!o.titan_winners.is_empty());
+        }
+    }
+
+    #[test]
+    fn harder_levels_finish_titan_earlier_on_average() {
+        let mean_titan = |params: AiParams| -> u32 {
+            let mut total = 0;
+            let mut n = 0;
+            for seed in [3u64, 4, 5, 6] {
+                let setup = GameSetup::titan_scenario(seed, 3);
+                let o = play_game_with_mode(&setup, &[params], 220, SimMode::Titan).expect("game");
+                for p in &o.players {
+                    total += p.titan_finished.unwrap_or(220);
+                    n += 1;
+                }
+            }
+            total / n
+        };
+        let (easy, normal, hard) = (
+            mean_titan(AiParams::easy(1)),
+            mean_titan(AiParams::normal(1)),
+            mean_titan(AiParams::hard(1)),
+        );
+        assert!(hard <= normal, "titan hard {hard} vs normal {normal}");
+        assert!(normal < easy, "titan normal {normal} vs easy {easy}");
+    }
+
+    #[test]
+    fn normal_ai_completes_grand_campaign_for_every_seat() {
+        let setup = GameSetup::grand_campaign(2028, 3);
+        let o = play_game_with_mode(&setup, &[AiParams::normal(2028)], 350, SimMode::Grand)
+            .expect("grand game");
+        assert!(
+            o.players.iter().all(|p| p.titan_finished.is_some()),
+            "grand: {:?}",
+            o.players
+                .iter()
+                .map(|p| p.titan_finished)
+                .collect::<Vec<_>>()
+        );
+        assert!(!o.titan_pioneers.is_empty());
+        assert!(!o.titan_winners.is_empty());
     }
 }

@@ -9,6 +9,7 @@ import { GuestSession, HostSession, type LobbyState } from './net-session';
 import { RelayClient, createRoom, relayBase, wsUrl, type RelayLink } from './relay-client';
 import { getCloudSave, putCloudSave } from './cloud-save';
 import { getSave, putSave } from './saves';
+import type { VictoryModeKey } from './protocol';
 import type { GameSession, Transport } from './session';
 import type { ClientMsg } from '../../server/src/protocol';
 
@@ -21,6 +22,7 @@ interface HostRecord {
   hostToken: string;
   seatCount: number;
   aiLevel: 'easy' | 'normal' | 'hard';
+  victoryMode: VictoryModeKey;
   timerSeconds: number | null;
   seed: string;
   radius: number;
@@ -102,6 +104,20 @@ export function initOnline(ctx: OnlineContext): {
       ...(['easy', 'normal', 'hard'] as const).map((k) =>
         h('option', { value: k, selected: k === prev }, tr.t(`newgame.difficulty.${k}`)),
       ),
+    );
+    const mode = byId<HTMLSelectElement>('host-mode');
+    const prevM = mode.value || 'full_campaign';
+    put(
+      mode,
+      ...(
+        [
+          'grand_campaign',
+          'full_campaign',
+          'mars_scenario',
+          'titan_scenario',
+          'phase1_only',
+        ] as const
+      ).map((k) => h('option', { value: k, selected: k === prevM }, tr.t(`newgame.mode.${k}`))),
     );
     const timer = byId<HTMLSelectElement>('host-timer');
     const prevT = timer.value || 'off';
@@ -283,6 +299,7 @@ export function initOnline(ctx: OnlineContext): {
       missedBeforeAi: 3,
       seed: rec.seed,
       radius: rec.radius,
+      victoryMode: rec.victoryMode,
       onSave: (save) => {
         void putSave(HOST_SAVE_SLOT, save).catch(() => undefined);
         // A second, encrypted copy on the relay (it stays blind to the content).
@@ -339,6 +356,7 @@ export function initOnline(ctx: OnlineContext): {
           hostToken: host_token,
           seatCount,
           aiLevel: byId<HTMLSelectElement>('host-difficulty').value as HostRecord['aiLevel'],
+          victoryMode: byId<HTMLSelectElement>('host-mode').value as VictoryModeKey,
           timerSeconds: timer?.seconds ?? null,
           seed: /^\d+$/.test(seedText) ? seedText : randomSeed(),
           radius: 24,

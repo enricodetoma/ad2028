@@ -200,10 +200,10 @@ test("the tutorial lists eight lessons in teaching order", async ({ page }) => {
   await ready(page);
   await page.locator("#btn-tutorial").click();
   const lessons = page.locator("#tutorial-list button");
-  await expect(lessons).toHaveCount(8);
+  await expect(lessons).toHaveCount(9);
   await expect(lessons.first()).toContainText("1. Reading the screen");
   await expect(lessons.first()).toContainText("A guided tour");
-  await expect(lessons.last()).toContainText("8. Colonising Mars");
+  await expect(lessons.last()).toContainText("9. Colonising Titan");
 });
 
 test('the screen tour explains each part, needs only "Got it" and leads to the next lesson', async ({
@@ -273,7 +273,7 @@ test("a first visit offers the tour once, and the tour can be driven from the ke
   // From the help dialog the lessons stay reachable.
   await page.keyboard.press("?");
   await page.locator("#help-tutorial").click();
-  await expect(page.locator("#tutorial-list button")).toHaveCount(8);
+  await expect(page.locator("#tutorial-list button")).toHaveCount(9);
   await page.getByRole("button", { name: /Reading the screen/ }).click();
   const card = page.locator("#tutorial");
   // Keyboard only: the card is rebuilt at every step, so focus must stay on its button.

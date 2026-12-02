@@ -22,6 +22,7 @@ import {
   type PlayerViewMsg,
   type RulesMsg,
   type TurnResolvedMsg,
+  type VictoryModeKey,
 } from './protocol';
 import type { LinkStatus, RelayLink } from './relay-client';
 import type { GameSession, SessionStatus, Transport } from './session';
@@ -54,6 +55,7 @@ export interface HostSessionOptions {
   missedBeforeAi: number;
   seed: string;
   radius: number;
+  victoryMode?: VictoryModeKey;
   teams?: (number | null)[];
   /** Called after every resolved turn with the engine save (autosave). */
   onSave?(save: string): void;
@@ -138,6 +140,9 @@ export class HostSession implements GameSession {
       radius: this.o.radius,
       players: this.o.seatCount,
       seats,
+      ...(this.o.victoryMode ? { victory_mode: this.o.victoryMode } : {}),
+      ...(this.o.victoryMode === 'mars_scenario' ? { kit: 'mars_start' } : {}),
+      ...(this.o.victoryMode === 'titan_scenario' ? { kit: 'titan_start' } : {}),
       ...(this.o.teams ? { teams: this.o.teams } : this.teamsFromLobby()),
     };
     this.coordinator = new HostCoordinator({
@@ -260,7 +265,7 @@ export class HostSession implements GameSession {
     return this.started().hostView();
   }
 
-  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]> {
+  validSites(kind: string, layer?: 'mars' | 'titan'): Promise<[number, number][]> {
     return this.started().hostSites(kind, layer);
   }
 
@@ -516,7 +521,7 @@ export class GuestSession implements GameSession {
     return this.viewMsg;
   }
 
-  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]> {
+  validSites(kind: string, layer?: 'mars' | 'titan'): Promise<[number, number][]> {
     return new Promise((resolve) => {
       const key = layer ? `${layer}:${kind}` : kind;
       this.sitesWaiters.set(key, resolve);

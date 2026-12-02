@@ -286,9 +286,15 @@ async function main(): Promise<void> {
     const mode = byId<HTMLSelectElement>('ng-mode');
     const prevMode = mode.value || 'full_campaign';
     mode.replaceChildren(
-      ...(['full_campaign', 'mars_scenario', 'phase1_only'] as const).map((k) =>
-        h('option', { value: k, selected: k === prevMode }, tr.t(`newgame.mode.${k}`)),
-      ),
+      ...(
+        [
+          'grand_campaign',
+          'full_campaign',
+          'mars_scenario',
+          'titan_scenario',
+          'phase1_only',
+        ] as const
+      ).map((k) => h('option', { value: k, selected: k === prevMode }, tr.t(`newgame.mode.${k}`))),
     );
   }
 
@@ -327,6 +333,7 @@ async function main(): Promise<void> {
       seats: ['human', ...Array.from({ length: opponents }, () => level)],
       victory_mode: mode,
       ...(mode === 'mars_scenario' ? { kit: 'mars_start' } : {}),
+      ...(mode === 'titan_scenario' ? { kit: 'titan_start' } : {}),
     };
     if (chosen !== 'auto') {
       config.superpowers = [

@@ -10,9 +10,9 @@ use crate::state::StructureKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum OrderPhase {
-    /// Founding and demolishing structures on Moon and Mars.
+    /// Founding and demolishing structures on Moon, Mars, and Titan.
     Construction = 0,
-    /// Earth cargo, Mars supply pods, orbital launches, and colony ship transit.
+    /// Earth cargo, supply pods, orbital launches, and interplanetary transit.
     Logistics = 1,
     /// Treaties, war, sabotage and gifts.
     Diplomacy = 2,
@@ -80,6 +80,22 @@ pub enum Order {
     SendMarsSupply,
     /// Launch the colony ship to Mars: needs Phase 1 complete and an operational Shipyard.
     LaunchColonyShip,
+    /// Launch an expedition ship to Titan: needs Phase 2 complete, lunar Shipyard, and MarsLaunchpad.
+    LaunchTitanExpedition,
+    /// Build on the Titan layer (needs a Titan colony).
+    BuildTitan {
+        /// What to build (`TITAN_BUILDABLE`).
+        kind: StructureKind,
+        /// Target hex on the Titan surface.
+        coord: HexCoord,
+    },
+    /// Demolish an own structure on the Titan layer (cannot demolish the colony centre).
+    DemolishTitan {
+        /// Target hex on Titan.
+        coord: HexCoord,
+    },
+    /// Send an emergency Titan life-support supply pod (prefers MarsLaunchpad, falls back to Moon).
+    SendTitanSupply,
     /// Give Credits to a teammate.
     GiftCredits {
         /// Receiving teammate.
@@ -95,12 +111,16 @@ impl Order {
         match self {
             Order::Build { .. }
             | Order::BuildMars { .. }
+            | Order::BuildTitan { .. }
             | Order::Demolish { .. }
-            | Order::DemolishMars { .. } => OrderPhase::Construction,
+            | Order::DemolishMars { .. }
+            | Order::DemolishTitan { .. } => OrderPhase::Construction,
             Order::RequestCargo
             | Order::Launch { .. }
             | Order::LaunchColonyShip
-            | Order::SendMarsSupply => OrderPhase::Logistics,
+            | Order::LaunchTitanExpedition
+            | Order::SendMarsSupply
+            | Order::SendTitanSupply => OrderPhase::Logistics,
             Order::ProposeTreaty { .. }
             | Order::AcceptTreaty { .. }
             | Order::DeclareWar { .. }
@@ -167,6 +187,8 @@ pub enum RejectReason {
     NoProposal = 20,
     /// Not allowed yet: the order needs a phase or unlock the player has not reached.
     NotReady = 21,
+    /// Titan orbital launch halted by an active cryogenic squall (`TitanWeather::CryoSquall`).
+    SquallBlocked = 22,
 }
 
 impl RejectReason {
@@ -195,6 +217,7 @@ impl RejectReason {
             RejectReason::NotAtWar => "not_at_war",
             RejectReason::NoProposal => "no_proposal",
             RejectReason::NotReady => "not_ready",
+            RejectReason::SquallBlocked => "squall_blocked",
         }
     }
 

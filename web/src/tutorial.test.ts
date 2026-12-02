@@ -30,6 +30,7 @@ describe('every shipped scenario', () => {
       'orbit',
       'climate',
       'mars',
+      'titan',
     ]);
     for (const loc of ['en', 'it'] as const) {
       const tr = createTranslator(loc);
@@ -293,7 +294,8 @@ describe('explanation steps and progress', () => {
     expect(nextScenario('interface')?.id).toBe('basics');
     expect(nextScenario('orbit')?.id).toBe('climate');
     expect(nextScenario('climate')?.id).toBe('mars');
-    expect(nextScenario('mars')).toBeUndefined();
+    expect(nextScenario('mars')?.id).toBe('titan');
+    expect(nextScenario('titan')).toBeUndefined();
     expect(nextScenario('nope')).toBeUndefined();
   });
 

@@ -31,9 +31,9 @@ pub struct TurnPlan {
     pub occupied: Vec<bool>,
     pub own_demolishable: Vec<bool>,
     /// Turn-start occupied orbital slots per `OrbitalNode::code()`.
-    pub occupied_slots: [u32; 7],
+    pub occupied_slots: [u32; OrbitalNode::ALL.len()],
     /// Launches queued this turn per `OrbitalNode::code()`.
-    pub queued_launches: [u32; 7],
+    pub queued_launches: [u32; OrbitalNode::ALL.len()],
     /// Queued builds per `BUILDABLE` index this turn.
     pub queued_builds_by_kind: [u32; NUM_BUILD_KINDS],
     /// Queued `ShipyardModule` launches to `LunarOrbit` or `L2` this turn.
@@ -84,7 +84,7 @@ impl TurnPlan {
         let launchpad_left = lp_ops.saturating_mul(orbit::LAUNCHPAD_CAPACITY);
         let launchers_total = mass_driver_left.saturating_add(launchpad_left);
 
-        let mut occupied_slots = [0u32; 7];
+        let mut occupied_slots = [0u32; OrbitalNode::ALL.len()];
         for (_, sat) in &view.satellites {
             let code = sat.node.code() as usize;
             if let Some(slot) = occupied_slots.get_mut(code) {
@@ -106,7 +106,7 @@ impl TurnPlan {
             occupied,
             own_demolishable,
             occupied_slots,
-            queued_launches: [0; 7],
+            queued_launches: [0; OrbitalNode::ALL.len()],
             queued_builds_by_kind: [0; NUM_BUILD_KINDS],
             queued_shipyard_modules: 0,
             orders: Vec::with_capacity(rules::MAX_ORDERS_PER_TURN),

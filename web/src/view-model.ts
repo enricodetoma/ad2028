@@ -14,6 +14,9 @@ import {
   type RulesMsg,
   type Stock,
   type StructureMsg,
+  type SurfaceLayerKey,
+  type TitanGoalKey,
+  type TitanWeatherKey,
 } from './protocol';
 import type { Overlay, StructureMark } from './renderer';
 
@@ -24,9 +27,14 @@ export function mapFromView(v: PlayerViewMsg): MapData {
   return mapFromTiles(v.radius, v.tiles);
 }
 
-/** The Mars layer as `MapData` (every hex known), or `undefined` before the colony ship arrived. */
+/** The Mars layer as `MapData`, or `undefined` before the colony ship arrived. */
 export function marsMapFromView(v: PlayerViewMsg): MapData | undefined {
   return v.mars ? mapFromTiles(v.mars.radius, v.mars.tiles) : undefined;
+}
+
+/** The Titan layer as `MapData`, or `undefined` before the Titan expedition arrived. */
+export function titanMapFromView(v: PlayerViewMsg): MapData | undefined {
+  return v.titan ? mapFromTiles(v.titan.radius, v.titan.tiles) : undefined;
 }
 
 /** Five numbers per tile (terrain, light, deposit kind + 1, deposit amount, elevation), row-major. */
@@ -95,6 +103,10 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
       return scale(rules.cargo_cost, perks.cargo_cost_permille);
     case 'launch': {
       const sat = rules.satellites.find((s) => s.kind === order.kind);
+      if (order.to === 'titan_orbit') {
+        const launch = scale(rules.titan_spaceport_launch_cost, perks.launch_cost_permille);
+        return sat ? add(sat.cost, launch) : launch;
+      }
       // The launcher actually used is decided by the core; the cheaper mass driver is assumed here
       // when the player owns an operational one (an estimate, the core has the last word).
       const hasDriver = v.structures.some(
@@ -110,12 +122,22 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
       return rules.sabotage_cost;
     case 'launch_colony_ship':
       return perks.mars_ship_cost;
+    case 'launch_titan_expedition':
+      return perks.titan_ship_cost;
     case 'send_mars_supply':
       return scale(rules.mars_supply_cost, perks.mars_supply_cost_permille);
+    case 'send_titan_supply':
+      return perks.titan_supply_cost;
     case 'build_mars': {
       const rule = rules.buildings.find((b) => b.kind === order.kind);
       return rule
         ? scale(scale(rule.cost, perks.build_cost_permille), perks.mars_cost_permille)
+        : zeroStock();
+    }
+    case 'build_titan': {
+      const rule = rules.buildings.find((b) => b.kind === order.kind);
+      return rule
+        ? scale(scale(rule.cost, perks.build_cost_permille), perks.titan_cost_permille)
         : zeroStock();
     }
     case 'gift_credits': {
@@ -125,6 +147,7 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
     }
     case 'demolish':
     case 'demolish_mars':
+    case 'demolish_titan':
     case 'propose_treaty':
     case 'accept_treaty':
     case 'declare_war':
@@ -143,12 +166,12 @@ export function ownStructures(v: PlayerViewMsg): StructureMsg[] {
   return v.structures.filter((s) => s.owner === v.viewer);
 }
 
-/** Turns of construction a building will take for this player on Moon or Mars. */
+/** Turns of construction a building will take for this player on Moon, Mars, or Titan. */
 export function buildTurns(
   v: PlayerViewMsg,
   rules: RulesMsg,
   kind: BuildingKey,
-  layer: 'moon' | 'mars' = 'moon',
+  layer: SurfaceLayerKey = 'moon',
 ): number {
   const base = rules.buildings.find((b) => b.kind === kind)?.build_turns ?? 0;
   if (base === 0) return 0;
@@ -156,6 +179,13 @@ export function buildTurns(
     return Math.max(
       1,
       base + 1 - v.own.perks.build_turns_bonus - v.own.perks.mars_build_turns_bonus,
+    );
+  }
+  if (layer === 'titan') {
+    const drillBonus = kind === 'ocean_drill' ? v.own.perks.titan_drill_turns_bonus : 0;
+    return Math.max(
+      1,
+      base + 1 - v.own.perks.build_turns_bonus - v.own.perks.titan_build_turns_bonus - drillBonus,
     );
   }
   return Math.max(1, base - v.own.perks.build_turns_bonus);
@@ -174,6 +204,13 @@ export interface GoalStatus {
 
 export interface MarsGoalStatus {
   key: MarsGoalKey;
+  doneTurn: number | null;
+  current: number;
+  target: number;
+}
+
+export interface TitanGoalStatus {
+  key: TitanGoalKey;
   doneTurn: number | null;
   current: number;
   target: number;
@@ -220,6 +257,39 @@ export function marsGoals(v: PlayerViewMsg, rules: RulesMsg): MarsGoalStatus[] {
       doneTurn: g.done.terraforming,
       current: Math.min(g.atmo_contributed, rules.mars_atmo_player_target),
       target: rules.mars_atmo_player_target,
+    },
+  ];
+}
+
+/** All three Phase 3 Titan goal statuses, once Titan is active for this player. */
+export function titanGoals(v: PlayerViewMsg, rules: RulesMsg): TitanGoalStatus[] {
+  if (
+    v.own.phase !== 'phase3' &&
+    v.own.phase !== 'phase3_complete' &&
+    v.victory_mode !== 'titan_scenario' &&
+    v.titan === null
+  ) {
+    return [];
+  }
+  const g = v.own.titan_goals;
+  return [
+    {
+      key: 'cryo_foothold',
+      doneTurn: g.done.cryo_foothold,
+      current: Math.min(g.foothold_streak, rules.titan_foothold_turns),
+      target: rules.titan_foothold_turns,
+    },
+    {
+      key: 'hydrocarbon_hub',
+      doneTurn: g.done.hydrocarbon_hub,
+      current: Math.min(g.propellant_exported, rules.titan_propellant_export_target),
+      target: rules.titan_propellant_export_target,
+    },
+    {
+      key: 'subsurface_ocean',
+      doneTurn: g.done.subsurface_ocean,
+      current: Math.min(g.ocean_science, rules.titan_ocean_player_target),
+      target: rules.titan_ocean_player_target,
     },
   ];
 }
@@ -372,7 +442,59 @@ export function marsOverlayFromView(v: PlayerViewMsg, map: MapData, draft: Draft
   };
 }
 
+/** Overlay for the Titan surface (colonies, Titan structures, haze fog of war, build ghosts). */
+export function titanOverlayFromView(v: PlayerViewMsg, map: MapData, draft: DraftView): Overlay {
+  const t = v.titan;
+  const structures: StructureMark[] = [
+    ...(t?.colonies ?? []).map((c) => ({
+      q: c.q,
+      r: c.r,
+      kind: 'base' as const,
+      owner: c.owner,
+      building: false,
+      ghost: false,
+    })),
+    ...(t?.structures ?? []).map((s) => ({
+      q: s.q,
+      r: s.r,
+      kind: s.kind,
+      owner: s.owner,
+      building: s.build_left > 0,
+      ghost: false,
+    })),
+  ];
+  for (const o of draft.orders) {
+    if (o.type === 'build_titan') {
+      structures.push({
+        q: o.q,
+        r: o.r,
+        kind: o.kind,
+        owner: v.viewer,
+        building: true,
+        ghost: true,
+      });
+    }
+  }
+  const highlights = new Set<number>();
+  for (const [q, r] of draft.highlights) {
+    const i = indexOf(map.radius, q, r);
+    if (i >= 0) highlights.add(i);
+  }
+  return {
+    structures,
+    visible: t ? [...t.visible].map((c) => c === '1') : map.tiles.map(() => false),
+    highlights,
+    selected: draft.selected,
+    ...(draft.pings && draft.pings.length > 0 ? { pings: draft.pings } : {}),
+  };
+}
+
 const DUST_SOLAR_PERMILLE = { clear: 1000, regional: 500, global: 250 } as const;
+const TITAN_WEATHER_HEATING: Record<TitanWeatherKey, number> = {
+  haze: 1000,
+  methane_rain: 1250,
+  cryo_squall: 1600,
+};
 
 /** Expected Mars-local net per turn (Oxygen/Water/Food/Energy follow dust storm solar attenuation). */
 export function projectedMarsNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
@@ -391,6 +513,29 @@ export function projectedMarsNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
     }
     net = add(net, out);
     net = sub(net, rule.upkeep);
+  }
+  return net;
+}
+
+/** Expected Titan-local net per turn (follows current methane weather scaling). */
+export function projectedTitanNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
+  let net = zeroStock();
+  if (!v.titan) return net;
+  const byKind = new Map(rules.buildings.map((b) => [b.kind, b]));
+  const heatPm = v.titan.heating_permille || TITAN_WEATHER_HEATING[v.titan.weather];
+  for (const s of v.titan.structures) {
+    if (s.owner !== v.viewer || s.build_left !== 0) continue;
+    const rule = byKind.get(s.kind);
+    if (!rule) continue;
+    let out = rule.output;
+    if (s.kind === 'cryo_turbine') out = scale(out, v.titan.turbine_permille);
+    else if (s.kind === 'methane_harvester') out = scale(out, v.titan.harvester_permille);
+    net = add(net, out);
+    const up = { ...rule.upkeep };
+    if (s.kind === 'habitat' || s.kind === 'aero_hub' || s.kind === 'ocean_drill') {
+      up.energy = Math.trunc((up.energy * heatPm) / 1000);
+    }
+    net = sub(net, up);
   }
   return net;
 }
@@ -429,6 +574,21 @@ export function projectedNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
       for (const k of RESOURCE_KEYS) {
         if (k === 'oxygen' || k === 'water' || k === 'food' || k === 'energy') continue;
         net[k] += rule.output[k] - rule.upkeep[k];
+      }
+    }
+  }
+  if (v.titan) {
+    for (const s of v.titan.structures) {
+      if (s.owner !== v.viewer || s.build_left !== 0) continue;
+      const rule = byKind.get(s.kind);
+      if (!rule) continue;
+      const out =
+        s.kind === 'methane_harvester'
+          ? scale(rule.output, v.titan.harvester_permille)
+          : rule.output;
+      for (const k of RESOURCE_KEYS) {
+        if (k === 'oxygen' || k === 'water' || k === 'food' || k === 'energy') continue;
+        net[k] += out[k] - rule.upkeep[k];
       }
     }
   }

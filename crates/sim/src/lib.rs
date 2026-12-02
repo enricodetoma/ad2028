@@ -19,7 +19,7 @@ use std::sync::Mutex;
 pub use ad2028_ai::selfplay::SimMode;
 use ad2028_ai::selfplay::{play_game_with_mode, GameOutcome};
 use ad2028_ai::AiParams;
-use ad2028_core::{GameSetup, GoalId, MarsGoalId, Superpower};
+use ad2028_core::{GameSetup, GoalId, MarsGoalId, Superpower, TitanGoalId};
 
 /// AI strength mix for a batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +76,7 @@ pub struct BatchConfig {
     pub max_turns: u32,
     /// AI strength.
     pub difficulty: Difficulty,
-    /// Simulation mode (`Phase1`, `Full`, or `Mars`).
+    /// Simulation mode (`Phase1`, `Full`, `Mars`, `Grand`, or `Titan`).
     pub mode: SimMode,
     /// Worker threads (at least 1).
     pub jobs: usize,
@@ -164,6 +164,24 @@ pub struct Report {
     pub mars_finish_by_superpower: [(u64, usize); Superpower::ALL.len()],
     /// Games won by a Martian Pioneer vs total games with a Mars winner.
     pub pioneer_mars_wins: usize,
+    /// Seats that finished all 3 Titan goals within the turn limit.
+    pub titan_finished_seats: usize,
+    /// Sorted Titan campaign finish turns.
+    pub titan_finish_turns: Vec<u32>,
+    /// Games with at least one Titan campaign winner.
+    pub titan_games_with_winner: usize,
+    /// Sorted turn of the first Titan winner per game.
+    pub titan_winner_turns: Vec<u32>,
+    /// Sorted Titan arrival turns.
+    pub titan_arrival_turns: Vec<u32>,
+    /// Per Titan goal: sorted completion turns.
+    pub titan_goal_turns: [Vec<u32>; TitanGoalId::COUNT],
+    /// Per superpower: (seats, Titan campaign wins).
+    pub titan_win_by_superpower: [(usize, usize); Superpower::ALL.len()],
+    /// Per superpower: (sum of Titan finish turns, seats that finished Titan).
+    pub titan_finish_by_superpower: [(u64, usize); Superpower::ALL.len()],
+    /// Games won by a Saturnian Pioneer vs total games with a Titan winner.
+    pub pioneer_titan_wins: usize,
     /// Mean of the anomaly peak, in whole units.
     pub anomaly_peak_mean: i64,
     /// Games whose climate reached each disaster level 0..=3.
@@ -178,6 +196,10 @@ pub struct Report {
     pub mars_shortages: u64,
     /// Total Mars dust storms triggered.
     pub dust_storms: u64,
+    /// Total Titan life-support shortage events.
+    pub titan_shortages: u64,
+    /// Total Titan cryogenic squalls triggered.
+    pub titan_squalls: u64,
     /// Total orders submitted.
     pub orders: u64,
     /// Total orders rejected.
@@ -209,6 +231,15 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         mars_win_by_superpower: [(0, 0); Superpower::ALL.len()],
         mars_finish_by_superpower: [(0, 0); Superpower::ALL.len()],
         pioneer_mars_wins: 0,
+        titan_finished_seats: 0,
+        titan_finish_turns: Vec::new(),
+        titan_games_with_winner: 0,
+        titan_winner_turns: Vec::new(),
+        titan_arrival_turns: Vec::new(),
+        titan_goal_turns: Default::default(),
+        titan_win_by_superpower: [(0, 0); Superpower::ALL.len()],
+        titan_finish_by_superpower: [(0, 0); Superpower::ALL.len()],
+        pioneer_titan_wins: 0,
         anomaly_peak_mean: 0,
         climate_level_games: [0; 4],
         hex_contests: 0,
@@ -216,6 +247,8 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         shortages: 0,
         mars_shortages: 0,
         dust_storms: 0,
+        titan_shortages: 0,
+        titan_squalls: 0,
         orders: 0,
         rejected: 0,
         fingerprint: 0,
@@ -235,13 +268,22 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         r.shortages += u64::from(o.shortages);
         r.mars_shortages += u64::from(o.mars_shortages);
         r.dust_storms += u64::from(o.dust_storms);
+        r.titan_shortages += u64::from(o.titan_shortages);
+        r.titan_squalls += u64::from(o.titan_squalls);
         r.fingerprint ^= o.final_hash.rotate_left((r.played % 63) as u32);
         let mut any = false;
         let mut first: Option<u32> = None;
         let mut any_mars = false;
         let mut first_mars: Option<u32> = None;
+        let mut any_titan = false;
+        let mut first_titan: Option<u32> = None;
         if !o.mars_winners.is_empty() && o.mars_winners.iter().any(|w| o.pioneers.contains(w)) {
             r.pioneer_mars_wins += 1;
+        }
+        if !o.titan_winners.is_empty()
+            && o.titan_winners.iter().any(|w| o.titan_pioneers.contains(w))
+        {
+            r.pioneer_titan_wins += 1;
         }
         for p in &o.players {
             r.seats += 1;
@@ -276,6 +318,22 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
                     slot.1 += 1;
                 }
             }
+            if let Some(tt) = p.titan_finished {
+                r.titan_finished_seats += 1;
+                r.titan_finish_turns.push(tt);
+                any_titan = true;
+                first_titan = Some(first_titan.map_or(tt, |f| f.min(tt)));
+                if let Some(slot) = r
+                    .titan_finish_by_superpower
+                    .get_mut(usize::from(p.superpower.code()))
+                {
+                    slot.0 += u64::from(tt);
+                    slot.1 += 1;
+                }
+            }
+            if let Some(ta) = p.titan_arrival {
+                r.titan_arrival_turns.push(ta);
+            }
             for (g, t) in p.goal_turns.iter().enumerate() {
                 if let (Some(t), Some(v)) = (t, r.goal_turns.get_mut(g)) {
                     v.push(*t);
@@ -283,6 +341,11 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
             }
             for (g, t) in p.mars_goal_turns.iter().enumerate() {
                 if let (Some(t), Some(v)) = (t, r.mars_goal_turns.get_mut(g)) {
+                    v.push(*t);
+                }
+            }
+            for (g, t) in p.titan_goal_turns.iter().enumerate() {
+                if let (Some(t), Some(v)) = (t, r.titan_goal_turns.get_mut(g)) {
                     v.push(*t);
                 }
             }
@@ -304,6 +367,15 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
                     slot.1 += 1;
                 }
             }
+            if let Some(slot) = r
+                .titan_win_by_superpower
+                .get_mut(usize::from(p.superpower.code()))
+            {
+                slot.0 += 1;
+                if o.titan_winners.contains(&p.id) {
+                    slot.1 += 1;
+                }
+            }
         }
         if any {
             r.games_with_winner += 1;
@@ -317,6 +389,12 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         if let Some(f) = first_mars {
             r.mars_winner_turns.push(f);
         }
+        if any_titan {
+            r.titan_games_with_winner += 1;
+        }
+        if let Some(f) = first_titan {
+            r.titan_winner_turns.push(f);
+        }
     }
     r.anomaly_peak_mean = peak_sum / i64::try_from(r.played.max(1)).unwrap_or(1);
     r.finish_turns.sort_unstable();
@@ -324,10 +402,16 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
     r.mars_finish_turns.sort_unstable();
     r.mars_winner_turns.sort_unstable();
     r.mars_arrival_turns.sort_unstable();
+    r.titan_finish_turns.sort_unstable();
+    r.titan_winner_turns.sort_unstable();
+    r.titan_arrival_turns.sort_unstable();
     for v in &mut r.goal_turns {
         v.sort_unstable();
     }
     for v in &mut r.mars_goal_turns {
+        v.sort_unstable();
+    }
+    for v in &mut r.titan_goal_turns {
         v.sort_unstable();
     }
     r
@@ -357,7 +441,7 @@ impl Report {
         let mut put = |k: &str, v: i64| {
             m.insert(k.to_string(), v);
         };
-        if self.mode != SimMode::Mars {
+        if matches!(self.mode, SimMode::Phase1 | SimMode::Full | SimMode::Grand) {
             put(
                 "finished_seats_permille",
                 permille(self.finished_seats, self.seats),
@@ -399,7 +483,7 @@ impl Report {
                 );
             }
         }
-        if self.mode != SimMode::Phase1 {
+        if matches!(self.mode, SimMode::Full | SimMode::Mars | SimMode::Grand) {
             put(
                 "mars_finished_seats_permille",
                 permille(self.mars_finished_seats, self.seats),
@@ -444,6 +528,51 @@ impl Report {
                 );
             }
         }
+        if matches!(self.mode, SimMode::Grand | SimMode::Titan) {
+            put(
+                "titan_finished_seats_permille",
+                permille(self.titan_finished_seats, self.seats),
+            );
+            put(
+                "titan_games_with_winner_permille",
+                permille(self.titan_games_with_winner, self.played),
+            );
+            put(
+                "titan_finish_p50",
+                percentile(&self.titan_finish_turns, 50).map_or(-1, i64::from),
+            );
+            put(
+                "titan_finish_p90",
+                percentile(&self.titan_finish_turns, 90).map_or(-1, i64::from),
+            );
+            for (g, v) in TitanGoalId::ALL.iter().zip(&self.titan_goal_turns) {
+                put(
+                    &format!("titan_goal{}_p50", g.code()),
+                    percentile(v, 50).map_or(-1, i64::from),
+                );
+            }
+            put(
+                "titan_shortages",
+                i64::try_from(self.titan_shortages).unwrap_or(i64::MAX),
+            );
+            put(
+                "titan_squalls",
+                i64::try_from(self.titan_squalls).unwrap_or(i64::MAX),
+            );
+            put(
+                "rejected_permille",
+                permille(
+                    usize::try_from(self.rejected).unwrap_or(0),
+                    usize::try_from(self.orders).unwrap_or(0),
+                ),
+            );
+            for (sp, (sum, n)) in Superpower::ALL.iter().zip(&self.titan_finish_by_superpower) {
+                put(
+                    &format!("superpower{}_titan_finish_mean", sp.code()),
+                    i64::try_from(sum.checked_div(*n as u64).unwrap_or(0)).unwrap_or(0),
+                );
+            }
+        }
         m
     }
 
@@ -473,13 +602,26 @@ impl Report {
                 )
             })
             .collect();
+        let titan_goals: Vec<String> = self
+            .titan_goal_turns
+            .iter()
+            .map(|v| {
+                format!(
+                    "{{\"completed\":{},\"p50\":{},\"p90\":{}}}",
+                    v.len(),
+                    opt(percentile(v, 50)),
+                    opt(percentile(v, 90))
+                )
+            })
+            .collect();
         let sp: Vec<String> = Superpower::ALL
             .iter()
             .zip(self.pioneer_by_superpower.iter())
             .zip(self.mars_win_by_superpower.iter())
-            .map(|((s, (seats, wins)), (_, mwins))| {
+            .zip(self.titan_win_by_superpower.iter())
+            .map(|(((s, (seats, wins)), (_, mwins)), (_, twins))| {
                 format!(
-                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins}}}",
+                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins},\"titan_win\":{twins}}}",
                     s.code()
                 )
             })
@@ -487,9 +629,10 @@ impl Report {
         format!(
             "{{\"mode\":\"{}\",\"games\":{},\"played\":{},\"seats\":{},\"finished_seats\":{},\"games_with_winner\":{},\
 \"finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"mars_finished_seats\":{},\"mars_games_with_winner\":{},\
-\"mars_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"goals\":[{}],\"mars_goals\":[{}],\"superpowers\":[{}],\
+\"mars_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"titan_finished_seats\":{},\"titan_games_with_winner\":{},\
+\"titan_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"goals\":[{}],\"mars_goals\":[{}],\"titan_goals\":[{}],\"superpowers\":[{}],\
 \"anomaly_peak_mean\":{},\"climate_level_games\":{:?},\"hex_contests\":{},\"slot_contests\":{},\
-\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"orders\":{},\"rejected\":{},\"fingerprint\":{}}}",
+\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"titan_shortages\":{},\"titan_squalls\":{},\"orders\":{},\"rejected\":{},\"fingerprint\":{}}}",
             self.mode.key(),
             self.games,
             self.played,
@@ -506,8 +649,15 @@ impl Report {
             opt(percentile(&self.mars_finish_turns, 50)),
             opt(percentile(&self.mars_finish_turns, 90)),
             opt(self.mars_finish_turns.last().copied()),
+            self.titan_finished_seats,
+            self.titan_games_with_winner,
+            opt(self.titan_finish_turns.first().copied()),
+            opt(percentile(&self.titan_finish_turns, 50)),
+            opt(percentile(&self.titan_finish_turns, 90)),
+            opt(self.titan_finish_turns.last().copied()),
             goals.join(","),
             mars_goals.join(","),
+            titan_goals.join(","),
             sp.join(","),
             self.anomaly_peak_mean,
             self.climate_level_games,
@@ -516,6 +666,8 @@ impl Report {
             self.shortages,
             self.mars_shortages,
             self.dust_storms,
+            self.titan_shortages,
+            self.titan_squalls,
             self.orders,
             self.rejected,
             self.fingerprint
@@ -554,12 +706,32 @@ impl Report {
                 opt(percentile(&self.mars_finish_turns, p)),
             );
         }
+        row(
+            "titan_finished_seats",
+            self.titan_finished_seats.to_string(),
+        );
+        row(
+            "titan_games_with_winner",
+            self.titan_games_with_winner.to_string(),
+        );
+        for (name, p) in [("min", 0), ("p50", 50), ("p90", 90), ("max", 100)] {
+            row(
+                &format!("titan_finish_{name}"),
+                opt(percentile(&self.titan_finish_turns, p)),
+            );
+        }
         for (g, v) in GoalId::ALL.iter().zip(&self.goal_turns) {
             row(&format!("goal{}_p50", g.code()), opt(percentile(v, 50)));
         }
         for (g, v) in MarsGoalId::ALL.iter().zip(&self.mars_goal_turns) {
             row(
                 &format!("mars_goal{}_p50", g.code()),
+                opt(percentile(v, 50)),
+            );
+        }
+        for (g, v) in TitanGoalId::ALL.iter().zip(&self.titan_goal_turns) {
+            row(
+                &format!("titan_goal{}_p50", g.code()),
                 opt(percentile(v, 50)),
             );
         }
@@ -589,6 +761,8 @@ impl Report {
         row("shortages", self.shortages.to_string());
         row("mars_shortages", self.mars_shortages.to_string());
         row("dust_storms", self.dust_storms.to_string());
+        row("titan_shortages", self.titan_shortages.to_string());
+        row("titan_squalls", self.titan_squalls.to_string());
         row("orders", self.orders.to_string());
         row("rejected", self.rejected.to_string());
         row("fingerprint", self.fingerprint.to_string());
@@ -605,7 +779,7 @@ impl Report {
             self.played,
             self.seats,
         );
-        if self.mode != SimMode::Mars {
+        if matches!(self.mode, SimMode::Phase1 | SimMode::Full | SimMode::Grand) {
             s.push_str(&format!(
                 "Phase 1 finished: {} seats ({}%), games with a winner {} ({}%)\n",
                 self.finished_seats,
@@ -657,7 +831,7 @@ impl Report {
                 ));
             }
         }
-        if self.mode != SimMode::Phase1 {
+        if matches!(self.mode, SimMode::Full | SimMode::Mars | SimMode::Grand) {
             s.push_str(&format!(
                 "Mars finished: {} seats ({}%), games with a Mars winner {} ({}%), pioneer Mars wins {} ({}%)\n",
                 self.mars_finished_seats,
@@ -709,8 +883,60 @@ impl Report {
                 ));
             }
         }
+        if matches!(self.mode, SimMode::Grand | SimMode::Titan) {
+            s.push_str(&format!(
+                "Titan finished: {} seats ({}%), games with a Titan winner {} ({}%), pioneer Titan wins {} ({}%)\n",
+                self.titan_finished_seats,
+                pct(self.titan_finished_seats, self.seats),
+                self.titan_games_with_winner,
+                pct(self.titan_games_with_winner, self.played),
+                self.pioneer_titan_wins,
+                pct(self.pioneer_titan_wins, self.titan_games_with_winner),
+            ));
+            s.push_str(&format!(
+                "Titan winner turn: min {} p50 {} p90 {} | all Titan finish: p50 {} p90 {}\n",
+                opt(self.titan_winner_turns.first().copied()),
+                opt(percentile(&self.titan_winner_turns, 50)),
+                opt(percentile(&self.titan_winner_turns, 90)),
+                opt(percentile(&self.titan_finish_turns, 50)),
+                opt(percentile(&self.titan_finish_turns, 90)),
+            ));
+            if self.mode == SimMode::Grand {
+                s.push_str(&format!(
+                    "Titan arrival turn: min {} p50 {} p90 {}\n",
+                    opt(self.titan_arrival_turns.first().copied()),
+                    opt(percentile(&self.titan_arrival_turns, 50)),
+                    opt(percentile(&self.titan_arrival_turns, 90)),
+                ));
+            }
+            for (g, v) in TitanGoalId::ALL.iter().zip(&self.titan_goal_turns) {
+                s.push_str(&format!(
+                    "Titan goal {} ({}) completed {} p50 {} p90 {}\n",
+                    g.code(),
+                    g.key(),
+                    v.len(),
+                    opt(percentile(v, 50)),
+                    opt(percentile(v, 90))
+                ));
+            }
+            for (sp, (seats, wins)) in Superpower::ALL.iter().zip(&self.titan_win_by_superpower) {
+                let (sum, n) = self
+                    .titan_finish_by_superpower
+                    .get(usize::from(sp.code()))
+                    .copied()
+                    .unwrap_or((0, 0));
+                s.push_str(&format!(
+                    "Titan superpower {} ({}): seats {seats}, wins {wins} ({}%), mean Titan finish {}\n",
+                    sp.code(),
+                    sp.key(),
+                    pct(*wins, *seats),
+                    sum.checked_div(n as u64)
+                        .map_or_else(|| "-".to_string(), |m| m.to_string())
+                ));
+            }
+        }
         s.push_str(&format!(
-            "anomaly peak mean {}, games reaching climate level 0/1/2/3: {:?}\ncontests: hex {} slot {}, shortages {}, mars shortages {}, dust storms {}, orders {} rejected {}\nfingerprint {}\n",
+            "anomaly peak mean {}, games reaching climate level 0/1/2/3: {:?}\ncontests: hex {} slot {}, shortages {}, mars shortages {}, dust storms {}, titan shortages {}, titan squalls {}, orders {} rejected {}\nfingerprint {}\n",
             self.anomaly_peak_mean,
             self.climate_level_games,
             self.hex_contests,
@@ -718,6 +944,8 @@ impl Report {
             self.shortages,
             self.mars_shortages,
             self.dust_storms,
+            self.titan_shortages,
+            self.titan_squalls,
             self.orders,
             self.rejected,
             self.fingerprint
@@ -859,6 +1087,20 @@ mod tests {
         assert!(a.mars_finished_seats > 0);
         assert!(a.metrics().contains_key("mars_finish_p50"));
         assert!(a.to_text().contains("Mars finished"));
+    }
+
+    #[test]
+    fn titan_mode_is_deterministic_and_reports_titan_metrics() {
+        let mut c = cfg(1);
+        c.mode = SimMode::Titan;
+        c.max_turns = 180;
+        let a = summarize(&c, &run_batch(&c));
+        c.jobs = 4;
+        let b = summarize(&c, &run_batch(&c));
+        assert_eq!(a, b);
+        assert!(a.titan_finished_seats > 0);
+        assert!(a.metrics().contains_key("titan_finish_p50"));
+        assert!(a.to_text().contains("Titan finished"));
     }
 
     #[test]

@@ -169,4 +169,90 @@ impl Superpower {
             _ => Stock::ZERO,
         }
     }
+
+    /// Titan expedition ship cost multiplier (permille).
+    pub const fn titan_ship_cost_permille(self) -> i64 {
+        match self {
+            Superpower::Usa => 800,
+            _ => 1000,
+        }
+    }
+
+    /// Emergency Titan supply pod cost multiplier (permille).
+    pub const fn titan_supply_cost_permille(self) -> i64 {
+        match self {
+            Superpower::Usa => 750,
+            _ => 1000,
+        }
+    }
+
+    /// Extra construction time reduction on Titan (offsets Titan's +1 turn surcharge for China).
+    pub const fn titan_build_turns_bonus(self) -> u8 {
+        match self {
+            Superpower::China => 1,
+            _ => 0,
+        }
+    }
+
+    /// Extra build-time reduction specifically for `OceanDrill` on Titan.
+    pub const fn titan_drill_turns_bonus(self) -> u8 {
+        match self {
+            Superpower::China => 1,
+            _ => 0,
+        }
+    }
+
+    /// Multiplier (permille) on `AeroHub` / `OceanDrill` / `RadarOrbiter` ocean science yield.
+    pub const fn titan_science_permille(self) -> i64 {
+        match self {
+            Superpower::Eu | Superpower::Usa => 1250,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `CryoTurbine` wind power output on Titan.
+    pub const fn titan_turbine_permille(self) -> i64 {
+        match self {
+            Superpower::Eu => 1250,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge.
+    pub const fn titan_cost_permille_bonus(self) -> i64 {
+        match self {
+            Superpower::India => 965,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `TholinRefinery` mineral & credit output.
+    pub const fn titan_tholin_permille(self) -> i64 {
+        match self {
+            Superpower::Usa | Superpower::PrivateConsortium => 1150,
+            Superpower::India => 1100,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `MethaneHarvester` hydrocarbon yield.
+    pub const fn titan_hydrocarbon_permille(self) -> i64 {
+        match self {
+            Superpower::China | Superpower::PrivateConsortium => 1150,
+            Superpower::Eu => 1100,
+            _ => 1000,
+        }
+    }
+
+    /// Extra Titan-local life-support buffer upon expedition arrival.
+    pub const fn titan_landing_bonus(self) -> Stock {
+        match self {
+            Superpower::PrivateConsortium => Stock::ZERO
+                .with(R::Oxygen, 25)
+                .with(R::Water, 25)
+                .with(R::Food, 25)
+                .with(R::Energy, 25),
+            _ => Stock::ZERO,
+        }
+    }
 }

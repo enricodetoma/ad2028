@@ -9,3 +9,5 @@ pub mod mars_mapgen;
 pub mod orbit;
 pub mod rules;
 pub mod superpowers;
+pub mod titan_climate;
+pub mod titan_mapgen;

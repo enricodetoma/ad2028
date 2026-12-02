@@ -395,6 +395,10 @@ progress {
   background: repeating-linear-gradient(45deg, #ff8787 0 6px, #7a2d2d 6px 12px);
 }
 
+.meter .fill.titan {
+  background: repeating-linear-gradient(45deg, #56c2d6 0 6px, #1d4e63 6px 12px);
+}
+
 .meter .tick {
   position: absolute;
   top: 0;

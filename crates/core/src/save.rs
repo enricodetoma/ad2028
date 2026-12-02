@@ -6,10 +6,10 @@
 //! No dependencies, no panics: malformed input yields a keyed [`SaveError`].
 //!
 //! ```text
-//! ad2028-save 10         <- format = RULES_VERSION
+//! ad2028-save 11         <- format = RULES_VERSION
 //! setup <seed> <radius> <players> <sp0> ... <sp7> <team0> ... <team7> <victory_mode> <kit>  (255 = auto / none)
 //! t                      <- starts a turn
-//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> X<kind>,<q>,<r> D<q>,<r> Y<q>,<r> C U M L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
+//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> X<kind>,<q>,<r> T<kind>,<q>,<r> D<q>,<r> Y<q>,<r> Z<q>,<r> C U N M V L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
 //! hash <u64>
 //! ```
 
@@ -186,6 +186,10 @@ fn encode_order(o: &Order) -> String {
         Order::LaunchColonyShip => "M".to_string(),
         Order::BuildMars { kind, coord } => format!("X{},{},{}", kind.code(), coord.q, coord.r),
         Order::DemolishMars { coord } => format!("Y{},{}", coord.q, coord.r),
+        Order::SendTitanSupply => "N".to_string(),
+        Order::LaunchTitanExpedition => "V".to_string(),
+        Order::BuildTitan { kind, coord } => format!("T{},{},{}", kind.code(), coord.q, coord.r),
+        Order::DemolishTitan { coord } => format!("Z{},{}", coord.q, coord.r),
         Order::Launch { kind, to } => format!("L{},{}", kind.code(), to.code()),
         Order::ProposeTreaty { to, kind } => format!("P{},{}", to.0, kind.code()),
         Order::AcceptTreaty { from } => format!("A{}", from.0),
@@ -221,6 +225,15 @@ fn parse_order(tok: &str) -> Option<Order> {
             coord: HexCoord::new(i32::try_from(n(1)?).ok()?, i32::try_from(n(2)?).ok()?),
         }),
         ("Y", 2) => Some(Order::DemolishMars {
+            coord: HexCoord::new(i32::try_from(n(0)?).ok()?, i32::try_from(n(1)?).ok()?),
+        }),
+        ("N", 0) => Some(Order::SendTitanSupply),
+        ("V", 0) => Some(Order::LaunchTitanExpedition),
+        ("T", 3) => Some(Order::BuildTitan {
+            kind: StructureKind::from_code(u8::try_from(n(0)?).ok()?)?,
+            coord: HexCoord::new(i32::try_from(n(1)?).ok()?, i32::try_from(n(2)?).ok()?),
+        }),
+        ("Z", 2) => Some(Order::DemolishTitan {
             coord: HexCoord::new(i32::try_from(n(0)?).ok()?, i32::try_from(n(1)?).ok()?),
         }),
         ("L", 2) => Some(Order::Launch {
@@ -390,6 +403,43 @@ mod tests {
     }
 
     #[test]
+    fn titan_scenario_round_trips_identically() {
+        let mut g = Game::new(GameSetup::titan_scenario(2028, 2)).expect("titan");
+        let site = g.state().titan_colonies()[&PlayerId(0)];
+        let hex = site
+            .spiral(2)
+            .into_iter()
+            .find(|c| {
+                *c != site
+                    && g.state()
+                        .titan()
+                        .and_then(|m| m.get(*c))
+                        .is_some_and(|t| buildings::allowed_on(StructureKind::CryoTurbine, t))
+            })
+            .expect("hex");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![
+                Order::BuildTitan {
+                    kind: StructureKind::CryoTurbine,
+                    coord: hex,
+                },
+                Order::SendTitanSupply,
+            ],
+        }])
+        .expect("turn");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![Order::DemolishTitan { coord: hex }],
+        }])
+        .expect("demolish");
+        let text = g.save();
+        let loaded = Game::load(&text).expect("load");
+        assert_eq!(loaded.state(), g.state());
+        assert_eq!(loaded.state().state_hash(), g.state().state_hash());
+    }
+
+    #[test]
     fn explicit_superpowers_survive_the_round_trip() {
         let mut setup = GameSetup::standard(5, 2);
         setup.superpowers[1] = Some(Superpower::Eu);
@@ -432,16 +482,16 @@ mod tests {
             "ad2028-save x".into(),
             "ad2028-save 4\n".into(),
             "ad2028-save 4\nsetup 1 2".into(),
-            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\ns 0 C\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 Zzz\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 B99,1,1\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 L1\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\nweird\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 9 C\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 C\nhash x".into(),
-            "ad2028-save 10\nsetup 1 24 2 9 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
-            "ad2028-save 10\nsetup 1 24 200 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\ns 0 C\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 Zzz\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 B99,1,1\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 L1\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\nweird\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 9 C\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nt\ns 0 C\nhash x".into(),
+            "ad2028-save 11\nsetup 1 24 2 9 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 99999999999 2 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
+            "ad2028-save 11\nsetup 1 24 200 0 0 0 0 0 0 0 0 255 255 255 255 255 255 255 255 0 255\nhash 1".into(),
             "\u{1F680}ünï".into(),
         ];
         for i in (0..good.len()).step_by(7) {

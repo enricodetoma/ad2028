@@ -22,11 +22,13 @@ pub enum ResourceKind {
     Propellant = 6,
     /// Helium-3.
     Helium3 = 7,
+    /// Cryogenic liquid hydrocarbons (methane/ethane, Phase 3 Titan).
+    Hydrocarbons = 8,
 }
 
 impl ResourceKind {
     /// Number of resource kinds.
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
 
     /// All kinds in code order.
     pub const ALL: [ResourceKind; Self::COUNT] = [
@@ -38,6 +40,7 @@ impl ResourceKind {
         ResourceKind::Minerals,
         ResourceKind::Propellant,
         ResourceKind::Helium3,
+        ResourceKind::Hydrocarbons,
     ];
 
     /// Stable snake_case key; locale keys are `resource.<key>`.
@@ -51,6 +54,7 @@ impl ResourceKind {
             ResourceKind::Minerals => "minerals",
             ResourceKind::Propellant => "propellant",
             ResourceKind::Helium3 => "helium3",
+            ResourceKind::Hydrocarbons => "hydrocarbons",
         }
     }
 

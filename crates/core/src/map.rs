@@ -20,6 +20,8 @@ pub enum Terrain {
     CraterRim = 3,
     /// Local summit; always in eternal light.
     Peak = 4,
+    /// Liquid hydrocarbon sea or lake basin on Titan (non-buildable except harvesters).
+    HydrocarbonSea = 5,
 }
 
 impl Terrain {
@@ -44,6 +46,8 @@ pub enum Light {
     EternalLight = 1,
     /// Never sunlit: cold traps that hold water ice.
     PermanentShadow = 2,
+    /// Thick cryogenic photochemical haze (zero effective solar power on Titan).
+    DenseHaze = 3,
 }
 
 impl Light {
@@ -65,15 +69,24 @@ pub enum DepositKind {
     Minerals = 2,
     /// Martian geothermal vent (storm-proof energy).
     Geothermal = 3,
+    /// Liquid methane/ethane shoreline or basin on Titan.
+    HydrocarbonLake = 4,
+    /// Equatorial macromolecular tholin dunes on Titan.
+    TholinDunes = 5,
+    /// Cryovolcanic fracture vent into Titan's subsurface water–ammonia ocean.
+    CryoVent = 6,
 }
 
 impl DepositKind {
     /// All deposit kinds in code order.
-    pub const ALL: [DepositKind; 4] = [
+    pub const ALL: [DepositKind; 7] = [
         DepositKind::WaterIce,
         DepositKind::Helium3,
         DepositKind::Minerals,
         DepositKind::Geothermal,
+        DepositKind::HydrocarbonLake,
+        DepositKind::TholinDunes,
+        DepositKind::CryoVent,
     ];
 
     /// Stable numeric code.
@@ -88,6 +101,9 @@ impl DepositKind {
             DepositKind::Helium3 => "helium3",
             DepositKind::Minerals => "minerals",
             DepositKind::Geothermal => "geothermal",
+            DepositKind::HydrocarbonLake => "hydrocarbon_lake",
+            DepositKind::TholinDunes => "tholin_dunes",
+            DepositKind::CryoVent => "cryo_vent",
         }
     }
 }

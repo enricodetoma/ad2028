@@ -308,7 +308,7 @@ fn scatter_deposits(map: &mut LunarMap, coords: &[HexCoord], rng: &mut Pcg32) {
                 kind: DepositKind::Minerals,
                 amount: amount(rng, k::MINERALS_AMOUNT),
             }),
-            Terrain::Peak => None,
+            Terrain::Peak | Terrain::HydrocarbonSea => None,
         };
         tile.deposit = deposit;
     }
@@ -476,7 +476,12 @@ mod tests {
                                 t.terrain,
                                 Terrain::Plain | Terrain::Highland | Terrain::CraterRim
                             )),
-                            DepositKind::Geothermal => panic!("no geothermal on Moon"),
+                            DepositKind::Geothermal
+                            | DepositKind::HydrocarbonLake
+                            | DepositKind::TholinDunes
+                            | DepositKind::CryoVent => {
+                                panic!("no Mars/Titan-only deposit on Moon")
+                            }
                         }
                     }
                     assert!(c.distance(origin) <= map.radius());

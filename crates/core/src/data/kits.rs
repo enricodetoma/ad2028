@@ -3,7 +3,7 @@
 use crate::data::buildings;
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
-use crate::goals::{GoalId, PlayerPhase};
+use crate::goals::{GoalId, MarsGoalId, PlayerPhase};
 use crate::hex::HexCoord;
 use crate::map::LunarMap;
 use crate::resources::{ResourceKind as R, Stock};
@@ -20,14 +20,20 @@ pub enum VictoryMode {
     Phase1Only = 1,
     /// Standalone Mars race starting directly at colony arrival (`ScenarioKit::MarsStart`).
     MarsScenario = 2,
+    /// Full three-phase campaign: Moon -> Mars -> Titan.
+    GrandCampaign = 3,
+    /// Standalone Titan race starting directly at Titan arrival (`ScenarioKit::TitanStart`).
+    TitanScenario = 4,
 }
 
 impl VictoryMode {
     /// All modes in code order.
-    pub const ALL: [VictoryMode; 3] = [
+    pub const ALL: [VictoryMode; 5] = [
         VictoryMode::FullCampaign,
         VictoryMode::Phase1Only,
         VictoryMode::MarsScenario,
+        VictoryMode::GrandCampaign,
+        VictoryMode::TitanScenario,
     ];
 
     /// Stable snake_case key; locale keys are `victory_mode.<key>`.
@@ -36,6 +42,8 @@ impl VictoryMode {
             VictoryMode::FullCampaign => "full_campaign",
             VictoryMode::Phase1Only => "phase1_only",
             VictoryMode::MarsScenario => "mars_scenario",
+            VictoryMode::GrandCampaign => "grand_campaign",
+            VictoryMode::TitanScenario => "titan_scenario",
         }
     }
 
@@ -50,6 +58,8 @@ impl VictoryMode {
             0 => Some(VictoryMode::FullCampaign),
             1 => Some(VictoryMode::Phase1Only),
             2 => Some(VictoryMode::MarsScenario),
+            3 => Some(VictoryMode::GrandCampaign),
+            4 => Some(VictoryMode::TitanScenario),
             _ => None,
         }
     }
@@ -63,17 +73,28 @@ pub enum ScenarioKit {
     MarsStart = 0,
     /// Mars tutorial starting kit: seat 0 starts ready to learn Mars colony construction and storms.
     MarsLesson = 1,
+    /// Standalone Titan Scenario: mature Moon & Mars bases plus an arrived Titan colony.
+    TitanStart = 2,
+    /// Titan tutorial starting kit: seat 0 starts ready to learn cryogenic power, hydrocarbons, and ocean drilling.
+    TitanLesson = 3,
 }
 
 impl ScenarioKit {
     /// All kits in code order.
-    pub const ALL: [ScenarioKit; 2] = [ScenarioKit::MarsStart, ScenarioKit::MarsLesson];
+    pub const ALL: [ScenarioKit; 4] = [
+        ScenarioKit::MarsStart,
+        ScenarioKit::MarsLesson,
+        ScenarioKit::TitanStart,
+        ScenarioKit::TitanLesson,
+    ];
 
     /// Stable snake_case key.
     pub const fn key(self) -> &'static str {
         match self {
             ScenarioKit::MarsStart => "mars_start",
             ScenarioKit::MarsLesson => "mars_lesson",
+            ScenarioKit::TitanStart => "titan_start",
+            ScenarioKit::TitanLesson => "titan_lesson",
         }
     }
 
@@ -87,8 +108,49 @@ impl ScenarioKit {
         match c {
             0 => Some(ScenarioKit::MarsStart),
             1 => Some(ScenarioKit::MarsLesson),
+            2 => Some(ScenarioKit::TitanStart),
+            3 => Some(ScenarioKit::TitanLesson),
             _ => None,
         }
+    }
+}
+
+/// Finds a deterministic valid hex on `map` near `center` for `kind`, avoiding occupied hexes.
+fn place_near_on(
+    map: &LunarMap,
+    structures: &mut std::collections::BTreeMap<HexCoord, Structure>,
+    colonies: Option<&std::collections::BTreeMap<crate::ids::PlayerId, HexCoord>>,
+    owner: crate::ids::PlayerId,
+    center: HexCoord,
+    kind: StructureKind,
+) {
+    let mut best: Option<HexCoord> = None;
+    for r in 1..=6u32 {
+        for c in center.spiral(r) {
+            if structures.contains_key(&c)
+                || colonies.is_some_and(|cols| cols.values().any(|col| *col == c))
+            {
+                continue;
+            }
+            if map.get(c).is_some_and(|t| buildings::allowed_on(kind, t)) {
+                best = Some(c);
+                break;
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    if let Some(coord) = best {
+        structures.insert(
+            coord,
+            Structure {
+                kind,
+                owner,
+                coord,
+                build_left: 0,
+            },
+        );
     }
 }
 
@@ -99,36 +161,7 @@ fn place_near(
     center: HexCoord,
     kind: StructureKind,
 ) {
-    let mut best: Option<HexCoord> = None;
-    for r in 1..=6u32 {
-        for c in center.spiral(r) {
-            if state.structures.contains_key(&c) {
-                continue;
-            }
-            if state
-                .map
-                .get(c)
-                .is_some_and(|t| buildings::allowed_on(kind, t))
-            {
-                best = Some(c);
-                break;
-            }
-        }
-        if best.is_some() {
-            break;
-        }
-    }
-    if let Some(coord) = best {
-        state.structures.insert(
-            coord,
-            Structure {
-                kind,
-                owner,
-                coord,
-                build_left: 0,
-            },
-        );
-    }
+    place_near_on(&state.map, &mut state.structures, None, owner, center, kind);
 }
 
 fn spawn_sat(
@@ -200,6 +233,46 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
         state.mars_colonies.insert(*player, *mars_coord);
     }
 
+    let is_titan = matches!(kit, ScenarioKit::TitanStart | ScenarioKit::TitanLesson);
+    if is_titan {
+        if let Some(mars_map) = state.mars.as_ref() {
+            let mars_kit = [
+                StructureKind::SolarArray,
+                StructureKind::SolarArray,
+                StructureKind::SolarArray,
+                StructureKind::GeothermalPlant,
+                StructureKind::IceMiner,
+                StructureKind::IceMiner,
+                StructureKind::MoxiePlant,
+                StructureKind::Greenhouse,
+                StructureKind::Habitat,
+                StructureKind::RegolithMine,
+                StructureKind::SabatierPlant,
+                StructureKind::MarsLaunchpad,
+            ];
+            for (player, mars_coord) in &mars_starts {
+                for kind in mars_kit {
+                    place_near_on(
+                        mars_map,
+                        &mut state.mars_structures,
+                        Some(&state.mars_colonies),
+                        *player,
+                        *mars_coord,
+                        kind,
+                    );
+                }
+            }
+        }
+        let titan_starts: Vec<_> = state
+            .titan
+            .as_ref()
+            .map(|m: &LunarMap| m.starts().iter().map(|s| (s.player, s.coord)).collect())
+            .unwrap_or_default();
+        for (player, titan_coord) in &titan_starts {
+            state.titan_colonies.insert(*player, *titan_coord);
+        }
+    }
+
     let base_stock = match kit {
         ScenarioKit::MarsStart => Stock::ZERO
             .with(R::Oxygen, 120)
@@ -219,11 +292,30 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
             .with(R::Minerals, 600)
             .with(R::Propellant, 220)
             .with(R::Helium3, 40),
+        ScenarioKit::TitanStart => Stock::ZERO
+            .with(R::Oxygen, 140)
+            .with(R::Water, 140)
+            .with(R::Food, 140)
+            .with(R::Energy, 160)
+            .with(R::Credits, 850)
+            .with(R::Minerals, 420)
+            .with(R::Propellant, 220)
+            .with(R::Helium3, 45)
+            .with(R::Hydrocarbons, 24),
+        ScenarioKit::TitanLesson => Stock::ZERO
+            .with(R::Oxygen, 140)
+            .with(R::Water, 140)
+            .with(R::Food, 140)
+            .with(R::Energy, 160)
+            .with(R::Credits, 1200)
+            .with(R::Minerals, 800)
+            .with(R::Propellant, 260)
+            .with(R::Helium3, 50)
+            .with(R::Hydrocarbons, 60),
     };
 
     for p in &mut state.players {
         p.stock = base_stock.saturating_add(&p.superpower.starting_bonus());
-        p.phase = PlayerPhase::Phase2;
         for g in GoalId::ALL {
             p.goals.complete(g, 1);
         }
@@ -233,8 +325,8 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
         let landing =
             rules::MARS_LANDING_LIFE_SUPPORT.saturating_add(&p.superpower.mars_landing_bonus());
         p.mars_life_stock = match kit {
-            ScenarioKit::MarsStart => landing,
-            ScenarioKit::MarsLesson => landing.saturating_add(
+            ScenarioKit::MarsStart | ScenarioKit::TitanStart => landing,
+            ScenarioKit::MarsLesson | ScenarioKit::TitanLesson => landing.saturating_add(
                 &Stock::ZERO
                     .with(R::Oxygen, 40)
                     .with(R::Water, 40)
@@ -242,6 +334,30 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
                     .with(R::Energy, 40),
             ),
         };
+        if is_titan {
+            p.phase = PlayerPhase::Phase3;
+            for g in MarsGoalId::ALL {
+                p.mars_goals.complete(g, 1);
+            }
+            p.mars_goals.foothold_streak = rules::MARS_FOOTHOLD_TURNS;
+            p.mars_goals.propellant_exported = rules::MARS_PROPELLANT_EXPORT_TARGET;
+            p.mars_goals.atmo_contributed = crate::data::mars_climate::MARS_ATMO_PLAYER_TARGET;
+            p.titan_arrival = Some(1);
+            let titan_landing = rules::TITAN_LANDING_LIFE_SUPPORT
+                .saturating_add(&p.superpower.titan_landing_bonus());
+            p.titan_life_stock = match kit {
+                ScenarioKit::TitanLesson => titan_landing.saturating_add(
+                    &Stock::ZERO
+                        .with(R::Oxygen, 45)
+                        .with(R::Water, 45)
+                        .with(R::Food, 45)
+                        .with(R::Energy, 55),
+                ),
+                _ => titan_landing,
+            };
+        } else {
+            p.phase = PlayerPhase::Phase2;
+        }
     }
 
     state.update_vision();

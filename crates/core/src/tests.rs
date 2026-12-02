@@ -1292,6 +1292,7 @@ fn building_kinds_have_consistent_tables() {
             assert!(
                 buildings::available_on(k, crate::LayerId::Moon)
                     || buildings::available_on(k, crate::LayerId::Mars)
+                    || buildings::available_on(k, crate::LayerId::Titan)
             );
             assert!(buildings::build_turns(k) >= 1);
         }
@@ -1301,6 +1302,9 @@ fn building_kinds_have_consistent_tables() {
     }
     for k in buildings::MARS_BUILDABLE {
         assert!(buildings::available_on(k, crate::LayerId::Mars));
+    }
+    for k in buildings::TITAN_BUILDABLE {
+        assert!(buildings::available_on(k, crate::LayerId::Titan));
     }
     for n in OrbitalNode::ALL {
         assert_eq!(OrbitalNode::from_code(n.code()), Some(n));
@@ -1368,7 +1372,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 5_659_240_903_775_286_420;
+const GOLDEN_SCRIPTED_GAME: u64 = 13_871_717_611_284_304_127;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -2461,4 +2465,444 @@ fn the_mars_view_lists_structures_for_the_colonised_player_only() {
         .expect("view")
         .mars
         .is_none());
+}
+
+// ---------- Titan (Phase 3 rules) ----------
+
+fn titan_colonise(g: &mut GameState, p: u8) -> Hx {
+    colonise(g, p);
+    g.players[usize::from(p)].mars_goals.done = [Some(1); 3];
+    let site = g.titan().expect("titan").starts()[usize::from(p)].coord;
+    g.players[usize::from(p)].phase = crate::PlayerPhase::Phase3;
+    g.players[usize::from(p)].titan_life_stock = rules::TITAN_LANDING_LIFE_SUPPORT;
+    g.titan_colonies.insert(PlayerId(p), site);
+    g.update_vision();
+    site
+}
+
+fn titan_site(g: &GameState, near: Hx, kind: K, skip: &[Hx]) -> Hx {
+    let map = g.titan().expect("titan");
+    map.coords()
+        .into_iter()
+        .filter(|c| c.distance(near) <= rules::BUILD_MAX_RANGE && !skip.contains(c) && *c != near)
+        .filter(|c| !g.titan_structures().contains_key(c))
+        .filter(|c| map.get(*c).is_some_and(|t| buildings::allowed_on(kind, t)))
+        .min_by_key(|c| (c.distance(near), *c))
+        .expect("a titan site in range")
+}
+
+fn put_mars(g: &mut GameState, p: u8, kind: K, at: Hx) {
+    g.mars_structures.insert(
+        at,
+        Structure {
+            kind,
+            owner: PlayerId(p),
+            coord: at,
+            build_left: 0,
+        },
+    );
+}
+
+fn put_titan(g: &mut GameState, p: u8, kind: K, at: Hx) {
+    g.titan_structures.insert(
+        at,
+        Structure {
+            kind,
+            owner: PlayerId(p),
+            coord: at,
+            build_left: 0,
+        },
+    );
+}
+
+#[test]
+fn titan_layer_is_deterministic_independent_of_moon_and_mars_and_has_fair_starts() {
+    use crate::{DepositKind, LayerId, Light, Terrain};
+    let a = GameState::new(&GameSetup::grand_campaign(2028, 3)).expect("grand");
+    let b = GameState::new(&GameSetup::grand_campaign(2028, 3)).expect("grand");
+    let std_g = game(3);
+    let t = a.titan().expect("titan map");
+    assert_eq!(t.state_hash(), b.titan().expect("titan").state_hash());
+    assert_ne!(t.state_hash(), a.map().state_hash());
+    assert_ne!(t.state_hash(), a.mars().expect("mars").state_hash());
+    assert_eq!(t.starts().len(), 3);
+    assert_eq!(LayerId::Titan.key(), "titan");
+    assert!(LayerId::Titan.is_surface());
+    // Moon and Mars maps are untouched by Titan mapgen.
+    assert_eq!(a.map().state_hash(), std_g.map().state_hash());
+    assert_eq!(
+        a.mars().expect("mars").state_hash(),
+        std_g.mars().expect("mars").state_hash()
+    );
+    // Moon and Mars never spawn HydrocarbonSea.
+    assert!(a
+        .map()
+        .coords()
+        .iter()
+        .all(|c| a.map().get(*c).expect("tile").terrain != Terrain::HydrocarbonSea));
+    assert!(a.mars().expect("mars").coords().iter().all(|c| a
+        .mars()
+        .expect("mars")
+        .get(*c)
+        .expect("tile")
+        .terrain
+        != Terrain::HydrocarbonSea));
+
+    let mut has_sea = false;
+    let mut has_vent = false;
+    for c in t.coords() {
+        let tile = t.get(c).expect("tile");
+        assert_eq!(tile.light, Light::DenseHaze);
+        assert!(!tile.deposit.is_some_and(|d| d.kind == DepositKind::Helium3));
+        if tile.terrain == Terrain::HydrocarbonSea {
+            has_sea = true;
+        }
+        if tile
+            .deposit
+            .is_some_and(|d| d.kind == DepositKind::CryoVent)
+        {
+            has_vent = true;
+        }
+    }
+    assert!(has_sea, "Titan has hydrocarbon seas");
+    assert!(has_vent, "Titan has cryo-vents");
+    for start in t.starts() {
+        let near = start.coord.spiral(rules::BUILD_MAX_RANGE);
+        assert!(near.iter().any(|h| {
+            t.get(*h).is_some_and(|tile| {
+                tile.terrain == Terrain::HydrocarbonSea
+                    || tile
+                        .deposit
+                        .is_some_and(|d| d.kind == DepositKind::HydrocarbonLake)
+            })
+        }));
+        assert!(near.iter().any(|h| {
+            t.get(*h).is_some_and(|tile| {
+                tile.deposit
+                    .is_some_and(|d| d.kind == DepositKind::TholinDunes)
+            })
+        }));
+    }
+}
+
+#[test]
+fn titan_expedition_arrival_and_grand_vs_full_campaign() {
+    let mut g = GameState::new(&GameSetup::grand_campaign(2028, 2)).expect("grand");
+    let sy = site(&g, 0, K::Shipyard, &[]);
+    place(&mut g, 0, K::Shipyard, sy);
+    let c = colonise(&mut g, 0);
+    let pad = mars_site(&g, c, K::MarsLaunchpad, &[]);
+    put_mars(&mut g, 0, K::MarsLaunchpad, pad);
+    // Still in Phase2 (Mars goals incomplete): LaunchTitanExpedition rejected.
+    let bad = run(&mut g, &[sub(0, vec![Order::LaunchTitanExpedition])]);
+    assert!(rejects(&bad).contains(&(0, RejectReason::NotReady)));
+
+    // Complete all 3 Mars goals via buildings/terraforming.
+    g.mars_atmosphere = crate::data::mars_climate::mars_atmo_global_target(2);
+    g.players[0].mars_goals.foothold_streak = rules::MARS_FOOTHOLD_TURNS;
+    g.players[0].mars_goals.done = [Some(1); 3];
+    g.players[0].phase = PlayerPhase::Phase2Complete;
+    give(
+        &mut g,
+        0,
+        Stock::ZERO
+            .with(R::Propellant, 2000)
+            .with(R::Minerals, 2000)
+            .with(R::Helium3, 200),
+    );
+    let launched = run(&mut g, &[sub(0, vec![Order::LaunchTitanExpedition])]);
+    assert!(launched
+        .iter()
+        .any(|e| matches!(e, Event::TitanTransitStarted { player, .. } if *player == PlayerId(0))));
+    assert!(g.titan_pioneers().contains(&PlayerId(0)));
+    assert!(
+        g.mars_winners().is_empty(),
+        "GrandCampaign continues past Mars"
+    );
+    // Before arrival, PlayerView.titan is None.
+    assert!(crate::PlayerView::of(&g, PlayerId(0))
+        .expect("view")
+        .titan
+        .is_none());
+
+    let mut arrived = false;
+    for _ in 0..(rules::TITAN_TRANSIT_TURNS + 2) {
+        if run(&mut g, &[])
+            .iter()
+            .any(|e| matches!(e, Event::TitanArrived { player } if *player == PlayerId(0)))
+        {
+            arrived = true;
+            break;
+        }
+    }
+    assert!(arrived);
+    assert_eq!(g.players()[0].phase, PlayerPhase::Phase3);
+    let tv = crate::PlayerView::of(&g, PlayerId(0))
+        .expect("view")
+        .titan
+        .expect("titan view");
+    assert_eq!(tv.colonies.len(), 1);
+    assert!(crate::PlayerView::of(&g, PlayerId(1))
+        .expect("view")
+        .titan
+        .is_none());
+}
+
+#[test]
+fn titan_building_zero_solar_and_two_stage_hydrocarbons_work() {
+    let mut g = GameState::new(&GameSetup::titan_scenario(2028, 2)).expect("titan");
+    let c = g.titan_colonies()[&PlayerId(0)];
+    // SolarArray is rejected on Titan due to zero sunlight / available_on = false.
+    let plain = titan_site(&g, c, K::Outpost, &[]);
+    let solar_try = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::BuildTitan {
+                kind: K::SolarArray,
+                coord: plain,
+            }],
+        )],
+    );
+    assert!(rejects(&solar_try).contains(&(0, RejectReason::NotOrderable)));
+
+    // Two-stage Hydrocarbons test: zero stock + TholinRefinery without harvester stalls;
+    // adding a MethaneHarvester feeds TholinRefinery in the same turn.
+    let td = titan_site(&g, c, K::TholinRefinery, &[]);
+    let mh = titan_site(&g, c, K::MethaneHarvester, &[td]);
+    let rtg = titan_site(&g, c, K::RtgArray, &[td, mh]);
+    put_titan(&mut g, 0, K::RtgArray, rtg);
+    put_titan(&mut g, 0, K::TholinRefinery, td);
+    g.players[0].stock = g.players[0].stock.with(R::Hydrocarbons, 0);
+    run(&mut g, &[]);
+    let stalled_net = g.players()[0].titan_last_net.get(R::Minerals);
+    assert_eq!(stalled_net, rules::TITAN_COLONY_OUTPUT.get(R::Minerals));
+
+    // Now add MethaneHarvester: extracts Hydrocarbons first, then TholinRefinery consumes it!
+    put_titan(&mut g, 0, K::MethaneHarvester, mh);
+    g.players[0].stock = g.players[0].stock.with(R::Hydrocarbons, 0);
+    run(&mut g, &[]);
+    let fed_net = g.players()[0].titan_last_net.get(R::Minerals);
+    assert!(
+        fed_net > stalled_net,
+        "MethaneHarvester runs in stage 1 so TholinRefinery has Hydrocarbons in stage 2"
+    );
+}
+
+#[test]
+fn reactor_prefers_mars_over_titan_for_shared_he3() {
+    let mut g = GameState::new(&GameSetup::grand_campaign(2028, 2)).expect("grand");
+    let mc = colonise(&mut g, 0);
+    let tc = titan_colonise(&mut g, 0);
+    let mr = mars_site(&g, mc, K::Reactor, &[]);
+    let tr = titan_site(&g, tc, K::Reactor, &[]);
+    put_mars(&mut g, 0, K::Reactor, mr);
+    put_titan(&mut g, 0, K::Reactor, tr);
+    // Give exactly 2 He-3: Mars Reactor consumes it; Titan Reactor starves.
+    g.players[0].stock = g.players[0].stock.with(R::Helium3, 2);
+    let ev = run(&mut g, &[]);
+    assert_eq!(stock(&g, 0, R::Helium3), 0);
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        Event::ReactorHe3Starved {
+            player,
+            layer: crate::LayerId::Titan
+        } if *player == PlayerId(0)
+    )));
+    let col_e = rules::TITAN_COLONY_OUTPUT.get(R::Energy);
+    let heat_up =
+        rules::TITAN_COLONY_UPKEEP.get(R::Energy) * g.titan_weather.heating_permille() / 1000;
+    assert_eq!(
+        g.players()[0].titan_last_net.get(R::Energy),
+        col_e - heat_up
+    );
+}
+
+#[test]
+fn titan_isolated_life_support_and_mars_vs_moon_supply() {
+    let mut g = GameState::new(&GameSetup::grand_campaign(2028, 2)).expect("grand");
+    let _tc = titan_colonise(&mut g, 0);
+    g.players[0].titan_life_stock = Stock::ZERO;
+    give(
+        &mut g,
+        0,
+        Stock::ZERO
+            .with(R::Oxygen, 2000)
+            .with(R::Water, 2000)
+            .with(R::Food, 2000)
+            .with(R::Energy, 2000)
+            .with(R::Propellant, 500)
+            .with(R::Credits, 1000),
+    );
+    let ev = run(&mut g, &[]);
+    assert!(g.players()[0].titan_in_shortage);
+    assert!(ev
+        .iter()
+        .any(|e| matches!(e, Event::TitanLifeSupportShortage { .. })));
+
+    // Only Lunar Launchpad -> uses TITAN_SUPPLY_DELAY_MOON (6 turns) and TITAN_SUPPLY_COST_MOON.
+    let lp = site(&g, 0, K::Launchpad, &[]);
+    place(&mut g, 0, K::Launchpad, lp);
+    let r_moon = run(&mut g, &[sub(0, vec![Order::SendTitanSupply])]);
+    assert!(r_moon.iter().any(|e| matches!(
+        e,
+        Event::TitanSupplyRequested { player, .. } if *player == PlayerId(0)
+    )));
+    assert_eq!(
+        g.players()[0].titan_supply_due.last().copied(),
+        Some(g.turn() - 1 + rules::TITAN_SUPPLY_DELAY_MOON)
+    );
+
+    // Add MarsLaunchpad -> uses MARS (faster, TITAN_SUPPLY_DELAY_MARS = 4 turns).
+    let mc = g.mars_colonies()[&PlayerId(0)];
+    let mlp = mars_site(&g, mc, K::MarsLaunchpad, &[]);
+    put_mars(&mut g, 0, K::MarsLaunchpad, mlp);
+    let r_mars = run(&mut g, &[sub(0, vec![Order::SendTitanSupply])]);
+    assert!(r_mars.iter().any(|e| matches!(
+        e,
+        Event::TitanSupplyRequested { player, .. } if *player == PlayerId(0)
+    )));
+    assert_eq!(
+        g.players()[0].titan_supply_due.last().copied(),
+        Some(g.turn() - 1 + rules::TITAN_SUPPLY_DELAY_MARS)
+    );
+}
+
+#[test]
+fn titan_weather_and_squall_blocks_titan_orbit_launches() {
+    let mut g = GameState::new(&GameSetup::titan_scenario(2028, 2)).expect("titan");
+    let tc = g.titan_colonies()[&PlayerId(0)];
+    let sp = titan_site(&g, tc, K::TitanSpaceport, &[]);
+    put_titan(&mut g, 0, K::TitanSpaceport, sp);
+    give(
+        &mut g,
+        0,
+        Stock::ZERO
+            .with(R::Minerals, 1000)
+            .with(R::Propellant, 1000)
+            .with(R::Credits, 1000),
+    );
+    g.titan_weather = crate::TitanWeather::CryoSquall;
+    g.titan_weather_turns_left = 3;
+    let blocked = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::Launch {
+                kind: SatelliteKind::RadarOrbiter,
+                to: OrbitalNode::TitanOrbit,
+            }],
+        )],
+    );
+    assert!(rejects(&blocked).contains(&(0, RejectReason::SquallBlocked)));
+
+    // Clear weather -> launch succeeds and RadarOrbiter/SaturnDepot enter TitanOrbit.
+    g.titan_weather = crate::TitanWeather::Haze;
+    let ok = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::Launch {
+                kind: SatelliteKind::SaturnDepot,
+                to: OrbitalNode::TitanOrbit,
+            }],
+        )],
+    );
+    assert!(ok.iter().any(|e| matches!(
+        e,
+        Event::SatelliteLaunched {
+            kind: SatelliteKind::SaturnDepot,
+            node: OrbitalNode::TitanOrbit,
+            ..
+        }
+    )));
+    idle(&mut g, orbit::OrbitalNode::TitanOrbit.transit_turns() + 1);
+    let v = crate::PlayerView::of(&g, PlayerId(0)).expect("view");
+    assert!(v.own.titan_cost_permille < rules::TITAN_COST_PERMILLE);
+}
+
+#[test]
+fn all_three_titan_goals_complete_and_award_titan_victory() {
+    let mut g = GameState::new(&GameSetup::titan_scenario(2028, 2)).expect("titan");
+    let c = g.titan_colonies()[&PlayerId(0)];
+    let mut used = Vec::new();
+    let pick = |g: &GameState, k: K, used: &mut Vec<Hx>| {
+        let h = titan_site(g, c, k, used);
+        used.push(h);
+        h
+    };
+    let h_hab = pick(&g, K::Habitat, &mut used);
+    let h_ice = pick(&g, K::IceMiner, &mut used);
+    let h_el = pick(&g, K::Electrolyzer, &mut used);
+    let h_grn = pick(&g, K::Greenhouse, &mut used);
+    let h_rtg1 = pick(&g, K::RtgArray, &mut used);
+    let h_rtg2 = pick(&g, K::RtgArray, &mut used);
+    let h_rtg3 = pick(&g, K::RtgArray, &mut used);
+    let h_mh1 = pick(&g, K::MethaneHarvester, &mut used);
+    let h_mh2 = pick(&g, K::MethaneHarvester, &mut used);
+    let h_tr = pick(&g, K::TholinRefinery, &mut used);
+    let h_sp = pick(&g, K::TitanSpaceport, &mut used);
+    // Find OceanDrill spots anywhere across Titan map on HydrocarbonSea.
+    let tmap = g.titan().expect("titan");
+    let seas: Vec<Hx> = tmap
+        .coords()
+        .into_iter()
+        .filter(|h| !used.contains(h) && *h != c && !g.titan_structures().contains_key(h))
+        .filter(|h| {
+            tmap.get(*h)
+                .is_some_and(|t| buildings::allowed_on(K::OceanDrill, t))
+        })
+        .take(3)
+        .collect();
+    assert!(seas.len() >= 2, "enough OceanDrill sites");
+
+    for (k, h) in [
+        (K::Habitat, h_hab),
+        (K::IceMiner, h_ice),
+        (K::Electrolyzer, h_el),
+        (K::Greenhouse, h_grn),
+        (K::RtgArray, h_rtg1),
+        (K::RtgArray, h_rtg2),
+        (K::RtgArray, h_rtg3),
+        (K::MethaneHarvester, h_mh1),
+        (K::MethaneHarvester, h_mh2),
+        (K::TholinRefinery, h_tr),
+        (K::TitanSpaceport, h_sp),
+    ] {
+        put_titan(&mut g, 0, k, h);
+    }
+    for s in &seas {
+        put_titan(&mut g, 0, K::OceanDrill, *s);
+    }
+    give(
+        &mut g,
+        0,
+        Stock::ZERO
+            .with(R::Hydrocarbons, 500)
+            .with(R::Propellant, 500)
+            .with(R::Minerals, 500)
+            .with(R::Credits, 1000),
+    );
+    let mut won = false;
+    for _ in 0..25 {
+        g.players[0].titan_life_stock = rules::TITAN_LANDING_LIFE_SUPPORT;
+        g.players[0].stock = g.players[0]
+            .stock
+            .with(R::Hydrocarbons, 500)
+            .with(R::Propellant, 500);
+        if run(&mut g, &[])
+            .iter()
+            .any(|e| matches!(e, Event::TitanCampaignWon { player } if *player == PlayerId(0)))
+        {
+            won = true;
+            break;
+        }
+    }
+    assert!(won, "player 0 completes all 3 Titan goals");
+    assert_eq!(g.players()[0].phase, PlayerPhase::Phase3Complete);
+    assert_eq!(g.titan_winners(), &[PlayerId(0)]);
+    assert!(
+        g.titan_pioneers().is_empty(),
+        "TitanScenario skips SaturnianPioneer"
+    );
 }

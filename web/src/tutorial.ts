@@ -39,6 +39,10 @@ export type Condition =
   | { type: 'mars_building_operational'; kind: BuildingKey }
   | { type: 'mars_life_support_positive' }
   | { type: 'mars_supply_in_flight' }
+  | { type: 'titan_building_exists'; kind: BuildingKey }
+  | { type: 'titan_building_operational'; kind: BuildingKey }
+  | { type: 'titan_life_support_positive' }
+  | { type: 'titan_supply_in_flight' }
   /** An explanation step: done when the player presses "Got it". */
   | { type: 'acknowledged' };
 
@@ -132,6 +136,23 @@ export function conditionMet(c: Condition, s: Snapshot): boolean {
       );
     case 'mars_supply_in_flight':
       return s.view.own.mars_supply_due.length > 0;
+    case 'titan_building_exists':
+      return (
+        s.view.titan?.structures.some((x) => x.owner === s.view.viewer && x.kind === c.kind) ??
+        false
+      );
+    case 'titan_building_operational':
+      return (
+        s.view.titan?.structures.some(
+          (x) => x.owner === s.view.viewer && x.kind === c.kind && x.build_left === 0,
+        ) ?? false
+      );
+    case 'titan_life_support_positive':
+      return (['oxygen', 'water', 'food', 'energy'] as const).every(
+        (k) => s.view.own.titan_last_net[k] > 0,
+      );
+    case 'titan_supply_in_flight':
+      return s.view.own.titan_supply_due.length > 0;
     case 'acknowledged':
       return s.acknowledged === true;
   }
@@ -163,6 +184,11 @@ export function tutorialLabels(tr: Translator): Params {
     b_moxie_plant: tr.t('building.moxie_plant.name'),
     b_geothermal_plant: tr.t('building.geothermal_plant.name'),
     b_atmo_processor: tr.t('building.atmo_processor.name'),
+    b_methane_harvester: tr.t('building.methane_harvester.name'),
+    b_tholin_refinery: tr.t('building.tholin_refinery.name'),
+    b_cryo_turbine: tr.t('building.cryo_turbine.name'),
+    b_ocean_drill: tr.t('building.ocean_drill.name'),
+    b_titan_spaceport: tr.t('building.titan_spaceport.name'),
   };
 }
 
@@ -203,6 +229,10 @@ const CONDITION_TYPES = [
   'mars_building_operational',
   'mars_life_support_positive',
   'mars_supply_in_flight',
+  'titan_building_exists',
+  'titan_building_operational',
+  'titan_life_support_positive',
+  'titan_supply_in_flight',
   'acknowledged',
 ];
 

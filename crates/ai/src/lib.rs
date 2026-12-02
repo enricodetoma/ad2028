@@ -29,10 +29,11 @@ use ad2028_core::data::buildings;
 use ad2028_core::data::climate as climate_tables;
 use ad2028_core::data::orbit::{self, OrbitalNode, SatelliteKind};
 use ad2028_core::data::rules;
+use ad2028_core::data::titan_climate as titan_tables;
 use ad2028_core::goals::PlayerPhase;
 use ad2028_core::{
     DustLevel, HexCoord, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock,
-    StructureKind as K,
+    StructureKind as K, TitanGoalId, TitanWeather,
 };
 
 /// Tunables of the AI. They change decision quality only, never rules, costs or vision.
@@ -127,6 +128,8 @@ const EXPLORE_RESERVE: i64 = 80;
 const MAX_OUTPOSTS: usize = 10;
 /// Upper bound on Mars outposts.
 const MAX_MARS_OUTPOSTS: usize = 6;
+/// Upper bound on Titan outposts.
+const MAX_TITAN_OUTPOSTS: usize = 8;
 
 /// Minimum projected net per turn the AI wants on each life-support resource.
 const LIFE_MARGIN: i64 = 2;
@@ -175,6 +178,13 @@ impl<'a> Plan<'a> {
         buildings::cost(kind)
             .scaled_permille(self.view.own.superpower.build_cost_permille())
             .scaled_permille(self.view.own.mars_cost_permille)
+    }
+
+    /// Titan construction cost for this player (includes Titan surcharge & `SaturnDepot`).
+    fn titan_cost_of(&self, kind: K) -> Stock {
+        buildings::cost(kind)
+            .scaled_permille(self.view.own.superpower.build_cost_permille())
+            .scaled_permille(self.view.own.titan_cost_permille)
     }
 
     fn count(&self, kind: K) -> usize {
@@ -365,6 +375,7 @@ pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
 
     diplomacy(&mut plan, params);
     emergency_cargo(&mut plan, params);
+    titan(&mut plan, params);
     mars(&mut plan, params);
     launches(&mut plan, params);
     builds(&mut plan, params);
@@ -499,7 +510,437 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
             SatelliteKind::SolarShade => shades += 1,
             SatelliteKind::MarsComms => comms += 1,
             SatelliteKind::OrbitalMirror => mirrors += 1,
-            SatelliteKind::RelayPower => {}
+            SatelliteKind::RelayPower
+            | SatelliteKind::RadarOrbiter
+            | SatelliteKind::SaturnDepot => {}
+        }
+    }
+
+    launch_titan_orbit(plan, params, &energy_reserve);
+}
+
+fn launch_titan_orbit(plan: &mut Plan<'_>, params: &AiParams, energy_reserve: &Stock) {
+    let Some(titan) = plan.view.titan.as_ref() else {
+        return;
+    };
+    if titan.weather == TitanWeather::CryoSquall {
+        return;
+    }
+    let me = plan.view.viewer;
+    let ports = titan
+        .structures
+        .iter()
+        .filter(|s| s.owner == me && s.kind == K::TitanSpaceport && s.operational())
+        .count();
+    let mut cap = ports * orbit::TITAN_SPACEPORT_CAPACITY as usize;
+    if cap == 0 {
+        return;
+    }
+    let mine = |kind: SatelliteKind| {
+        plan.view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.owner == me && s.kind == kind && s.node == OrbitalNode::TitanOrbit)
+            .count()
+    };
+    let mut radars = mine(SatelliteKind::RadarOrbiter);
+    let mut depots = mine(SatelliteKind::SaturnDepot);
+    let depot_target = if params.max_builds >= 3 {
+        2
+    } else if params.max_builds >= 2 {
+        1
+    } else {
+        0
+    };
+    let extra = orbit::TITAN_SPACEPORT_LAUNCH_COST
+        .scaled_permille(plan.view.own.superpower.launch_cost_permille());
+
+    let cost_guard = Stock::ZERO.with(R::Minerals, 140).with(R::Credits, 120);
+    while cap > 0 {
+        let kind = if radars < 1 {
+            SatelliteKind::RadarOrbiter
+        } else if depots < depot_target {
+            SatelliteKind::SaturnDepot
+        } else {
+            break;
+        };
+        let taken = plan
+            .view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.node == OrbitalNode::TitanOrbit)
+            .count()
+            + plan
+                .orders
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o,
+                        Order::Launch {
+                            to: OrbitalNode::TitanOrbit,
+                            ..
+                        }
+                    )
+                })
+                .count();
+        if u32::try_from(taken).unwrap_or(u32::MAX) >= OrbitalNode::TitanOrbit.slots() {
+            break;
+        }
+        let cost = kind.cost().saturating_add(&extra);
+        let need = if radars == 0 {
+            cost.saturating_add(energy_reserve)
+        } else {
+            cost.saturating_add(energy_reserve)
+                .saturating_add(&cost_guard)
+        };
+        if !plan.affordable(&need) {
+            break;
+        }
+        plan.spend(&cost);
+        plan.orders.push(Order::Launch {
+            kind,
+            to: OrbitalNode::TitanOrbit,
+        });
+        cap -= 1;
+        match kind {
+            SatelliteKind::RadarOrbiter => radars += 1,
+            SatelliteKind::SaturnDepot => depots += 1,
+            _ => {}
+        }
+    }
+}
+
+/// Phase 3 Titan strategy: launch the Titan expedition, maintain isolated cryogenic life support,
+/// extract Hydrocarbons before building consumers, and pursue all 3 Titan victory goals.
+fn titan(plan: &mut Plan<'_>, params: &AiParams) {
+    let view = plan.view;
+    let me = view.viewer;
+
+    // 1. Launch expedition ship from cislunar Shipyard + operational MarsLaunchpad.
+    let has_mars_pad = view.mars.as_ref().is_some_and(|m| {
+        m.structures
+            .iter()
+            .any(|s| s.owner == me && s.kind == K::MarsLaunchpad && s.operational())
+    });
+    if view.own.phase == PlayerPhase::Phase2Complete
+        && view.own.titan_arrival.is_none()
+        && plan.operational(K::Shipyard) > 0
+        && has_mars_pad
+        && plan.affordable(&view.own.titan_ship_cost)
+    {
+        plan.spend(&view.own.titan_ship_cost);
+        plan.orders.push(Order::LaunchTitanExpedition);
+        return;
+    }
+
+    let Some(titan) = view.titan.as_ref() else {
+        return;
+    };
+    let Some(colony) = titan
+        .colonies
+        .iter()
+        .find(|(p, _)| *p == me)
+        .map(|(_, c)| *c)
+    else {
+        return;
+    };
+
+    // 2. Emergency Titan supply pod if Titan life support is running low.
+    let lunar_launchers = plan.operational(K::MassDriver) + plan.operational(K::Launchpad);
+    let can_supply = has_mars_pad || lunar_launchers > 0;
+    if params.emergency_cargo
+        && view.own.titan_supply_due.is_empty()
+        && can_supply
+        && !view.own.titan_goals.is_done(TitanGoalId::CryoFoothold)
+    {
+        let horizon = i64::from(view.own.titan_supply_delay.saturating_add(4));
+        let titan_low = rules::LIFE_SUPPORT.iter().any(|k| {
+            let net = view.own.titan_last_net.get(*k);
+            net < 0 && view.own.titan_life_stock.get(*k) + net * horizon < 0
+        });
+        let supply_cost = view.own.titan_supply_cost;
+        if titan_low
+            && plan.affordable(&supply_cost.saturating_add(&Stock::ZERO.with(R::Credits, 60)))
+        {
+            plan.spend(&supply_cost);
+            plan.orders.push(Order::SendTitanSupply);
+        }
+    }
+
+    let mut taken: BTreeSet<HexCoord> = titan
+        .structures
+        .iter()
+        .map(|s| s.coord)
+        .chain(titan.colonies.iter().map(|(_, c)| *c))
+        .collect();
+    let mut own: Vec<(K, HexCoord, bool)> = titan
+        .structures
+        .iter()
+        .filter(|s| s.owner == me)
+        .map(|s| (s.kind, s.coord, s.operational()))
+        .collect();
+
+    let titan_count = |own: &[(K, HexCoord, bool)], k: K| -> usize {
+        own.iter().filter(|(kind, _, _)| *kind == k).count()
+    };
+
+    // Normal/hard account for MethaneRain heating spikes; Turbine wind runs at conservative baseline.
+    let heating_pm = if params.max_builds >= 2 {
+        titan_tables::TITAN_HEATING_PERMILLE[1]
+    } else {
+        titan_tables::TITAN_HEATING_PERMILLE[0]
+    };
+    let turbine_pm = titan_tables::TITAN_TURBINE_PERMILLE[0]
+        * view.own.superpower.titan_turbine_permille()
+        / 1000;
+    let harvester_pm = titan_tables::TITAN_HARVESTER_PERMILLE[0]
+        * view.own.superpower.titan_hydrocarbon_permille()
+        / 1000;
+
+    let mars_he3 = view.mars.as_ref().map_or(0, |m| {
+        m.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::Reactor && s.operational())
+            .count() as i64
+            * rules::REACTOR_HE3_UPKEEP
+    });
+    let projected_titan_net = |own: &[(K, HexCoord, bool)]| -> Stock {
+        let mut up_col = rules::TITAN_COLONY_UPKEEP;
+        let col_heat = up_col.get(R::Energy) * heating_pm / 1000;
+        up_col = up_col.with(R::Energy, col_heat);
+        let mut net = rules::TITAN_COLONY_OUTPUT.saturating_add(&up_col.scaled_permille(-1000));
+        let mut he3_left = view.own.stock.get(R::Helium3).saturating_sub(mars_he3);
+        for (kind, _, _) in own {
+            if *kind == K::Reactor {
+                if he3_left < rules::REACTOR_HE3_UPKEEP {
+                    continue;
+                }
+                he3_left -= rules::REACTOR_HE3_UPKEEP;
+            }
+            let mut out = buildings::output(*kind);
+            match *kind {
+                K::CryoTurbine => out = out.scaled_permille(turbine_pm),
+                K::MethaneHarvester => out = out.scaled_permille(harvester_pm),
+                K::TholinRefinery => {
+                    out = out.scaled_permille(view.own.superpower.titan_tholin_permille());
+                }
+                K::AeroHub | K::OceanDrill => {
+                    out = out.scaled_permille(view.own.superpower.titan_science_permille());
+                }
+                _ => {}
+            }
+            net = net.saturating_add(&out);
+            let mut up = buildings::upkeep(*kind);
+            if matches!(*kind, K::Habitat | K::AeroHub | K::OceanDrill) {
+                up = up.with(R::Energy, up.get(R::Energy) * heating_pm / 1000);
+            }
+            net = net.saturating_add(&up.scaled_permille(-1000));
+        }
+        net
+    };
+
+    let candidates =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Vec<HexCoord> {
+            let mut seen = BTreeSet::new();
+            for anchor in std::iter::once(colony).chain(own.iter().map(|(_, c, _)| *c)) {
+                for h in anchor.spiral(rules::BUILD_MAX_RANGE) {
+                    if taken.contains(&h) {
+                        continue;
+                    }
+                    if titan
+                        .tile_at(h)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                    {
+                        seen.insert(h);
+                    }
+                }
+            }
+            seen.into_iter().collect()
+        };
+
+    let best_titan_site =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Option<HexCoord> {
+            candidates(own, taken, kind).into_iter().min_by_key(|c| {
+                let tile = titan.tile_at(*c);
+                let rich = tile.is_some_and(|t| t.deposit.is_some());
+                let waste = match kind {
+                    K::IceMiner
+                    | K::RegolithMine
+                    | K::MethaneHarvester
+                    | K::TholinRefinery
+                    | K::OceanDrill => 0,
+                    _ => i32::from(rich),
+                };
+                (waste, c.distance(colony), *c)
+            })
+        };
+
+    let mut placed = 0usize;
+    let max_titan_builds = params.max_builds;
+    let try_place_titan = |plan: &mut Plan<'_>,
+                           own: &mut Vec<(K, HexCoord, bool)>,
+                           taken: &mut BTreeSet<HexCoord>,
+                           placed: &mut usize,
+                           kind: K|
+     -> Placed {
+        let cost = plan.titan_cost_of(kind);
+        if !plan.affordable(&cost) {
+            return Placed::Wait;
+        }
+        if let Some(site) = best_titan_site(own, taken, kind) {
+            plan.spend(&cost);
+            taken.insert(site);
+            own.push((kind, site, false));
+            plan.orders.push(Order::BuildTitan { kind, coord: site });
+            *placed += 1;
+            return Placed::Yes;
+        }
+        // Extend towards a known deposit or unexplored frontier with an Outpost.
+        let out_cost = plan.titan_cost_of(K::Outpost);
+        let reserve = out_cost.saturating_add(&Stock::ZERO.with(R::Credits, EXPLORE_RESERVE));
+        let outpost_cnt = own.iter().filter(|(k, _, _)| *k == K::Outpost).count();
+        let outpost_pending = own.iter().any(|(k, _, op)| *k == K::Outpost && !*op);
+        if plan.affordable(&reserve) && outpost_cnt < MAX_TITAN_OUTPOSTS && !outpost_pending {
+            let all = titan.coords();
+            let mut targets: Vec<HexCoord> = all
+                .iter()
+                .copied()
+                .filter(|c| !taken.contains(c))
+                .filter(|c| {
+                    titan
+                        .tile_at(*c)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                })
+                .collect();
+            if targets.is_empty() {
+                targets = all
+                    .iter()
+                    .copied()
+                    .filter(|c| titan.tile_at(*c).is_none())
+                    .collect();
+            }
+            let own_dist = |t: &HexCoord| {
+                std::iter::once(colony)
+                    .chain(own.iter().map(|(_, c, _)| *c))
+                    .map(|c| c.distance(*t))
+                    .min()
+                    .unwrap_or(u32::MAX)
+            };
+            if let Some(target) = targets.into_iter().min_by_key(|t| (own_dist(t), *t)) {
+                let now = own_dist(&target);
+                if let Some(step) = candidates(own, taken, K::Outpost)
+                    .into_iter()
+                    .filter(|c| c.distance(target) < now)
+                    .min_by_key(|c| (c.distance(target), *c))
+                {
+                    plan.spend(&out_cost);
+                    taken.insert(step);
+                    own.push((K::Outpost, step, false));
+                    plan.orders.push(Order::BuildTitan {
+                        kind: K::Outpost,
+                        coord: step,
+                    });
+                    *placed += 1;
+                }
+            }
+        }
+        Placed::Blocked
+    };
+
+    let titan_producer_for = |r: R| -> K {
+        match r {
+            R::Energy => K::CryoTurbine,
+            R::Water => K::IceMiner,
+            R::Oxygen => K::Electrolyzer,
+            R::Hydrocarbons => K::MethaneHarvester,
+            _ => K::Greenhouse,
+        }
+    };
+
+    // 3. Fix projected Titan life-support or Hydrocarbon deficits first.
+    let mut guard = 0;
+    while placed < max_titan_builds && guard < 6 {
+        guard += 1;
+        let net = projected_titan_net(&own);
+        let worst = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| net.get(*k) < LIFE_MARGIN)
+            .or_else(|| (net.get(R::Hydrocarbons) < 0).then_some(R::Hydrocarbons));
+        let Some(worst) = worst else {
+            break;
+        };
+        let kind = titan_producer_for(worst);
+        if own.iter().filter(|(_, _, op)| !*op).count() >= 4 {
+            break;
+        }
+        match try_place_titan(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Yes => {}
+            Placed::Wait => return,
+            Placed::Blocked => {
+                if kind == K::CryoTurbine
+                    && try_place_titan(plan, &mut own, &mut taken, &mut placed, K::RtgArray)
+                        == Placed::Yes
+                {
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    // 4. Phase 3 goal-driven Titan build order: start export + ocean science promptly, then scale.
+    let mut titan_order: Vec<(K, usize)> = vec![
+        (K::MethaneHarvester, 1),
+        (K::CryoTurbine, 1),
+        (K::IceMiner, 1),
+        (K::Electrolyzer, 1),
+        (K::Greenhouse, 1),
+        (K::Habitat, 1),
+        (K::TholinRefinery, 1),
+        (K::TitanSpaceport, 1),
+        (K::OceanDrill, 1),
+        (K::AeroHub, 1),
+    ];
+    if params.max_builds >= 2 {
+        titan_order.push((K::MethaneHarvester, 2));
+        titan_order.push((K::OceanDrill, 2));
+        titan_order.push((K::TitanSpaceport, 2));
+    }
+    if params.max_builds >= 3 {
+        titan_order.push((K::AeroHub, 2));
+        titan_order.push((K::OceanDrill, 3));
+    }
+
+    for (kind, target) in titan_order {
+        if placed >= max_titan_builds {
+            return;
+        }
+        if titan_count(&own, kind) >= target {
+            continue;
+        }
+        // Keep Titan life support & Hydrocarbons net non-negative before placing consumers.
+        let net_before = projected_titan_net(&own);
+        let after = net_before
+            .saturating_add(&buildings::output(kind))
+            .saturating_add(&buildings::upkeep(kind).scaled_permille(-1000));
+        if buildings::upkeep(kind).get(R::Hydrocarbons) > 0 && after.get(R::Hydrocarbons) < 0 {
+            try_place_titan(plan, &mut own, &mut taken, &mut placed, K::MethaneHarvester);
+            return;
+        }
+        if let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| after.get(*k) < 0)
+        {
+            let fix = titan_producer_for(worst);
+            let res = try_place_titan(plan, &mut own, &mut taken, &mut placed, fix);
+            if res == Placed::Blocked && worst == R::Energy && fix != K::RtgArray {
+                try_place_titan(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
+            }
+            return;
+        }
+        match try_place_titan(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Wait => return,
+            Placed::Blocked | Placed::Yes => {}
         }
     }
 }

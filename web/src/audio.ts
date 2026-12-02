@@ -96,7 +96,14 @@ export function soundForTurn(
   if (
     types.includes('goal_completed') ||
     types.includes('phase1_completed') ||
-    types.includes('martian_pioneer')
+    types.includes('martian_pioneer') ||
+    types.includes('mars_goal_completed') ||
+    types.includes('phase2_completed') ||
+    types.includes('mars_campaign_won') ||
+    types.includes('titan_goal_completed') ||
+    types.includes('phase3_completed') ||
+    types.includes('saturnian_pioneer') ||
+    types.includes('titan_campaign_won')
   ) {
     return 'goal';
   }

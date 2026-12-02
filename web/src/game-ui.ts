@@ -27,6 +27,7 @@ import {
   type RulesMsg,
   type SatelliteKey,
   type Stock,
+  type SurfaceLayerKey,
   type TurnResolvedMsg,
 } from './protocol';
 import { EngineError } from './core-game';
@@ -48,6 +49,10 @@ import {
   ownStructures,
   projectedMarsNet,
   projectedNet,
+  projectedTitanNet,
+  titanGoals,
+  titanMapFromView,
+  titanOverlayFromView,
 } from './view-model';
 import type { MapData } from './core';
 
@@ -57,17 +62,22 @@ const TERRAIN_KEYS: Record<Terrain, MessageKey> = {
   [Terrain.CraterFloor]: 'terrain.crater_floor',
   [Terrain.CraterRim]: 'terrain.crater_rim',
   [Terrain.Peak]: 'terrain.peak',
+  [Terrain.HydrocarbonSea]: 'terrain.hydrocarbon_sea',
 };
 const LIGHT_KEYS: Record<Light, MessageKey> = {
   [Light.Variable]: 'light.variable',
   [Light.EternalLight]: 'light.eternal_light',
   [Light.PermanentShadow]: 'light.permanent_shadow',
+  [Light.DenseHaze]: 'light.dense_haze',
 };
 const DEPOSIT_KEYS: Record<DepositKind, MessageKey> = {
   [DepositKind.WaterIce]: 'deposit.water_ice',
   [DepositKind.Helium3]: 'deposit.helium3',
   [DepositKind.Minerals]: 'deposit.minerals',
   [DepositKind.Geothermal]: 'deposit.geothermal',
+  [DepositKind.HydrocarbonLake]: 'deposit.hydrocarbon_lake',
+  [DepositKind.TholinDunes]: 'deposit.tholin_dunes',
+  [DepositKind.CryoVent]: 'deposit.cryo_vent',
 };
 
 const LOG_TURNS = 12;
@@ -103,7 +113,7 @@ export class GameScreen {
   private pings: { q: number; r: number; owner: number; until: number }[] = [];
   private net: SessionStatus | undefined;
   private netTimer: ReturnType<typeof setInterval> | undefined;
-  private layer: 'moon' | 'mars' = 'moon';
+  private layer: SurfaceLayerKey = 'moon';
   private launchNode: NodeKey = 'l1';
   private launchKind: SatelliteKey = 'solar_shade';
   private readonly mapView: MapViewController;
@@ -180,6 +190,18 @@ export class GameScreen {
     this.layer = 'moon';
     this.log = restoredLog ?? [];
     await this.refresh(true);
+    if (this.view?.victory_mode === 'titan_scenario' && this.view.titan !== null) {
+      this.layer = 'titan';
+      this.map = this.currentMap(this.view);
+      this.mapView.setMap(this.map);
+      const colony = this.view.titan.colonies.find((c) => c.owner === this.view?.viewer);
+      if (colony) {
+        this.selected = { q: colony.q, r: colony.r };
+        this.mapView.centerOn(colony.q, colony.r, 3.2);
+      }
+      this.renderAll();
+      return;
+    }
     if (this.view?.victory_mode === 'mars_scenario' && this.view.mars !== null) {
       this.layer = 'mars';
       this.map = this.currentMap(this.view);
@@ -202,9 +224,25 @@ export class GameScreen {
     }
   }
 
+  private availableLayers(v: PlayerViewMsg): SurfaceLayerKey[] {
+    const layers: SurfaceLayerKey[] = ['moon'];
+    if (v.mars !== null) layers.push('mars');
+    if (v.titan !== null) layers.push('titan');
+    return layers;
+  }
+
+  private activeLayer(v: PlayerViewMsg): SurfaceLayerKey {
+    if (this.layer === 'titan' && v.titan !== null) return 'titan';
+    if (this.layer === 'mars' && v.mars !== null) return 'mars';
+    return 'moon';
+  }
+
   private toggleLayer(): void {
-    if (!this.view?.mars) return;
-    this.layer = this.layer === 'moon' ? 'mars' : 'moon';
+    if (!this.view) return;
+    const avail = this.availableLayers(this.view);
+    if (avail.length <= 1) return;
+    const cur = this.activeLayer(this.view);
+    this.layer = avail[(avail.indexOf(cur) + 1) % avail.length] ?? 'moon';
     this.selected = null;
     void this.selectKind(null).then(() => {
       if (this.view) this.map = this.currentMap(this.view);
@@ -271,8 +309,13 @@ export class GameScreen {
 
   // ---- data flow -------------------------------------------------------
 
-  /** The map of the layer on screen (falls back to the Moon if Mars is not available). */
+  /** The map of the layer on screen (falls back to the Moon if Mars/Titan is not available). */
   private currentMap(v: PlayerViewMsg): MapData {
+    if (this.layer === 'titan') {
+      const titan = titanMapFromView(v);
+      if (titan) return titan;
+      this.layer = 'moon';
+    }
     if (this.layer === 'mars') {
       const mars = marsMapFromView(v);
       if (mars) return mars;
@@ -292,8 +335,9 @@ export class GameScreen {
       );
       if (base) this.mapView.centerOn(base.q, base.r, 3.2);
     }
+    const layer = this.activeLayer(this.view);
     this.sites = this.kind
-      ? await this.session.validSites(this.kind, this.layer === 'mars' ? 'mars' : undefined)
+      ? await this.session.validSites(this.kind, layer === 'moon' ? undefined : layer)
       : [];
     this.renderAll();
   }
@@ -341,10 +385,15 @@ export class GameScreen {
 
   private queueBuild(kind: BuildingKey, q: number, r: number): void {
     if (!this.view || !this.rules) return;
-    const mars = this.layer === 'mars';
-    const type = mars ? 'build_mars' : 'build';
+    const layer = this.activeLayer(this.view);
+    const type = layer === 'titan' ? 'build_titan' : layer === 'mars' ? 'build_mars' : 'build';
     if (this.draft.some((o) => o.type === type && o.q === q && o.r === r)) return;
-    const order: Order = mars ? { type: 'build_mars', kind, q, r } : { type: 'build', kind, q, r };
+    const order: Order =
+      layer === 'titan'
+        ? { type: 'build_titan', kind, q, r }
+        : layer === 'mars'
+          ? { type: 'build_mars', kind, q, r }
+          : { type: 'build', kind, q, r };
     if (
       !covers(
         budgetAfter(this.view, this.rules, this.draft),
@@ -382,13 +431,16 @@ export class GameScreen {
   }
 
   private async selectKind(kind: BuildingKey | null): Promise<void> {
-    const mars = this.layer === 'mars';
-    // Only a subset can be built on Mars (the rules table says which).
-    if (mars && kind && !this.rules?.mars_buildable.includes(kind)) kind = null;
+    const layer = this.view ? this.activeLayer(this.view) : this.layer;
+    // Only a subset can be built on Mars or Titan (the rules table says which).
+    if (layer === 'mars' && kind && !this.rules?.mars_buildable.includes(kind)) kind = null;
+    if (layer === 'titan' && kind && !this.rules?.titan_buildable.includes(kind)) kind = null;
     this.kind = kind;
     this.sites =
-      kind && this.session ? await this.session.validSites(kind, mars ? 'mars' : undefined) : [];
-    const type = mars ? 'build_mars' : 'build';
+      kind && this.session
+        ? await this.session.validSites(kind, layer === 'moon' ? undefined : layer)
+        : [];
+    const type = layer === 'titan' ? 'build_titan' : layer === 'mars' ? 'build_mars' : 'build';
     this.sites = this.sites.filter(
       ([q, r]) => !this.draft.some((o) => o.type === type && o.q === q && o.r === r),
     );
@@ -483,8 +535,12 @@ export class GameScreen {
     const v = this.view;
     const rules = this.rules;
     if (!v || !rules || !this.map) return;
-    const onMars = this.layer === 'mars' && v.mars !== null;
-    this.mapView.setLayer(onMars ? 'mars' : 'moon', onMars && v.mars ? v.mars.dust_level : 'clear');
+    const layer = this.activeLayer(v);
+    this.mapView.setLayer(
+      layer,
+      layer === 'mars' && v.mars ? v.mars.dust_level : 'clear',
+      layer === 'titan' && v.titan ? v.titan.weather : 'haze',
+    );
     this.renderLayerBar(v);
     const draftView = {
       orders: this.draft,
@@ -494,9 +550,11 @@ export class GameScreen {
     };
     this.mapView.updateMap(
       this.map,
-      onMars
-        ? marsOverlayFromView(v, this.map, draftView)
-        : overlayFromView(v, this.map, draftView),
+      layer === 'titan'
+        ? titanOverlayFromView(v, this.map, draftView)
+        : layer === 'mars'
+          ? marsOverlayFromView(v, this.map, draftView)
+          : overlayFromView(v, this.map, draftView),
     );
     this.renderTurnBar();
     this.renderBanners(v);
@@ -533,11 +591,18 @@ export class GameScreen {
 
   private renderLayerBar(v: PlayerViewMsg): void {
     const bar = byId('layer-bar');
-    bar.hidden = v.mars === null;
-    if (v.mars === null) return;
-    const to = this.layer === 'moon' ? 'mars' : 'moon';
+    const avail = this.availableLayers(v);
+    bar.hidden = avail.length <= 1;
+    if (bar.hidden) return;
+    const cur = this.activeLayer(v);
+    const to = avail[(avail.indexOf(cur) + 1) % avail.length] ?? 'moon';
     byId('layer-toggle').textContent = this.tr.t('layer.show', { layer: this.tr.t(`layer.${to}`) });
-    byId('layer-hint').textContent = this.layer === 'mars' ? this.tr.t('layer.mars_hint') : '';
+    byId('layer-hint').textContent =
+      cur === 'mars'
+        ? this.tr.t('layer.mars_hint')
+        : cur === 'titan'
+          ? this.tr.t('layer.titan_hint')
+          : '';
   }
 
   private renderTurnBar(): void {
@@ -571,9 +636,28 @@ export class GameScreen {
 
   private renderBanners(v: PlayerViewMsg): void {
     const box = byId('victory');
-    const wonMars = v.mars_winners.length > 0;
-    const phase1Done = v.own.phase === 'phase1_complete' && v.victory_mode !== 'mars_scenario';
-    box.hidden = !wonMars && !phase1Done;
+    const wonTitan = v.titan_winners.length > 0;
+    const wonMars = v.mars_winners.length > 0 && v.victory_mode !== 'grand_campaign';
+    const phase2Done = v.own.phase === 'phase2_complete' && v.victory_mode === 'grand_campaign';
+    const phase1Done =
+      v.own.phase === 'phase1_complete' &&
+      v.victory_mode !== 'mars_scenario' &&
+      v.victory_mode !== 'titan_scenario';
+    box.hidden = !wonTitan && !wonMars && !phase2Done && !phase1Done;
+    if (wonTitan) {
+      put(
+        box,
+        h('strong', {}, this.tr.t('victory.titan_title')),
+        h(
+          'span',
+          {},
+          ` ${this.tr.t('victory.titan_body', { winner: this.name(v.titan_winners[0] ?? 0) })}`,
+        ),
+        v.titan_pioneers.includes(v.viewer) &&
+          h('span', {}, ` ${this.tr.t('victory.saturnian_pioneer')}`),
+      );
+      return;
+    }
     if (wonMars) {
       put(
         box,
@@ -583,6 +667,16 @@ export class GameScreen {
           {},
           ` ${this.tr.t('victory.mars_body', { winner: this.name(v.mars_winners[0] ?? 0) })}`,
         ),
+      );
+      return;
+    }
+    if (phase2Done) {
+      put(
+        box,
+        h('strong', {}, this.tr.t('victory.phase2_title')),
+        h('span', {}, ` ${this.tr.t('victory.phase2_body')}`),
+        v.titan_pioneers.includes(v.viewer) &&
+          h('span', {}, ` ${this.tr.t('victory.saturnian_pioneer')}`),
       );
       return;
     }
@@ -598,15 +692,38 @@ export class GameScreen {
 
   private renderColony(v: PlayerViewMsg, rules: RulesMsg): void {
     const left = budgetAfter(v, rules, this.draft);
-    const onMars = this.layer === 'mars' && v.mars !== null;
+    const layer = this.activeLayer(v);
+    const onMars = layer === 'mars';
+    const onTitan = layer === 'titan';
     const moonNet = v.turn === 1 ? projectedNet(v, rules) : v.own.last_net;
     const marsNet = v.turn === 1 ? projectedMarsNet(v, rules) : v.own.mars_last_net;
-    const rows = RESOURCE_KEYS.map((k: ResourceKey) => {
+    const titanNet = v.turn === 1 ? projectedTitanNet(v, rules) : v.own.titan_last_net;
+    const showHydrocarbons =
+      v.titan !== null ||
+      v.own.stock.hydrocarbons !== 0 ||
+      moonNet.hydrocarbons !== 0 ||
+      left.hydrocarbons !== 0;
+    const keys = showHydrocarbons
+      ? RESOURCE_KEYS
+      : RESOURCE_KEYS.filter((k) => k !== 'hydrocarbons');
+    const rows = keys.map((k: ResourceKey) => {
       const isLife = (LIFE_SUPPORT_KEYS as readonly string[]).includes(k);
-      const stockVal = onMars && isLife ? v.own.mars_life_stock[k] : v.own.stock[k];
-      const net = onMars && isLife ? marsNet[k] : moonNet[k];
+      const stockVal = !isLife
+        ? v.own.stock[k]
+        : onTitan
+          ? v.own.titan_life_stock[k]
+          : onMars
+            ? v.own.mars_life_stock[k]
+            : v.own.stock[k];
+      const net = !isLife ? moonNet[k] : onTitan ? titanNet[k] : onMars ? marsNet[k] : moonNet[k];
       const deficit = isLife && net < 0;
-      const draftLeft = onMars && isLife ? v.own.mars_life_stock[k] : left[k];
+      const draftLeft = !isLife
+        ? left[k]
+        : onTitan
+          ? v.own.titan_life_stock[k]
+          : onMars
+            ? v.own.mars_life_stock[k]
+            : left[k];
       return h(
         'tr',
         { class: deficit ? 'deficit' : '' },
@@ -631,9 +748,12 @@ export class GameScreen {
         ` ${this.tr.t(`superpower.${v.own.superpower}.name`)} · ${this.tr.t(`phase.${v.own.phase}`)}`,
       ),
       onMars && h('p', { class: 'small muted' }, this.tr.t('colony.mars_life_support')),
+      onTitan && h('p', { class: 'small muted' }, this.tr.t('colony.titan_life_support')),
       v.own.in_shortage && h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.shortage')),
       v.own.mars_in_shortage &&
         h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.mars_shortage')),
+      v.own.titan_in_shortage &&
+        h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.titan_shortage')),
       h(
         'table',
         { class: 'resources' },
@@ -656,7 +776,7 @@ export class GameScreen {
 
   private renderGoals(v: PlayerViewMsg, rules: RulesMsg): void {
     const items =
-      v.victory_mode === 'mars_scenario'
+      v.victory_mode === 'mars_scenario' || v.victory_mode === 'titan_scenario'
         ? []
         : goalStatuses(v, rules).map((g) => {
             const done = g.doneTurn !== null;
@@ -684,8 +804,34 @@ export class GameScreen {
               ),
             );
           });
-    for (const mg of marsGoals(v, rules)) {
-      const done = mg.doneTurn !== null;
+    if (v.victory_mode !== 'titan_scenario') {
+      for (const mg of marsGoals(v, rules)) {
+        const done = mg.doneTurn !== null;
+        items.push(
+          h(
+            'li',
+            { class: done ? 'goal done' : 'goal' },
+            h('span', { class: 'mark', 'aria-hidden': 'true' }, done ? '✔' : '○'),
+            h(
+              'div',
+              {},
+              h('strong', {}, this.tr.t(`mars_goal.${mg.key}.name`)),
+              h('div', { class: 'muted small' }, this.tr.t(`mars_goal.${mg.key}.desc`)),
+              h(
+                'div',
+                { class: 'small' },
+                done
+                  ? this.tr.t('goal.done', { turn: mg.doneTurn ?? 0 })
+                  : this.tr.t('goal.progress', { current: mg.current, target: mg.target }),
+              ),
+              h('progress', { max: mg.target, value: done ? mg.target : mg.current }),
+            ),
+          ),
+        );
+      }
+    }
+    for (const tg of titanGoals(v, rules)) {
+      const done = tg.doneTurn !== null;
       items.push(
         h(
           'li',
@@ -694,16 +840,16 @@ export class GameScreen {
           h(
             'div',
             {},
-            h('strong', {}, this.tr.t(`mars_goal.${mg.key}.name`)),
-            h('div', { class: 'muted small' }, this.tr.t(`mars_goal.${mg.key}.desc`)),
+            h('strong', {}, this.tr.t(`titan_goal.${tg.key}.name`)),
+            h('div', { class: 'muted small' }, this.tr.t(`titan_goal.${tg.key}.desc`)),
             h(
               'div',
               { class: 'small' },
               done
-                ? this.tr.t('goal.done', { turn: mg.doneTurn ?? 0 })
-                : this.tr.t('goal.progress', { current: mg.current, target: mg.target }),
+                ? this.tr.t('goal.done', { turn: tg.doneTurn ?? 0 })
+                : this.tr.t('goal.progress', { current: tg.current, target: tg.target }),
             ),
-            h('progress', { max: mg.target, value: done ? mg.target : mg.current }),
+            h('progress', { max: tg.target, value: done ? tg.target : tg.current }),
           ),
         ),
       );
@@ -719,8 +865,16 @@ export class GameScreen {
     const items = v.rivals.map((r) => {
       const p1Count = Object.values(r.goals_done).filter((d) => d !== null).length;
       const p2Count = Object.values(r.mars_goals_done).filter((d) => d !== null).length;
+      const p3Count = Object.values(r.titan_goals_done).filter((d) => d !== null).length;
+      const onTitan =
+        v.victory_mode === 'titan_scenario' ||
+        r.phase === 'phase3' ||
+        r.phase === 'phase3_complete';
       const onMars =
-        v.victory_mode === 'mars_scenario' || r.phase === 'phase2' || r.phase === 'phase2_complete';
+        !onTitan &&
+        (v.victory_mode === 'mars_scenario' ||
+          r.phase === 'phase2' ||
+          r.phase === 'phase2_complete');
       return h(
         'li',
         {},
@@ -732,12 +886,17 @@ export class GameScreen {
         emblem(r.superpower, 18),
         ' ',
         `${this.name(r.id)} · ${this.tr.t(`superpower.${r.superpower}.name`)} · ${
-          onMars
-            ? this.tr.t('rival.mars_goals', { count: p2Count })
-            : this.tr.t('rival.goals', { count: p1Count })
+          onTitan
+            ? this.tr.t('rival.titan_goals', { count: p3Count })
+            : onMars
+              ? this.tr.t('rival.mars_goals', { count: p2Count })
+              : this.tr.t('rival.goals', { count: p1Count })
         }`,
         v.pioneers.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.pioneer')}`),
         v.mars_winners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.mars_winner')}`),
+        v.titan_pioneers.includes(r.id) &&
+          h('strong', {}, ` · ${this.tr.t('rival.saturnian_pioneer')}`),
+        v.titan_winners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.titan_winner')}`),
       );
     });
     put(
@@ -929,6 +1088,45 @@ export class GameScreen {
                 level: this.tr.t(`dust.${v.mars.dust_level}`),
               }),
         ),
+      v.titan && h('hr', {}),
+      v.titan &&
+        h(
+          'div',
+          {
+            class: 'meter',
+            role: 'img',
+            'aria-label': this.tr.t('climate.titan_ocean', {
+              value: v.titan.ocean_mapped,
+              target: v.titan.ocean_global_target,
+            }),
+          },
+          h('div', {
+            class: 'fill titan',
+            style: `width:${Math.min(100, (v.titan.ocean_mapped / Math.max(1, v.titan.ocean_global_target)) * 100)}%`,
+          }),
+        ),
+      v.titan &&
+        h(
+          'p',
+          {},
+          this.tr.t('climate.titan_ocean', {
+            value: v.titan.ocean_mapped,
+            target: v.titan.ocean_global_target,
+          }),
+        ),
+      v.titan &&
+        h(
+          'p',
+          { class: v.titan.weather === 'cryo_squall' ? 'error' : 'muted' },
+          v.titan.weather_turns_left > 0
+            ? this.tr.t('climate.titan_weather_turns', {
+                level: this.tr.t(`weather.${v.titan.weather}`),
+                turns: v.titan.weather_turns_left,
+              })
+            : this.tr.t('climate.titan_weather', {
+                level: this.tr.t(`weather.${v.titan.weather}`),
+              }),
+        ),
     );
   }
 
@@ -945,23 +1143,21 @@ export class GameScreen {
 
   private renderBuild(v: PlayerViewMsg, rules: RulesMsg): void {
     const left = budgetAfter(v, rules, this.draft);
-    const mars = this.layer === 'mars';
+    const layer = this.activeLayer(v);
     const kinds = BUILDING_KEYS.filter((k) => {
       if (k === 'base') return false;
       const rule = rules.buildings.find((b) => b.kind === k);
-      return rule ? (mars ? rule.mars : rule.lunar) : false;
+      return rule ? rule[layer === 'moon' ? 'lunar' : layer] : false;
     });
     const buttons = kinds.map((k) => {
       const rule = rules.buildings.find((b) => b.kind === k);
-      const cost = rule
-        ? orderCost(
-            v,
-            rules,
-            mars
-              ? { type: 'build_mars', kind: k, q: 0, r: 0 }
-              : { type: 'build', kind: k, q: 0, r: 0 },
-          )
-        : undefined;
+      const sampleOrder: Order =
+        layer === 'titan'
+          ? { type: 'build_titan', kind: k, q: 0, r: 0 }
+          : layer === 'mars'
+            ? { type: 'build_mars', kind: k, q: 0, r: 0 }
+            : { type: 'build', kind: k, q: 0, r: 0 };
+      const cost = rule ? orderCost(v, rules, sampleOrder) : undefined;
       const can = cost ? covers(left, cost) : false;
       const active = this.kind === k;
       return h(
@@ -982,7 +1178,7 @@ export class GameScreen {
             'span',
             { class: 'small muted' },
             cost
-              ? ` ${this.fmtStock(cost)} · ${this.tr.t('build.turns', { turns: buildTurns(v, rules, k, mars ? 'mars' : 'moon') })}`
+              ? ` ${this.fmtStock(cost)} · ${this.tr.t('build.turns', { turns: buildTurns(v, rules, k, layer) })}`
               : '',
           ),
         ),
@@ -1051,13 +1247,19 @@ export class GameScreen {
             : this.tr.t('info.none'),
         ],
       ];
-      const onMars = this.layer === 'mars';
-      const colony = onMars
-        ? v.mars?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
-        : undefined;
-      const st = onMars
-        ? v.mars?.structures.find((s) => s.q === sel.q && s.r === sel.r)
-        : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
+      const layer = this.activeLayer(v);
+      const onMars = layer === 'mars';
+      const onTitan = layer === 'titan';
+      const colony = onTitan
+        ? v.titan?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
+        : onMars
+          ? v.mars?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
+          : undefined;
+      const st = onTitan
+        ? v.titan?.structures.find((s) => s.q === sel.q && s.r === sel.r)
+        : onMars
+          ? v.mars?.structures.find((s) => s.q === sel.q && s.r === sel.r)
+          : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
       if (colony) {
         rows.push(['info.structure', this.tr.t('info.colony', { owner: this.name(colony.owner) })]);
       }
@@ -1080,12 +1282,12 @@ export class GameScreen {
           ...rows.flatMap(([k, val]) => [h('dt', {}, this.tr.t(k)), h('dd', {}, val)]),
         ),
       );
-      const demolishType = onMars ? 'demolish_mars' : 'demolish';
+      const demolishType = onTitan ? 'demolish_titan' : onMars ? 'demolish_mars' : 'demolish';
       if (
         st &&
         st.owner === v.viewer &&
         st.kind !== 'base' &&
-        (!onMars || !colony || colony.owner !== v.viewer) &&
+        ((!onMars && !onTitan) || !colony || colony.owner !== v.viewer) &&
         !this.draft.some((o) => o.type === demolishType && o.q === sel.q && o.r === sel.r)
       ) {
         children.push(
@@ -1126,6 +1328,17 @@ export class GameScreen {
   private renderOrbit(v: PlayerViewMsg, rules: RulesMsg): void {
     const cap = launchCapacity(v);
     const factory = ownStructures(v).some((s) => s.kind === 'factory' && s.build_left === 0);
+    const titanSpaceport =
+      v.titan?.structures.some(
+        (s) => s.owner === v.viewer && s.kind === 'titan_spaceport' && s.build_left === 0,
+      ) ?? false;
+    const canLunarLaunch = cap > 0 && factory;
+    const launchNodes = NODE_KEYS.filter((k) =>
+      k === 'titan_orbit' ? titanSpaceport : canLunarLaunch,
+    );
+    if (launchNodes.length > 0 && !launchNodes.includes(this.launchNode)) {
+      this.launchNode = launchNodes[0] ?? 'l1';
+    }
     const nodes = rules.nodes.map((n) => {
       const use = nodeUsage(v, n.node);
       const flying = v.satellites.filter(
@@ -1150,7 +1363,7 @@ export class GameScreen {
         id: 'launch-node',
         onchange: (e) => (this.launchNode = (e.target as HTMLSelectElement).value as NodeKey),
       },
-      ...NODE_KEYS.map((k) =>
+      ...launchNodes.map((k) =>
         h('option', { value: k, selected: k === this.launchNode }, this.tr.t(`orbit.${k}.name`)),
       ),
     );
@@ -1175,16 +1388,27 @@ export class GameScreen {
       v.own.mars_arrival === null &&
       v.mars === null &&
       !this.draft.some((o) => o.type === 'launch_colony_ship');
+    const titanShipReady =
+      v.victory_mode === 'grand_campaign' &&
+      v.own.phase === 'phase2_complete' &&
+      v.own.titan_arrival === null &&
+      v.titan === null &&
+      !this.draft.some((o) => o.type === 'launch_titan_expedition');
     const supplyCost = orderCost(v, rules, { type: 'send_mars_supply' });
+    const titanSupplyCost = orderCost(v, rules, { type: 'send_titan_supply' });
     put(
       byId('panel-orbit'),
       h('h2', {}, this.tr.t('panel.orbit')),
       h('ul', { class: 'plain' }, ...nodes),
-      cap > 0 && factory
+      launchNodes.length > 0
         ? h(
             'div',
             { class: 'launch' },
-            h('p', { class: 'muted' }, this.tr.t('orbit.capacity', { count: cap })),
+            canLunarLaunch &&
+              h('p', { class: 'muted' }, this.tr.t('orbit.capacity', { count: cap })),
+            titanSpaceport &&
+              v.titan?.weather === 'cryo_squall' &&
+              h('p', { class: 'error small' }, this.tr.t('reject.squall_blocked')),
             h('label', {}, this.tr.t('orbit.satellite'), kindSel),
             h('label', {}, this.tr.t('orbit.destination'), nodeSel),
             h(
@@ -1218,6 +1442,26 @@ export class GameScreen {
       v.own.mars_arrival !== null &&
         v.mars === null &&
         h('p', { class: 'small' }, this.tr.t('orbit.colony_transit', { turn: v.own.mars_arrival })),
+      titanShipReady &&
+        h(
+          'div',
+          { class: 'launch' },
+          h(
+            'button',
+            { type: 'button', onclick: () => this.queue({ type: 'launch_titan_expedition' }) },
+            this.tr.t('orbit.launch_titan_expedition'),
+          ),
+          h(
+            'p',
+            { class: 'small muted' },
+            this.tr.t('orbit.titan_ship_cost', {
+              cost: this.fmtStock(v.own.perks.titan_ship_cost),
+            }),
+          ),
+        ),
+      v.own.titan_arrival !== null &&
+        v.titan === null &&
+        h('p', { class: 'small' }, this.tr.t('orbit.titan_transit', { turn: v.own.titan_arrival })),
       h(
         'button',
         { type: 'button', class: 'secondary', onclick: () => this.hooks.onOpenOrbit(v) },
@@ -1250,6 +1494,28 @@ export class GameScreen {
       ...v.own.mars_supply_due.map((d) =>
         h('p', { class: 'small' }, this.tr.t('mars_supply.in_flight', { turn: d })),
       ),
+      v.titan !== null && h('hr', {}),
+      v.titan !== null &&
+        h(
+          'button',
+          { type: 'button', onclick: () => this.queue({ type: 'send_titan_supply' }) },
+          this.tr.t('titan_supply.send'),
+        ),
+      v.titan !== null &&
+        h(
+          'p',
+          { class: 'small muted' },
+          this.tr.t(
+            v.own.perks.titan_supply_via_mars ? 'titan_supply.hint_mars' : 'titan_supply.hint_moon',
+            {
+              turns: v.own.perks.titan_supply_delay,
+              cost: this.fmtStock(titanSupplyCost),
+            },
+          ),
+        ),
+      ...v.own.titan_supply_due.map((d) =>
+        h('p', { class: 'small' }, this.tr.t('titan_supply.in_flight', { turn: d })),
+      ),
     );
   }
 
@@ -1265,14 +1531,26 @@ export class GameScreen {
         return this.tr.t('draft.demolish', { q: o.q, r: o.r });
       case 'demolish_mars':
         return this.tr.t('draft.demolish_mars', { q: o.q, r: o.r });
+      case 'demolish_titan':
+        return this.tr.t('draft.demolish_titan', { q: o.q, r: o.r });
       case 'request_cargo':
         return this.tr.t('draft.cargo');
       case 'send_mars_supply':
         return this.tr.t('draft.mars_supply');
+      case 'send_titan_supply':
+        return this.tr.t('draft.titan_supply');
       case 'launch_colony_ship':
         return this.tr.t('draft.colony_ship');
+      case 'launch_titan_expedition':
+        return this.tr.t('draft.titan_expedition');
       case 'build_mars':
         return this.tr.t('draft.build_mars', {
+          building: this.tr.t(`building.${o.kind}.name`),
+          q: o.q,
+          r: o.r,
+        });
+      case 'build_titan':
+        return this.tr.t('draft.build_titan', {
           building: this.tr.t(`building.${o.kind}.name`),
           q: o.q,
           r: o.r,

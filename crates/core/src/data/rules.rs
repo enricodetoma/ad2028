@@ -4,7 +4,7 @@
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 10;
+pub const RULES_VERSION: u32 = 11;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -23,14 +23,16 @@ pub const STARTING_STOCK: Stock = Stock::ZERO
     .with(ResourceKind::Propellant, 50);
 
 /// A structure must be within this many hexes of a structure the player already owns.
-/// Must stay at most `VISION_RADIUS` so order rejections never reveal hidden hexes.
+/// Must stay at most `VISION_RADIUS - TITAN_SQUALL_VISION_PENALTY` so order rejections never reveal hidden hexes.
 pub const BUILD_MAX_RANGE: u32 = 3;
 
 /// Hexes around each own structure that a player sees.
 pub const VISION_RADIUS: u32 = 4;
 
-// Order rejections must never reveal hexes the player cannot see.
-const _: () = assert!(BUILD_MAX_RANGE <= VISION_RADIUS);
+// Order rejections must never reveal hexes the player cannot see, even during a Titan CryoSquall.
+const _: () = assert!(
+    BUILD_MAX_RANGE <= VISION_RADIUS - crate::data::titan_climate::TITAN_SQUALL_VISION_PENALTY
+);
 
 /// Orders beyond this many per player per turn are rejected.
 pub const MAX_ORDERS_PER_TURN: usize = 32;
@@ -149,5 +151,89 @@ pub const MARS_LAUNCHPAD_EXPORT: i64 = 12;
 /// Cumulative propellant export needed for `MarsGoalId::PropellantLink`.
 pub const MARS_PROPELLANT_EXPORT_TARGET: i64 = 100;
 
-/// Lunar Helium-3 consumed per turn by one operational Mars `Reactor`.
+/// Lunar Helium-3 consumed per turn by one operational Mars or Titan `Reactor`.
 pub const REACTOR_HE3_UPKEEP: i64 = 2;
+
+/// What launching the expedition ship to Titan costs (before Saturnian Pioneer and superpower discounts).
+pub const TITAN_SHIP_COST: Stock = Stock::ZERO
+    .with(ResourceKind::Propellant, 200)
+    .with(ResourceKind::Minerals, 200)
+    .with(ResourceKind::Helium3, 10);
+
+/// Titan expedition ship cost multiplier (permille) for Saturnian Pioneers.
+pub const TITAN_PIONEER_SHIP_PERMILLE: i64 = 750;
+
+/// Turns of flight from Mars/cislunar staging to Titan (before Pioneer discount).
+pub const TITAN_TRANSIT_TURNS: u32 = 8;
+
+/// Transit time reduction (turns) for Saturnian Pioneers.
+pub const TITAN_PIONEER_TRANSIT_DISCOUNT: u32 = 2;
+
+/// Building on Titan costs this many permille of the base price (outer-system logistics).
+pub const TITAN_COST_PERMILLE: i64 = 1750;
+
+/// Minimum effective Titan construction multiplier (permille) after perks and `SaturnDepot` satellites.
+pub const TITAN_COST_FLOOR_PERMILLE: i64 = 1100;
+
+/// Initial Titan-local life-support buffer seeded when a player's expedition arrives.
+pub const TITAN_LANDING_LIFE_SUPPORT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 40)
+    .with(ResourceKind::Water, 40)
+    .with(ResourceKind::Food, 40)
+    .with(ResourceKind::Energy, 44);
+
+/// Extra Titan-local life-support buffer granted to Saturnian Pioneers upon arrival.
+pub const TITAN_PIONEER_LANDING_BONUS: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 20)
+    .with(ResourceKind::Water, 20)
+    .with(ResourceKind::Food, 20)
+    .with(ResourceKind::Energy, 20);
+
+/// Per-turn output of a founded Titan colony centre (strategic + baseline RTG power).
+pub const TITAN_COLONY_OUTPUT: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 16)
+    .with(ResourceKind::Minerals, 4)
+    .with(ResourceKind::Energy, 8);
+
+/// Per-turn life-support upkeep of a founded Titan colony centre (Energy is scaled by heating).
+pub const TITAN_COLONY_UPKEEP: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 2)
+    .with(ResourceKind::Water, 2)
+    .with(ResourceKind::Food, 2)
+    .with(ResourceKind::Energy, 2);
+
+/// Cost of sending a Titan supply pod from an operational `MarsLaunchpad`.
+pub const TITAN_SUPPLY_COST_MARS: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 90)
+    .with(ResourceKind::Propellant, 25);
+
+/// Cost of sending a Titan supply pod from a lunar launcher when no `MarsLaunchpad` is available.
+pub const TITAN_SUPPLY_COST_MOON: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 140)
+    .with(ResourceKind::Propellant, 45);
+
+/// Turns between ordering `SendTitanSupply` from Mars and delivery on Titan.
+pub const TITAN_SUPPLY_DELAY_MARS: u32 = 4;
+
+/// Turns between ordering `SendTitanSupply` from the Moon and delivery on Titan.
+pub const TITAN_SUPPLY_DELAY_MOON: u32 = 6;
+
+/// Life-support resources delivered to Titan by one supply pod.
+pub const TITAN_SUPPLY_CONTENT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 55)
+    .with(ResourceKind::Water, 55)
+    .with(ResourceKind::Food, 55)
+    .with(ResourceKind::Energy, 45);
+
+/// Maximum Titan supply pods simultaneously in flight per player.
+pub const MAX_TITAN_SUPPLY_PENDING: usize = 2;
+
+/// Turns a Titan colony must stay self-sufficient (positive local balances, no shortage, no supply drop)
+/// for `TitanGoalId::CryoFoothold`.
+pub const TITAN_FOOTHOLD_TURNS: u8 = 4;
+
+/// Propellant exported per operational `TitanSpaceport` (when Hydrocarbons upkeep is met and sky is not in `CryoSquall`).
+pub const TITAN_SPACEPORT_EXPORT: i64 = 12;
+
+/// Cumulative hydrocarbon propellant export needed for `TitanGoalId::HydrocarbonHub`.
+pub const TITAN_PROPELLANT_EXPORT_TARGET: i64 = 56;

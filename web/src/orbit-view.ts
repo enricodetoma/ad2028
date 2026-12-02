@@ -10,6 +10,7 @@ import {
   Color,
   ConeGeometry,
   DirectionalLight,
+  DoubleSide,
   Group,
   Line,
   LineBasicMaterial,
@@ -19,6 +20,7 @@ import {
   OctahedronGeometry,
   PerspectiveCamera,
   QuadraticBezierCurve3,
+  RingGeometry,
   SRGBColorSpace,
   Scene,
   SphereGeometry,
@@ -28,6 +30,7 @@ import {
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import marsGlobeUrl from './assets/mars-globe.webp?no-inline';
+import titanGlobeUrl from './assets/titan-globe.webp?no-inline';
 import { PLAYER_COLORS } from './canvas-renderer';
 import type { NodeKey, PlayerViewMsg } from './protocol';
 
@@ -47,6 +50,7 @@ export const NODE_POSITIONS: Record<NodeKey, [number, number, number]> = {
   l4: [-3.5, 0, -6.06],
   l5: [-3.5, 0, 6.06],
   mars_orbit: [7.52, 0.3, -3.2],
+  titan_orbit: [-2.4, 0.55, 9.6],
 };
 
 export function webglAvailable(): boolean {
@@ -120,6 +124,60 @@ export function createOrbitView(
     new LineBasicMaterial({ color: 0x6e3a28 }),
   );
   scene.add(transfer);
+
+  // Outer schematic: ringed Saturn, hazy Titan globe, TitanOrbit node and Mars -> Titan route.
+  const saturnBody = new Mesh(
+    new SphereGeometry(0.86, 28, 20),
+    new MeshStandardMaterial({ color: 0xd9b36c, roughness: 0.78 }),
+  );
+  saturnBody.position.set(-4.8, 0.65, 9.6);
+  scene.add(saturnBody);
+  const saturnRings = new Mesh(
+    new RingGeometry(1.12, 2.05, 48),
+    new MeshStandardMaterial({
+      color: 0xc9ab72,
+      side: DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.9,
+    }),
+  );
+  saturnRings.position.copy(saturnBody.position);
+  saturnRings.rotation.x = Math.PI / 2 - 0.36;
+  saturnRings.rotation.y = 0.22;
+  scene.add(saturnRings);
+  const titanBody = new Mesh(
+    new SphereGeometry(0.42, 24, 16),
+    new MeshStandardMaterial({ color: 0xd48d46, roughness: 0.88 }),
+  );
+  titanBody.position.set(-2.95, 0.55, 9.6);
+  const titanTexture = new TextureLoader().load(titanGlobeUrl, (texture) => {
+    if (disposed) return;
+    texture.colorSpace = SRGBColorSpace;
+    titanBody.material.map = texture;
+    titanBody.material.color.set(0xffffff);
+    titanBody.material.needsUpdate = true;
+  });
+  scene.add(titanBody);
+  const titanRingPts = Array.from({ length: 49 }, (_, i) => {
+    const angle = (i / 48) * Math.PI * 2;
+    return new Vector3(Math.cos(angle) * 0.55, 0, Math.sin(angle) * 0.55).add(titanBody.position);
+  });
+  const titanOrbit = new Line(
+    new BufferGeometry().setFromPoints(titanRingPts),
+    new LineBasicMaterial({ color: 0xbf8441 }),
+  );
+  scene.add(titanOrbit);
+  const titanRoute = new QuadraticBezierCurve3(
+    new Vector3(...NODE_POSITIONS.mars_orbit),
+    new Vector3(4.8, 1.1, 6.2),
+    new Vector3(...NODE_POSITIONS.titan_orbit),
+  );
+  const titanTransfer = new Line(
+    new BufferGeometry().setFromPoints(titanRoute.getPoints(32)),
+    new LineBasicMaterial({ color: 0x8f5b28 }),
+  );
+  scene.add(titanTransfer);
   const moonPivot = new Group();
   const moon = new Mesh(
     new SphereGeometry(0.28, 24, 16),
@@ -251,6 +309,17 @@ export function createOrbitView(
       marsOrbit.geometry.dispose();
       transfer.material.dispose();
       transfer.geometry.dispose();
+      saturnBody.material.dispose();
+      saturnBody.geometry.dispose();
+      saturnRings.material.dispose();
+      saturnRings.geometry.dispose();
+      titanBody.material.dispose();
+      titanBody.geometry.dispose();
+      titanTexture.dispose();
+      titanOrbit.material.dispose();
+      titanOrbit.geometry.dispose();
+      titanTransfer.material.dispose();
+      titanTransfer.geometry.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       for (const el of labels.values()) el.remove();

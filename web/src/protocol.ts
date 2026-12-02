@@ -6,7 +6,7 @@
  * Stage 3 reuses this file for the relay and guests.
  */
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export const RESOURCE_KEYS = [
   'oxygen',
@@ -17,6 +17,7 @@ export const RESOURCE_KEYS = [
   'minerals',
   'propellant',
   'helium3',
+  'hydrocarbons',
 ] as const;
 export type ResourceKey = (typeof RESOURCE_KEYS)[number];
 export type Stock = Record<ResourceKey, number>;
@@ -43,6 +44,13 @@ export const BUILDING_KEYS = [
   'reactor',
   'mars_launchpad',
   'atmo_processor',
+  'methane_harvester',
+  'tholin_refinery',
+  'cryo_turbine',
+  'rtg_array',
+  'aero_hub',
+  'ocean_drill',
+  'titan_spaceport',
 ] as const;
 export type BuildingKey = (typeof BUILDING_KEYS)[number];
 
@@ -57,7 +65,19 @@ export type GoalKey = (typeof GOAL_KEYS)[number];
 export const MARS_GOAL_KEYS = ['foothold', 'propellant_link', 'terraforming'] as const;
 export type MarsGoalKey = (typeof MARS_GOAL_KEYS)[number];
 
-export const NODE_KEYS = ['lunar_orbit', 'l1', 'l2', 'l3', 'l4', 'l5', 'mars_orbit'] as const;
+export const TITAN_GOAL_KEYS = ['cryo_foothold', 'hydrocarbon_hub', 'subsurface_ocean'] as const;
+export type TitanGoalKey = (typeof TITAN_GOAL_KEYS)[number];
+
+export const NODE_KEYS = [
+  'lunar_orbit',
+  'l1',
+  'l2',
+  'l3',
+  'l4',
+  'l5',
+  'mars_orbit',
+  'titan_orbit',
+] as const;
 export type NodeKey = (typeof NODE_KEYS)[number];
 
 export const SATELLITE_KEYS = [
@@ -66,16 +86,22 @@ export const SATELLITE_KEYS = [
   'shipyard_module',
   'orbital_mirror',
   'mars_comms',
+  'radar_orbiter',
+  'saturn_depot',
 ] as const;
 export type SatelliteKey = (typeof SATELLITE_KEYS)[number];
 
 export const SUPERPOWER_KEYS = ['usa', 'china', 'eu', 'india', 'private_consortium'] as const;
 export type SuperpowerKey = (typeof SUPERPOWER_KEYS)[number];
 
-export type PhaseKey = 'phase1' | 'phase1_complete' | 'phase2' | 'phase2_complete';
-export type VictoryModeKey = 'full_campaign' | 'phase1_only' | 'mars_scenario';
-export type ScenarioKitKey = 'mars_start' | 'mars_lesson';
+export type PhaseKey =
+  'phase1' | 'phase1_complete' | 'phase2' | 'phase2_complete' | 'phase3' | 'phase3_complete';
+export type VictoryModeKey =
+  'full_campaign' | 'phase1_only' | 'mars_scenario' | 'grand_campaign' | 'titan_scenario';
+export type ScenarioKitKey = 'mars_start' | 'mars_lesson' | 'titan_start' | 'titan_lesson';
 export type DustLevelKey = 'clear' | 'regional' | 'global';
+export type TitanWeatherKey = 'haze' | 'methane_rain' | 'cryo_squall';
+export type SurfaceLayerKey = 'moon' | 'mars' | 'titan';
 
 export type RelationKey = 'peace' | 'war' | 'alliance';
 export type TreatyKey = 'peace' | 'alliance';
@@ -103,6 +129,7 @@ export const REJECT_KEYS = [
   'not_at_war',
   'no_proposal',
   'not_ready',
+  'squall_blocked',
 ] as const;
 export type RejectKey = (typeof REJECT_KEYS)[number];
 
@@ -130,10 +157,14 @@ export type Order =
   | { type: 'build'; kind: BuildingKey; q: number; r: number }
   | { type: 'demolish'; q: number; r: number }
   | { type: 'demolish_mars'; q: number; r: number }
+  | { type: 'demolish_titan'; q: number; r: number }
   | { type: 'request_cargo' }
   | { type: 'send_mars_supply' }
+  | { type: 'send_titan_supply' }
   | { type: 'launch_colony_ship' }
+  | { type: 'launch_titan_expedition' }
   | { type: 'build_mars'; kind: BuildingKey; q: number; r: number }
+  | { type: 'build_titan'; kind: BuildingKey; q: number; r: number }
   | { type: 'launch'; kind: SatelliteKey; to: NodeKey }
   | { type: 'propose_treaty'; to: number; kind: TreatyKey }
   | { type: 'accept_treaty'; from: number }
@@ -179,6 +210,7 @@ export interface RivalMsg {
   phase: PhaseKey;
   goals_done: Record<GoalKey, number | null>;
   mars_goals_done: Record<MarsGoalKey, number | null>;
+  titan_goals_done: Record<TitanGoalKey, number | null>;
 }
 
 export interface PlayerViewMsg {
@@ -206,6 +238,14 @@ export interface PlayerViewMsg {
       mars_supply_cost_permille: number;
       mars_build_turns_bonus: number;
       mars_ship_cost: Stock;
+      titan_cost_permille: number;
+      titan_supply_cost_permille: number;
+      titan_build_turns_bonus: number;
+      titan_drill_turns_bonus: number;
+      titan_ship_cost: Stock;
+      titan_supply_cost: Stock;
+      titan_supply_delay: number;
+      titan_supply_via_mars: boolean;
     };
     stock: Stock;
     phase: PhaseKey;
@@ -232,6 +272,19 @@ export interface PlayerViewMsg {
       atmo_contributed: number;
     };
     mars_foothold: { streak: number; done: number | null };
+    titan_arrival: number | null;
+    titan_life_stock: Stock;
+    titan_last_net: Stock;
+    titan_in_shortage: boolean;
+    titan_supply_due: number[];
+    last_titan_supply_turn: number | null;
+    titan_goals: {
+      done: Record<TitanGoalKey, number | null>;
+      foothold_streak: number;
+      propellant_exported: number;
+      ocean_science: number;
+    };
+    titan_foothold: { streak: number; done: number | null };
     quota: number;
     share_permille: number;
   };
@@ -241,10 +294,14 @@ export interface PlayerViewMsg {
   climate: { anomaly: number; level: number; penalty_permille: number; thresholds: number[] };
   pioneers: number[];
   mars_winners: number[];
+  titan_pioneers: number[];
+  titan_winners: number[];
   relations: { a: number; b: number; relation: RelationKey }[];
   proposals: { from: number; to: number; kind: TreatyKey; turn: number }[];
   /** The Mars layer: present once this player's (or teammate's) colony ship has arrived. */
   mars: MarsLayerMsg | null;
+  /** The Titan layer: present once this player's (or teammate's) expedition has arrived. */
+  titan: TitanLayerMsg | null;
 }
 
 export interface MarsLayerMsg {
@@ -262,10 +319,29 @@ export interface MarsLayerMsg {
   atmo_global_target: number;
 }
 
+export interface TitanLayerMsg {
+  layer: 'titan';
+  radius: number;
+  /** Five numbers per tile, like `PlayerViewMsg.tiles` (terrain 255 = unknown). */
+  tiles: number[];
+  /** One character per tile: '1' when currently visible. */
+  visible: string;
+  colonies: { owner: number; q: number; r: number }[];
+  structures: StructureMsg[];
+  weather: TitanWeatherKey;
+  weather_turns_left: number;
+  ocean_mapped: number;
+  ocean_global_target: number;
+  heating_permille: number;
+  turbine_permille: number;
+  harvester_permille: number;
+}
+
 export type GameEvent =
   | { type: 'order_rejected'; player: number; index: number; reason: RejectKey }
   | { type: 'hex_contested'; q: number; r: number; contenders: number[] }
   | { type: 'mars_hex_contested'; q: number; r: number; contenders: number[] }
+  | { type: 'titan_hex_contested'; q: number; r: number; contenders: number[] }
   | { type: 'slot_contested'; node: NodeKey; contenders: number[] }
   | { type: 'construction_started'; player: number; kind: BuildingKey; q: number; r: number }
   | { type: 'construction_completed'; player: number; kind: BuildingKey; q: number; r: number }
@@ -283,6 +359,7 @@ export type GameEvent =
   | { type: 'satellite_arrived'; player: number; id: number; kind: SatelliteKey; node: NodeKey }
   | { type: 'life_support_shortage'; player: number; resource: ResourceKey }
   | { type: 'mars_life_support_shortage'; player: number; resource: ResourceKey }
+  | { type: 'titan_life_support_shortage'; player: number; resource: ResourceKey }
   | { type: 'climate_threshold'; level: number; severity: number }
   | { type: 'climate_eased'; level: number }
   | { type: 'goal_completed'; player: number; goal: GoalKey }
@@ -307,6 +384,27 @@ export type GameEvent =
   | { type: 'mars_foothold_established'; player: number }
   | { type: 'phase2_completed'; player: number }
   | { type: 'mars_campaign_won'; player: number }
+  | { type: 'titan_construction_started'; player: number; kind: BuildingKey; q: number; r: number }
+  | {
+      type: 'titan_construction_completed';
+      player: number;
+      kind: BuildingKey;
+      q: number;
+      r: number;
+    }
+  | { type: 'titan_structure_demolished'; player: number; kind: BuildingKey; q: number; r: number }
+  | { type: 'titan_supply_requested'; player: number; due: number }
+  | { type: 'titan_supply_delivered'; player: number }
+  | { type: 'titan_weather_changed'; weather: TitanWeatherKey; duration: number }
+  | { type: 'titan_ocean_milestone'; level: number }
+  | { type: 'titan_goal_completed'; player: number; goal: TitanGoalKey }
+  | { type: 'titan_foothold_established'; player: number }
+  | { type: 'phase3_completed'; player: number }
+  | { type: 'saturnian_pioneer'; player: number }
+  | { type: 'titan_campaign_won'; player: number }
+  | { type: 'titan_transit_started'; player: number; arrival: number }
+  | { type: 'titan_arrived'; player: number }
+  | { type: 'reactor_he3_starved'; player: number; layer: SurfaceLayerKey }
   | { type: 'turn_advanced'; turn: number };
 
 export interface TurnResolvedMsg {
@@ -323,6 +421,7 @@ export interface BuildingRule {
   orderable: boolean;
   lunar: boolean;
   mars: boolean;
+  titan: boolean;
   cost: Stock;
   build_turns: number;
   output: Stock;
@@ -349,6 +448,18 @@ export interface RulesMsg {
   mars_supply_delay: number;
   mars_ship_cost: Stock;
   mars_transit_turns: number;
+  titan_buildable: BuildingKey[];
+  titan_cost_permille: number;
+  titan_foothold_turns: number;
+  titan_propellant_export_target: number;
+  titan_ocean_player_target: number;
+  titan_supply_cost_mars: Stock;
+  titan_supply_cost_moon: Stock;
+  titan_supply_content: Stock;
+  titan_supply_delay_mars: number;
+  titan_supply_delay_moon: number;
+  titan_ship_cost: Stock;
+  titan_transit_turns: number;
   reactor_he3_upkeep: number;
   max_gift: number;
   proposal_ttl: number;
@@ -357,6 +468,7 @@ export interface RulesMsg {
   cargo_delay: number;
   launchpad_cost: Stock;
   mass_driver_cost: Stock;
+  titan_spaceport_launch_cost: Stock;
   shade_per_satellite: number;
   shipyard_modules_required: number;
   closed_loop_turns: number;
@@ -365,5 +477,6 @@ export interface RulesMsg {
   superpowers: SuperpowerKey[];
   goals: GoalKey[];
   mars_goals: MarsGoalKey[];
+  titan_goals: TitanGoalKey[];
   victory_modes: VictoryModeKey[];
 }

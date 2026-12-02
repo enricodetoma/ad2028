@@ -13,6 +13,18 @@ pub const MAP_CHANNELS: usize = 32;
 /// Number of scalar features in the flat observation vector.
 pub const SCALAR_DIM: usize = 96;
 
+/// Phase 1 resources occupy fixed slots `11..19` and `19..27` even after `Hydrocarbons` (`COUNT = 9`).
+const PHASE1_RESOURCES: [ResourceKind; 8] = [
+    ResourceKind::Oxygen,
+    ResourceKind::Water,
+    ResourceKind::Food,
+    ResourceKind::Energy,
+    ResourceKind::Credits,
+    ResourceKind::Minerals,
+    ResourceKind::Propellant,
+    ResourceKind::Helium3,
+];
+
 #[inline]
 fn log_pos(v: i64, scale: f32) -> f32 {
     if v <= 0 {
@@ -74,13 +86,14 @@ pub fn write_map_obs(view: &PlayerView, plan: &TurnPlan, coords: &[HexCoord], ou
                 Terrain::CraterFloor => 6,
                 Terrain::CraterRim => 7,
                 Terrain::Peak => 8,
+                Terrain::HydrocarbonSea => 6,
             };
             out[t_ch * plane + cell] = 1.0;
             // 9..12: light one-hot
             let l_ch = match tile.light {
                 Light::Variable => 9,
                 Light::EternalLight => 10,
-                Light::PermanentShadow => 11,
+                Light::PermanentShadow | Light::DenseHaze => 11,
             };
             out[l_ch * plane + cell] = 1.0;
             // 12..15: lunar deposit one-hot
@@ -89,7 +102,10 @@ pub fn write_map_obs(view: &PlayerView, plan: &TurnPlan, coords: &[HexCoord], ou
                     DepositKind::WaterIce => Some(12),
                     DepositKind::Helium3 => Some(13),
                     DepositKind::Minerals => Some(14),
-                    DepositKind::Geothermal => None,
+                    DepositKind::Geothermal
+                    | DepositKind::HydrocarbonLake
+                    | DepositKind::TholinDunes
+                    | DepositKind::CryoVent => None,
                 };
                 if let Some(ch) = d_ch {
                     out[ch * plane + cell] = 1.0;
@@ -138,9 +154,9 @@ pub fn write_scalar_obs(view: &PlayerView, plan: &TurnPlan, max_turns: u32, out:
         }
     }
 
-    // 11..19: planned stock (all 8 resources)
-    // 19..27: last_net (all 8 resources)
-    for (i, &res) in ResourceKind::ALL.iter().enumerate() {
+    // 11..19: planned stock (the 8 Phase 1 resources)
+    // 19..27: last_net (the 8 Phase 1 resources)
+    for (i, &res) in PHASE1_RESOURCES.iter().enumerate() {
         out[11 + i] = log_pos(plan.stock.get(res), 10.0);
         out[19 + i] = log_signed(view.own.last_net.get(res), 5.0);
     }

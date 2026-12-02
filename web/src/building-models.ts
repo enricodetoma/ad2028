@@ -1,6 +1,6 @@
 /** Small faceted surface models in map coordinates. Heights are measured in hex radii. */
 import { DepositKind } from './core';
-import type { BuildingKey } from './protocol';
+import type { BuildingKey, SurfaceLayerKey } from './protocol';
 import { SUN } from './relief';
 
 type Vertex = readonly [number, number, number];
@@ -363,6 +363,48 @@ const MODELS: Record<BuildingKey, readonly Face[]> = {
     ...cylinder(-0.24, -0.1, 0.6, 0.095, 0.045, '#456e66'),
     ...cylinder(0.14, 0.1, 0.66, 0.095, 0.045, '#456e66'),
   ],
+  methane_harvester: [
+    ...box(-0.48, -0.44, 0, 0.96, 0.88, 0.1, '#586975'),
+    ...cylinder(-0.18, -0.08, 0.1, 0.2, 0.38, '#d98a3b', CERAMIC),
+    ...cylinder(0.2, 0.12, 0.1, 0.18, 0.34, '#d98a3b', CERAMIC),
+    ...box(-0.36, 0.05, 0.1, 0.72, 0.16, 0.16, '#8fa3b0'),
+  ],
+  tholin_refinery: [
+    ...box(-0.5, -0.42, 0, 1.0, 0.84, 0.12, '#735743'),
+    ...cylinder(-0.2, 0, 0.12, 0.22, 0.44, '#c77a3e', OCHRE),
+    ...cylinder(0.22, -0.12, 0.12, 0.14, 0.56, '#e2b278', CERAMIC),
+    ...box(0.05, 0.08, 0.12, 0.34, 0.24, 0.24, '#9a806e'),
+  ],
+  cryo_turbine: [
+    ...box(-0.36, -0.36, 0, 0.72, 0.72, 0.08, '#657582'),
+    ...cylinder(0, 0, 0.08, 0.12, 0.54, '#dce6ec', CERAMIC),
+    ...box(-0.42, -0.06, 0.52, 0.84, 0.12, 0.08, '#f0f5f7', CERAMIC),
+    ...box(-0.06, -0.42, 0.52, 0.12, 0.84, 0.08, '#f0f5f7', CERAMIC),
+  ],
+  rtg_array: [
+    ...box(-0.46, -0.4, 0, 0.92, 0.8, 0.1, '#58606c'),
+    ...cylinder(-0.2, 0, 0.1, 0.15, 0.36, '#d9a44a'),
+    ...cylinder(0.2, 0, 0.1, 0.15, 0.36, '#d9a44a'),
+    ...box(-0.38, -0.32, 0.22, 0.76, 0.64, 0.05, '#a0adb8'),
+  ],
+  aero_hub: [
+    ...box(-0.46, -0.42, 0, 0.92, 0.84, 0.09, '#5e6b78'),
+    ...cylinder(0, 0, 0.09, 0.11, 0.52, '#c8d6de'),
+    ...box(-0.4, -0.18, 0.56, 0.8, 0.36, 0.16, '#eab676', CERAMIC),
+  ],
+  ocean_drill: [
+    ...box(-0.5, -0.44, 0, 1.0, 0.88, 0.12, '#475f70'),
+    ...cylinder(0, 0, 0.12, 0.2, 0.52, '#6cbcd9', CERAMIC),
+    ...cylinder(0, 0, 0.64, 0.09, 0.16, '#dbe8ed'),
+    ...box(-0.4, -0.32, 0.12, 0.2, 0.64, 0.24, '#7f99a8'),
+  ],
+  titan_spaceport: [
+    ...box(-0.52, -0.44, 0, 1.04, 0.88, 0.12, '#626875'),
+    ...box(-0.42, -0.34, 0.12, 0.84, 0.68, 0.08, '#d49a56', OCHRE),
+    ...box(-0.34, -0.32, 0.2, 0.12, 0.12, 0.58, '#cfd9de', CERAMIC),
+    ...cylinder(0.06, 0.04, 0.2, 0.15, 0.52, '#f0f4f5', CERAMIC),
+    ...cylinder(0.06, 0.04, 0.72, 0.09, 0.1, '#d98a3b'),
+  ],
 };
 
 const MARS_COLONY = [
@@ -377,8 +419,24 @@ const MARS_COLONY = [
   ...cylinder(-0.4, 0.22, 0.08, 0.075, 0.22, '#b9cbd0'),
 ];
 
-export function buildingModel(kind: BuildingKey, isMars = false): readonly Face[] | undefined {
-  return isMars && kind === 'base' ? MARS_COLONY : MODELS[kind];
+const TITAN_COLONY = [
+  ...box(-0.54, -0.36, 0, 1.08, 0.72, 0.09, '#6d5e50'),
+  ...cylinder(-0.08, 0, 0.09, 0.34, 0.32, '#e3be8a', CERAMIC),
+  ...cylinder(-0.08, 0, 0.41, 0.22, 0.1, '#f0d8b1', CERAMIC),
+  ...box(0.2, -0.15, 0.09, 0.28, 0.3, 0.24, '#92b6c7', CERAMIC),
+  ...cylinder(-0.42, -0.22, 0.09, 0.08, 0.26, '#e08b36'),
+  ...cylinder(-0.42, 0.22, 0.09, 0.08, 0.26, '#e08b36'),
+];
+
+export function buildingModel(
+  kind: BuildingKey,
+  layer: SurfaceLayerKey | boolean = false,
+): readonly Face[] | undefined {
+  if (kind === 'base') {
+    if (layer === true || layer === 'mars') return MARS_COLONY;
+    if (layer === 'titan') return TITAN_COLONY;
+  }
+  return MODELS[kind];
 }
 
 /** Taper a ground footprint into an offset peak, keeping the mineral's shape when it rotates. */
@@ -495,6 +553,36 @@ const DEPOSITS: Record<DepositKind, readonly Face[]> = {
       [0.19, -0.14, 0.19],
       '#765047',
     ),
+  ],
+  [DepositKind.HydrocarbonLake]: [
+    ...box(-0.36, -0.3, 0, 0.72, 0.6, 0.04, '#d98a3b'),
+    ...box(-0.22, -0.18, 0.04, 0.44, 0.36, 0.03, '#f0b865'),
+  ],
+  [DepositKind.TholinDunes]: [
+    ...shard(
+      [
+        [-0.36, -0.22, 0],
+        [0.34, -0.28, 0],
+        [0.32, 0.26, 0],
+        [-0.3, 0.28, 0],
+      ],
+      [-0.04, -0.05, 0.24],
+      '#c76f3b',
+    ),
+    ...shard(
+      [
+        [-0.08, 0.02, 0],
+        [0.36, 0.1, 0],
+        [0.18, 0.36, 0],
+      ],
+      [0.15, 0.16, 0.17],
+      '#e39458',
+    ),
+  ],
+  [DepositKind.CryoVent]: [
+    ...cylinder(-0.08, -0.06, 0, 0.24, 0.14, '#4e798c'),
+    ...cylinder(-0.08, -0.06, 0.14, 0.14, 0.22, '#7ecde6'),
+    ...cylinder(0.18, 0.14, 0, 0.14, 0.18, '#66b2cc'),
   ],
 };
 

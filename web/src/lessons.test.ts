@@ -5,10 +5,12 @@
  */
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { DepositKind } from './core';
 import type { BuildingKey, Order } from './protocol';
 import { SCENARIOS } from './scenarios';
 import { LocalSession, loopbackTransport } from './session';
 import { TutorialRunner, type Condition, type Snapshot } from './tutorial';
+import { titanMapFromView } from './view-model';
 
 const wasm = readFileSync(new URL('./wasm/ad2028_wasm_bg.wasm', import.meta.url));
 const MAX_TURNS = 80;
@@ -51,6 +53,53 @@ async function ordersFor(
     );
     return outpost ? [{ type: 'build_mars', kind: 'outpost', q: outpost[0], r: outpost[1] }] : [];
   };
+  const mineTitan = (kind: BuildingKey): number =>
+    (view.titan?.structures.filter((x) => x.owner === view.viewer && x.kind === kind).length ?? 0) +
+    queued.filter((o) => o.type === 'build_titan' && o.kind === kind).length;
+  const buildTitan = async (kind: BuildingKey): Promise<Order[]> => {
+    const taken = new Set(
+      queued
+        .filter((o) => o.type === 'build_titan')
+        .map((o) => `${(o as { q: number }).q},${(o as { r: number }).r}`),
+    );
+    const site = (await session.validSites(kind, 'titan')).find(
+      ([q, r]) => !taken.has(`${q},${r}`),
+    );
+    if (site) return [{ type: 'build_titan', kind, q: site[0], r: site[1] }];
+    const outposts = (await session.validSites('outpost', 'titan')).filter(
+      ([q, r]) => !taken.has(`${q},${r}`),
+    );
+    if (outposts.length === 0) return [];
+    const titanMap = titanMapFromView(view);
+    const wantDeposit =
+      kind === 'ocean_drill'
+        ? DepositKind.CryoVent
+        : kind === 'methane_harvester'
+          ? DepositKind.HydrocarbonLake
+          : kind === 'tholin_refinery'
+            ? DepositKind.TholinDunes
+            : undefined;
+    const targets =
+      wantDeposit !== undefined && titanMap
+        ? titanMap.tiles.filter((t) => t.known && t.deposit?.kind === wantDeposit)
+        : [];
+    let best = outposts[0];
+    if (targets.length > 0 && best) {
+      let bestDist = Infinity;
+      for (const [oq, or] of outposts) {
+        for (const t of targets) {
+          const dq = t.q - oq;
+          const dr = t.r - or;
+          const dist = (Math.abs(dq) + Math.abs(dq + dr) + Math.abs(dr)) / 2;
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = [oq, or];
+          }
+        }
+      }
+    }
+    return best ? [{ type: 'build_titan', kind: 'outpost', q: best[0], r: best[1] }] : [];
+  };
   switch (until.type) {
     case 'building_count':
     case 'draft_has_build':
@@ -66,6 +115,13 @@ async function ordersFor(
       return queued.some((o) => o.type === 'send_mars_supply')
         ? []
         : [{ type: 'send_mars_supply' }];
+    case 'titan_building_exists':
+    case 'titan_building_operational':
+      return mineTitan(until.kind) < 1 ? buildTitan(until.kind) : [];
+    case 'titan_supply_in_flight':
+      return queued.some((o) => o.type === 'send_titan_supply')
+        ? []
+        : [{ type: 'send_titan_supply' }];
     case 'draft_has_cargo':
     case 'cargo_in_flight':
       return queued.some((o) => o.type === 'request_cargo') ? [] : [{ type: 'request_cargo' }];

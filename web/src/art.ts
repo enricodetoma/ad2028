@@ -131,6 +131,10 @@ const ICONS: Record<ResourceKey, () => Shapes> = {
     poly('12,3 22,20 2,20', '#f783ac'),
     circ(12, 15, 2.6, '#07090f', { stroke: 'none' }),
   ],
+  hydrocarbons: () => [
+    poly('12,2.5 18.5,11 16.5,19.5 12,22 7.5,19.5 5.5,11', '#e08b36'),
+    circ(12, 14.5, 2.5, '#2b1605', { stroke: 'none' }),
+  ],
 };
 
 export function emblem(key: SuperpowerKey, size = 22): SVGElement {

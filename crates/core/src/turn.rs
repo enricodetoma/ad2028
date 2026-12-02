@@ -30,14 +30,16 @@ use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
 use crate::diplomacy::{pair, Proposal, Relation, TreatyKind};
-use crate::goals::{GoalId, MarsGoalId};
+use crate::goals::{GoalId, MarsGoalId, TitanGoalId};
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
 use crate::layer::LayerId;
+use crate::map::{LunarMap, Terrain};
 use crate::mars_climate::DustLevel;
 use crate::orders::{Order, RejectReason, Submission};
 use crate::resources::{ResourceKind, Stock};
 use crate::state::{GameState, Satellite, Structure, StructureKind};
+use crate::titan_climate::TitanWeather;
 
 /// Something that happened during a turn. Structured codes only; the UI turns them into text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -312,6 +314,117 @@ pub enum Event {
         /// Who.
         player: PlayerId,
     },
+    /// Several players targeted the same Titan hex; none got it.
+    TitanHexContested {
+        /// The contested hex on Titan.
+        coord: HexCoord,
+        /// The players who targeted it, in id order.
+        contenders: Vec<PlayerId>,
+    },
+    /// A Titan-local life-support resource ran dry; non-colony Titan output stops this turn.
+    TitanLifeSupportShortage {
+        /// Who.
+        player: PlayerId,
+        /// Which resource.
+        resource: ResourceKind,
+    },
+    /// Construction began on the Titan layer.
+    TitanConstructionStarted {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where on Titan.
+        coord: HexCoord,
+    },
+    /// Construction finished on the Titan layer.
+    TitanConstructionCompleted {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where on Titan.
+        coord: HexCoord,
+    },
+    /// A structure on Titan was demolished.
+    TitanStructureDemolished {
+        /// Owner.
+        player: PlayerId,
+        /// What.
+        kind: StructureKind,
+        /// Where on Titan.
+        coord: HexCoord,
+    },
+    /// An emergency Titan supply pod was launched.
+    TitanSupplyRequested {
+        /// Who.
+        player: PlayerId,
+        /// Delivery turn.
+        due: u32,
+    },
+    /// An emergency Titan supply pod landed on Titan.
+    TitanSupplyDelivered {
+        /// Who.
+        player: PlayerId,
+    },
+    /// Titan's methane weather transitioned to a new state.
+    TitanWeatherChanged {
+        /// New weather state.
+        weather: TitanWeather,
+        /// Duration in turns (0 when returning to `Haze`).
+        duration: u8,
+    },
+    /// Global Titan subsurface ocean science crossed a milestone.
+    TitanOceanMilestone {
+        /// Milestone index (1..=3).
+        level: u8,
+    },
+    /// A Phase 3 (Titan) goal was completed.
+    TitanGoalCompleted {
+        /// Who.
+        player: PlayerId,
+        /// Which Titan goal.
+        goal: TitanGoalId,
+    },
+    /// A Titan colony established its cryogenic self-sufficient foothold.
+    TitanFootholdEstablished {
+        /// Who.
+        player: PlayerId,
+    },
+    /// A player completed all three Titan goals.
+    Phase3Completed {
+        /// Who.
+        player: PlayerId,
+    },
+    /// A player unlocked Titan first (the "Saturnian Pioneer" perk).
+    SaturnianPioneer {
+        /// Who.
+        player: PlayerId,
+    },
+    /// A player's team won the Titan / Grand campaign.
+    TitanCampaignWon {
+        /// Winning team member.
+        player: PlayerId,
+    },
+    /// An expedition ship left for Titan.
+    TitanTransitStarted {
+        /// Who.
+        player: PlayerId,
+        /// Arrival turn.
+        arrival: u32,
+    },
+    /// An expedition ship reached Titan.
+    TitanArrived {
+        /// Who.
+        player: PlayerId,
+    },
+    /// A fusion reactor did not receive Helium-3 this turn and produced no power.
+    ReactorHe3Starved {
+        /// Owner.
+        player: PlayerId,
+        /// Which planetary layer (`Mars` or `Titan`).
+        layer: LayerId,
+    },
     /// The turn counter advanced to this value.
     TurnAdvanced {
         /// The new current turn.
@@ -382,6 +495,79 @@ pub fn effective_mars_transit_turns(state: &GameState, player: PlayerId) -> u32 
     }
 }
 
+/// Effective Titan construction surcharge (permille) for `player` (after superpower perk and `SaturnDepot`).
+pub fn effective_titan_cost_permille(state: &GameState, player: PlayerId, sp: Superpower) -> i64 {
+    let base = rules::TITAN_COST_PERMILLE * sp.titan_cost_permille_bonus() / 1000;
+    let depots = i64::try_from(
+        state
+            .satellites
+            .values()
+            .filter(|s| {
+                s.owner == player
+                    && s.kind == SatelliteKind::SaturnDepot
+                    && s.node == OrbitalNode::TitanOrbit
+                    && s.arrival_turn <= state.turn
+            })
+            .count(),
+    )
+    .unwrap_or(0);
+    let discount = depots
+        .saturating_mul(orbit::SATURN_DEPOT_DISCOUNT_PM)
+        .min(orbit::SATURN_DEPOT_DISCOUNT_CAP_PM);
+    (base - discount).max(rules::TITAN_COST_FLOOR_PERMILLE)
+}
+
+/// Effective Titan expedition ship cost for `player`.
+pub fn effective_titan_ship_cost(state: &GameState, player: PlayerId, sp: Superpower) -> Stock {
+    let pioneer_pm = if state.titan_pioneers.contains(&player) {
+        rules::TITAN_PIONEER_SHIP_PERMILLE
+    } else {
+        1000
+    };
+    rules::TITAN_SHIP_COST
+        .scaled_permille(pioneer_pm)
+        .scaled_permille(sp.titan_ship_cost_permille())
+}
+
+/// Effective Titan expedition transit duration (turns) for `player`.
+pub fn effective_titan_transit_turns(state: &GameState, player: PlayerId) -> u32 {
+    if state.titan_pioneers.contains(&player) {
+        rules::TITAN_TRANSIT_TURNS
+            .saturating_sub(rules::TITAN_PIONEER_TRANSIT_DISCOUNT)
+            .max(1)
+    } else {
+        rules::TITAN_TRANSIT_TURNS
+    }
+}
+
+/// Effective Titan supply pod `(cost, delay, via_mars)` for `player`.
+pub fn effective_titan_supply(
+    state: &GameState,
+    player: PlayerId,
+    sp: Superpower,
+) -> (Stock, u32, bool) {
+    let has_mars_pad = state
+        .mars_structures
+        .values()
+        .any(|s| s.owner == player && s.kind == StructureKind::MarsLaunchpad && s.operational());
+    let (base, delay) = if has_mars_pad {
+        (
+            rules::TITAN_SUPPLY_COST_MARS,
+            rules::TITAN_SUPPLY_DELAY_MARS,
+        )
+    } else {
+        (
+            rules::TITAN_SUPPLY_COST_MOON,
+            rules::TITAN_SUPPLY_DELAY_MOON,
+        )
+    };
+    (
+        base.scaled_permille(sp.titan_supply_cost_permille()),
+        delay,
+        has_mars_pad,
+    )
+}
+
 struct Entry {
     phase: u8,
     player: PlayerId,
@@ -392,11 +578,13 @@ struct Entry {
 #[derive(Clone, Copy)]
 enum Accepted {
     Build {
+        layer: LayerId,
         kind: StructureKind,
         coord: HexCoord,
         cost: Stock,
     },
     Demolish {
+        layer: LayerId,
         coord: HexCoord,
     },
     Cargo {
@@ -404,6 +592,10 @@ enum Accepted {
     },
     MarsSupply {
         cost: Stock,
+    },
+    TitanSupply {
+        cost: Stock,
+        delay: u32,
     },
     Launch {
         kind: SatelliteKind,
@@ -413,13 +605,8 @@ enum Accepted {
     ColonyShip {
         cost: Stock,
     },
-    BuildMars {
-        kind: StructureKind,
-        coord: HexCoord,
+    TitanExpedition {
         cost: Stock,
-    },
-    DemolishMars {
-        coord: HexCoord,
     },
     Propose {
         to: PlayerId,
@@ -451,16 +638,80 @@ struct Pending {
 /// Per-player running budget while validating in canonical order.
 struct Running {
     stock: Stock,
-    targeted: BTreeSet<HexCoord>,
+    targeted_moon: BTreeSet<HexCoord>,
     targeted_mars: BTreeSet<HexCoord>,
-    demolished: BTreeSet<HexCoord>,
+    targeted_titan: BTreeSet<HexCoord>,
+    demolished_moon: BTreeSet<HexCoord>,
     demolished_mars: BTreeSet<HexCoord>,
+    demolished_titan: BTreeSet<HexCoord>,
     sabotaged: BTreeSet<u32>,
     cargo_pending: usize,
     mars_supply_pending: usize,
+    titan_supply_pending: usize,
     mass_driver_left: u32,
     launchpad_left: u32,
     launchers_total: u32,
+    mars_supply_launchers_left: u32,
+    titan_spaceports_left: u32,
+    titan_spaceports_total: u32,
+}
+
+impl Running {
+    fn targeted_mut(&mut self, layer: LayerId) -> &mut BTreeSet<HexCoord> {
+        match layer {
+            LayerId::Mars => &mut self.targeted_mars,
+            LayerId::Titan => &mut self.targeted_titan,
+            LayerId::Moon | LayerId::Orbit => &mut self.targeted_moon,
+        }
+    }
+
+    fn demolished_mut(&mut self, layer: LayerId) -> &mut BTreeSet<HexCoord> {
+        match layer {
+            LayerId::Mars => &mut self.demolished_mars,
+            LayerId::Titan => &mut self.demolished_titan,
+            LayerId::Moon | LayerId::Orbit => &mut self.demolished_moon,
+        }
+    }
+}
+
+type SurfaceRefs<'a> = (
+    &'a LunarMap,
+    Option<&'a BTreeMap<PlayerId, HexCoord>>,
+    &'a BTreeMap<HexCoord, Structure>,
+);
+
+/// Read-only view of a planetary surface layer's map, optional colony table, and structures.
+fn surface_refs(state: &GameState, layer: LayerId) -> Option<SurfaceRefs<'_>> {
+    match layer {
+        LayerId::Moon => Some((&state.map, None, &state.structures)),
+        LayerId::Mars => Some((
+            state.mars.as_ref()?,
+            Some(&state.mars_colonies),
+            &state.mars_structures,
+        )),
+        LayerId::Titan => Some((
+            state.titan.as_ref()?,
+            Some(&state.titan_colonies),
+            &state.titan_structures,
+        )),
+        LayerId::Orbit => None,
+    }
+}
+
+/// Effective build cost on a surface layer.
+pub(crate) fn surface_build_cost(
+    state: &GameState,
+    layer: LayerId,
+    player: PlayerId,
+    sp: Superpower,
+    kind: StructureKind,
+) -> Stock {
+    let base = buildings::cost(kind).scaled_permille(sp.build_cost_permille());
+    match layer {
+        LayerId::Mars => base.scaled_permille(effective_mars_cost_permille(state, player, sp)),
+        LayerId::Titan => base.scaled_permille(effective_titan_cost_permille(state, player, sp)),
+        LayerId::Moon | LayerId::Orbit => base,
+    }
 }
 
 /// Resolves one turn for all players at once.
@@ -509,20 +760,49 @@ pub fn resolve_turn(
             };
             let md = count(StructureKind::MassDriver).saturating_mul(orbit::MASS_DRIVER_CAPACITY);
             let lp = count(StructureKind::Launchpad).saturating_mul(orbit::LAUNCHPAD_CAPACITY);
+            let mars_pads = u32::try_from(
+                state
+                    .mars_structures
+                    .values()
+                    .filter(|s| {
+                        s.owner == p.id && s.kind == StructureKind::MarsLaunchpad && s.operational()
+                    })
+                    .count(),
+            )
+            .unwrap_or(u32::MAX);
+            let titan_ports = u32::try_from(
+                state
+                    .titan_structures
+                    .values()
+                    .filter(|s| {
+                        s.owner == p.id
+                            && s.kind == StructureKind::TitanSpaceport
+                            && s.operational()
+                    })
+                    .count(),
+            )
+            .unwrap_or(u32::MAX)
+            .saturating_mul(orbit::TITAN_SPACEPORT_CAPACITY);
             (
                 p.id,
                 Running {
                     stock: p.stock,
-                    targeted: BTreeSet::new(),
+                    targeted_moon: BTreeSet::new(),
                     targeted_mars: BTreeSet::new(),
-                    demolished: BTreeSet::new(),
+                    targeted_titan: BTreeSet::new(),
+                    demolished_moon: BTreeSet::new(),
                     demolished_mars: BTreeSet::new(),
+                    demolished_titan: BTreeSet::new(),
                     sabotaged: BTreeSet::new(),
                     cargo_pending: p.cargo_due.len(),
                     mars_supply_pending: p.mars_supply_due.len(),
+                    titan_supply_pending: p.titan_supply_due.len(),
                     mass_driver_left: md,
                     launchpad_left: lp,
                     launchers_total: md.saturating_add(lp),
+                    mars_supply_launchers_left: mars_pads,
+                    titan_spaceports_left: titan_ports,
+                    titan_spaceports_total: titan_ports,
                 },
             )
         })
@@ -557,16 +837,14 @@ pub fn resolve_turn(
     let mut contested: Vec<Event> = Vec::new();
     let mut dropped: BTreeSet<usize> = BTreeSet::new();
 
-    // 3a. Hex conflicts per layer (Moon vs Mars).
-    let mut by_coord: BTreeMap<(bool, HexCoord), Vec<usize>> = BTreeMap::new();
+    // 3a. Hex conflicts per surface layer (Moon, Mars, Titan).
+    let mut by_coord: BTreeMap<(LayerId, HexCoord), Vec<usize>> = BTreeMap::new();
     for (i, p) in pending.iter().enumerate() {
-        match p.what {
-            Accepted::Build { coord, .. } => by_coord.entry((false, coord)).or_default().push(i),
-            Accepted::BuildMars { coord, .. } => by_coord.entry((true, coord)).or_default().push(i),
-            _ => {}
+        if let Accepted::Build { layer, coord, .. } = p.what {
+            by_coord.entry((layer, coord)).or_default().push(i);
         }
     }
-    for ((on_mars, coord), idxs) in by_coord {
+    for ((layer, coord), idxs) in by_coord {
         let mut players: Vec<PlayerId> = idxs
             .iter()
             .filter_map(|i| pending.get(*i).map(|p| p.player))
@@ -579,24 +857,17 @@ pub fn resolve_turn(
         let keyed: Vec<(u32, PlayerId)> = players
             .iter()
             .map(|pl| {
-                let d = if on_mars {
-                    state
-                        .mars_structures
-                        .values()
-                        .filter(|s| s.owner == *pl)
-                        .map(|s| s.coord)
-                        .chain(state.mars_colonies.get(pl).copied())
-                        .map(|c| c.distance(coord))
-                        .min()
-                } else {
-                    state
-                        .structures
-                        .values()
-                        .filter(|s| s.owner == *pl)
-                        .map(|s| s.coord.distance(coord))
-                        .min()
-                }
-                .unwrap_or(u32::MAX);
+                let d = surface_refs(state, layer)
+                    .and_then(|(_, colonies, structures)| {
+                        structures
+                            .values()
+                            .filter(|s| s.owner == *pl)
+                            .map(|s| s.coord)
+                            .chain(colonies.and_then(|c| c.get(pl).copied()))
+                            .map(|c| c.distance(coord))
+                            .min()
+                    })
+                    .unwrap_or(u32::MAX);
                 (d, *pl)
             })
             .collect();
@@ -614,16 +885,20 @@ pub fn resolve_turn(
                 }
             }
         }
-        if on_mars {
-            contested.push(Event::MarsHexContested {
+        match layer {
+            LayerId::Moon => contested.push(Event::HexContested {
                 coord,
                 contenders: players,
-            });
-        } else {
-            contested.push(Event::HexContested {
+            }),
+            LayerId::Mars => contested.push(Event::MarsHexContested {
                 coord,
                 contenders: players,
-            });
+            }),
+            LayerId::Titan => contested.push(Event::TitanHexContested {
+                coord,
+                contenders: players,
+            }),
+            LayerId::Orbit => {}
         }
     }
 
@@ -720,9 +995,10 @@ pub fn resolve_turn(
     state
         .proposals
         .retain(|p| now <= p.turn.saturating_add(rules::PROPOSAL_TTL));
-    crate::economy::run(state, &mut tail);
+    let (active_drills, active_aero_hubs) = crate::economy::run(state, &mut tail);
     crate::climate::run(state, &mut tail);
     crate::mars_climate::run(state, &mut tail);
+    crate::titan_climate::run(state, &active_drills, &active_aero_hubs, &mut tail);
     crate::goals::evaluate(state, &mut tail);
 
     let arrived: Vec<PlayerId> = state
@@ -753,6 +1029,36 @@ pub fn resolve_turn(
                 .saturating_add_capped(&buffer, rules::STOCK_CAP);
         }
         tail.push(Event::MarsArrived { player: id });
+    }
+
+    let titan_arrived: Vec<PlayerId> = state
+        .players
+        .iter()
+        .filter(|pl| {
+            pl.titan_arrival == Some(state.turn) && !state.titan_colonies.contains_key(&pl.id)
+        })
+        .map(|pl| pl.id)
+        .collect();
+    for id in titan_arrived {
+        if let Some(site) = state
+            .titan
+            .as_ref()
+            .and_then(|m| m.starts().iter().find(|s| s.player == id))
+        {
+            state.titan_colonies.insert(id, site.coord);
+        }
+        let is_pioneer = state.titan_pioneers.contains(&id);
+        if let Some(pl) = state.players.iter_mut().find(|p| p.id == id) {
+            let mut buffer = rules::TITAN_LANDING_LIFE_SUPPORT
+                .saturating_add(&pl.superpower.titan_landing_bonus());
+            if is_pioneer {
+                buffer = buffer.saturating_add(&rules::TITAN_PIONEER_LANDING_BONUS);
+            }
+            pl.titan_life_stock = pl
+                .titan_life_stock
+                .saturating_add_capped(&buffer, rules::STOCK_CAP);
+        }
+        tail.push(Event::TitanArrived { player: id });
     }
     state.update_vision();
 
@@ -786,6 +1092,86 @@ fn rank_with_ties(mut keyed: Vec<(u32, PlayerId)>, rng: &mut crate::rng::Pcg32) 
     out
 }
 
+/// Shared validation for constructing a structure on any surface layer (`Moon`, `Mars`, `Titan`).
+fn validate_surface_build(
+    state: &GameState,
+    layer: LayerId,
+    player: PlayerId,
+    sp: Superpower,
+    kind: StructureKind,
+    coord: HexCoord,
+    run: &mut Running,
+) -> Result<Accepted, RejectReason> {
+    if !buildings::is_orderable(kind) || !buildings::available_on(kind, layer) {
+        return Err(RejectReason::NotOrderable);
+    }
+    let (map, colonies, structures) = surface_refs(state, layer).ok_or(RejectReason::NotReady)?;
+    let colony = match colonies {
+        Some(cols) => Some(*cols.get(&player).ok_or(RejectReason::NotReady)?),
+        None => None,
+    };
+    let tile = map.get(coord).ok_or(RejectReason::OffMap)?;
+    if !buildings::allowed_on(kind, tile) {
+        let buildable_for_kind = tile.terrain.is_buildable()
+            || (kind == StructureKind::IceMiner && tile.terrain != Terrain::HydrocarbonSea)
+            || (kind == StructureKind::MethaneHarvester && tile.terrain == Terrain::HydrocarbonSea);
+        return Err(if !buildable_for_kind {
+            RejectReason::NotBuildable
+        } else {
+            RejectReason::NotAllowedHere
+        });
+    }
+    let in_range = colony.is_some_and(|c| c.distance(coord) <= rules::BUILD_MAX_RANGE)
+        || structures
+            .values()
+            .any(|s| s.owner == player && s.coord.distance(coord) <= rules::BUILD_MAX_RANGE);
+    if !in_range {
+        return Err(RejectReason::OutOfRange);
+    }
+    if structures.contains_key(&coord)
+        || colonies.is_some_and(|cols| cols.values().any(|c| *c == coord))
+    {
+        return Err(RejectReason::Occupied);
+    }
+    if run.targeted_mut(layer).contains(&coord) {
+        return Err(RejectReason::DuplicateTarget);
+    }
+    let cost = surface_build_cost(state, layer, player, sp, kind);
+    run.stock = pay(&run.stock, &cost)?;
+    run.targeted_mut(layer).insert(coord);
+    Ok(Accepted::Build {
+        layer,
+        kind,
+        coord,
+        cost,
+    })
+}
+
+/// Shared validation for demolishing an own structure on any surface layer (`Moon`, `Mars`, `Titan`).
+fn validate_surface_demolish(
+    state: &GameState,
+    layer: LayerId,
+    player: PlayerId,
+    coord: HexCoord,
+    run: &mut Running,
+) -> Result<Accepted, RejectReason> {
+    let (_, colonies, structures) = surface_refs(state, layer).ok_or(RejectReason::NotYours)?;
+    if colonies.is_some_and(|cols| cols.get(&player).is_some_and(|c| *c == coord)) {
+        return Err(RejectReason::CannotDemolishBase);
+    }
+    let s = structures
+        .get(&coord)
+        .filter(|s| s.owner == player)
+        .ok_or(RejectReason::NotYours)?;
+    if s.kind == StructureKind::Base {
+        return Err(RejectReason::CannotDemolishBase);
+    }
+    if !run.demolished_mut(layer).insert(coord) {
+        return Err(RejectReason::DuplicateTarget);
+    }
+    Ok(Accepted::Demolish { layer, coord })
+}
+
 /// Static validation of one order. Reserves budget in `run` when accepted.
 fn validate(
     state: &GameState,
@@ -797,51 +1183,22 @@ fn validate(
     let sp = superpower.unwrap_or(Superpower::Usa);
     match *order {
         Order::Build { kind, coord } => {
-            if !buildings::is_orderable(kind) || !buildings::available_on(kind, LayerId::Moon) {
-                return Err(RejectReason::NotOrderable);
-            }
-            let tile = state.map.get(coord).ok_or(RejectReason::OffMap)?;
-            if !buildings::allowed_on(kind, tile) {
-                return Err(
-                    if !tile.terrain.is_buildable() && kind != StructureKind::IceMiner {
-                        RejectReason::NotBuildable
-                    } else {
-                        RejectReason::NotAllowedHere
-                    },
-                );
-            }
-            let in_range = state
-                .structures
-                .values()
-                .any(|s| s.owner == player && s.coord.distance(coord) <= rules::BUILD_MAX_RANGE);
-            if !in_range {
-                return Err(RejectReason::OutOfRange);
-            }
-            if state.structures.contains_key(&coord) {
-                return Err(RejectReason::Occupied);
-            }
-            if run.targeted.contains(&coord) {
-                return Err(RejectReason::DuplicateTarget);
-            }
-            let cost = buildings::cost(kind).scaled_permille(sp.build_cost_permille());
-            let left = pay(&run.stock, &cost)?;
-            run.stock = left;
-            run.targeted.insert(coord);
-            Ok(Accepted::Build { kind, coord, cost })
+            validate_surface_build(state, LayerId::Moon, player, sp, kind, coord, run)
+        }
+        Order::BuildMars { kind, coord } => {
+            validate_surface_build(state, LayerId::Mars, player, sp, kind, coord, run)
+        }
+        Order::BuildTitan { kind, coord } => {
+            validate_surface_build(state, LayerId::Titan, player, sp, kind, coord, run)
         }
         Order::Demolish { coord } => {
-            let s = state
-                .structures
-                .get(&coord)
-                .filter(|s| s.owner == player)
-                .ok_or(RejectReason::NotYours)?;
-            if s.kind == StructureKind::Base {
-                return Err(RejectReason::CannotDemolishBase);
-            }
-            if !run.demolished.insert(coord) {
-                return Err(RejectReason::DuplicateTarget);
-            }
-            Ok(Accepted::Demolish { coord })
+            validate_surface_demolish(state, LayerId::Moon, player, coord, run)
+        }
+        Order::DemolishMars { coord } => {
+            validate_surface_demolish(state, LayerId::Mars, player, coord, run)
+        }
+        Order::DemolishTitan { coord } => {
+            validate_surface_demolish(state, LayerId::Titan, player, coord, run)
         }
         Order::RequestCargo => {
             if run.cargo_pending >= rules::MAX_CARGO_PENDING {
@@ -874,7 +1231,62 @@ fn validate(
             run.mars_supply_pending += 1;
             Ok(Accepted::MarsSupply { cost })
         }
+        Order::SendTitanSupply => {
+            if !state.titan_colonies.contains_key(&player) {
+                return Err(RejectReason::NotReady);
+            }
+            if run.titan_supply_pending >= rules::MAX_TITAN_SUPPLY_PENDING {
+                return Err(RejectReason::CargoPending);
+            }
+            let (cost, delay, via_mars) = effective_titan_supply(state, player, sp);
+            if via_mars {
+                if run.mars_supply_launchers_left > 0 {
+                    run.mars_supply_launchers_left -= 1;
+                } else {
+                    return Err(RejectReason::LauncherBusy);
+                }
+            } else {
+                if run.launchers_total == 0 {
+                    return Err(RejectReason::NoLauncher);
+                }
+                if run.mass_driver_left > 0 {
+                    run.mass_driver_left -= 1;
+                } else if run.launchpad_left > 0 {
+                    run.launchpad_left -= 1;
+                } else {
+                    return Err(RejectReason::LauncherBusy);
+                }
+            }
+            run.stock = pay(&run.stock, &cost)?;
+            run.titan_supply_pending += 1;
+            Ok(Accepted::TitanSupply { cost, delay })
+        }
         Order::Launch { kind, to } => {
+            if to == OrbitalNode::TitanOrbit {
+                if !state.titan_colonies.contains_key(&player) {
+                    return Err(RejectReason::NotReady);
+                }
+                if run.titan_spaceports_total == 0 {
+                    return Err(RejectReason::NoLauncher);
+                }
+                if state.titan_weather == TitanWeather::CryoSquall {
+                    return Err(RejectReason::SquallBlocked);
+                }
+                if run.titan_spaceports_left == 0 {
+                    return Err(RejectReason::LauncherBusy);
+                }
+                let cost = kind.cost().saturating_add(
+                    &orbit::TITAN_SPACEPORT_LAUNCH_COST.scaled_permille(sp.launch_cost_permille()),
+                );
+                let left = pay(&run.stock, &cost)?;
+                run.stock = left;
+                run.titan_spaceports_left -= 1;
+                return Ok(Accepted::Launch {
+                    kind,
+                    node: to,
+                    cost,
+                });
+            }
             let has = |k: StructureKind| {
                 state
                     .structures
@@ -913,69 +1325,6 @@ fn validate(
                 cost,
             })
         }
-        Order::BuildMars { kind, coord } => {
-            if !buildings::is_orderable(kind) || !buildings::available_on(kind, LayerId::Mars) {
-                return Err(RejectReason::NotOrderable);
-            }
-            let colony = state
-                .mars_colonies
-                .get(&player)
-                .ok_or(RejectReason::NotReady)?;
-            let map = state.mars.as_ref().ok_or(RejectReason::NotReady)?;
-            let tile = map.get(coord).ok_or(RejectReason::OffMap)?;
-            if !buildings::allowed_on(kind, tile) {
-                return Err(
-                    if !tile.terrain.is_buildable() && kind != StructureKind::IceMiner {
-                        RejectReason::NotBuildable
-                    } else {
-                        RejectReason::NotAllowedHere
-                    },
-                );
-            }
-            let in_range = colony.distance(coord) <= rules::BUILD_MAX_RANGE
-                || state.mars_structures.values().any(|s| {
-                    s.owner == player && s.coord.distance(coord) <= rules::BUILD_MAX_RANGE
-                });
-            if !in_range {
-                return Err(RejectReason::OutOfRange);
-            }
-            if state.mars_structures.contains_key(&coord)
-                || state.mars_colonies.values().any(|c| *c == coord)
-            {
-                return Err(RejectReason::Occupied);
-            }
-            if run.targeted_mars.contains(&coord) {
-                return Err(RejectReason::DuplicateTarget);
-            }
-            let mars_pm = effective_mars_cost_permille(state, player, sp);
-            let cost = buildings::cost(kind)
-                .scaled_permille(sp.build_cost_permille())
-                .scaled_permille(mars_pm);
-            run.stock = pay(&run.stock, &cost)?;
-            run.targeted_mars.insert(coord);
-            Ok(Accepted::BuildMars { kind, coord, cost })
-        }
-        Order::DemolishMars { coord } => {
-            if state
-                .mars_colonies
-                .get(&player)
-                .is_some_and(|c| *c == coord)
-            {
-                return Err(RejectReason::CannotDemolishBase);
-            }
-            let s = state
-                .mars_structures
-                .get(&coord)
-                .filter(|s| s.owner == player)
-                .ok_or(RejectReason::NotYours)?;
-            if s.kind == StructureKind::Base {
-                return Err(RejectReason::CannotDemolishBase);
-            }
-            if !run.demolished_mars.insert(coord) {
-                return Err(RejectReason::DuplicateTarget);
-            }
-            Ok(Accepted::DemolishMars { coord })
-        }
         Order::LaunchColonyShip => {
             let me = state.player(player).ok_or(RejectReason::NotYours)?;
             if me.phase != crate::goals::PlayerPhase::Phase1Complete || me.mars_arrival.is_some() {
@@ -991,6 +1340,28 @@ fn validate(
             let cost = effective_mars_ship_cost(state, player, sp);
             run.stock = pay(&run.stock, &cost)?;
             Ok(Accepted::ColonyShip { cost })
+        }
+        Order::LaunchTitanExpedition => {
+            let me = state.player(player).ok_or(RejectReason::NotYours)?;
+            if me.phase != crate::goals::PlayerPhase::Phase2Complete || me.titan_arrival.is_some() {
+                return Err(RejectReason::NotReady);
+            }
+            let has_shipyard = state
+                .structures
+                .values()
+                .any(|s| s.owner == player && s.kind == StructureKind::Shipyard && s.operational());
+            if !has_shipyard {
+                return Err(RejectReason::NoShipyard);
+            }
+            let has_mars_pad = state.mars_structures.values().any(|s| {
+                s.owner == player && s.kind == StructureKind::MarsLaunchpad && s.operational()
+            });
+            if !has_mars_pad {
+                return Err(RejectReason::NoLauncher);
+            }
+            let cost = effective_titan_ship_cost(state, player, sp);
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::TitanExpedition { cost })
         }
         Order::ProposeTreaty { to, kind } => {
             let (me, other) = teams(state, player, to)?;
@@ -1124,11 +1495,12 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
     let Some(pi) = state.players.iter().position(|pl| pl.id == p.player) else {
         return;
     };
-    let (sp, bonus, mars_bonus, stock) = match state.players.get(pi) {
+    let (sp, bonus, mars_bonus, titan_bonus, stock) = match state.players.get(pi) {
         Some(pl) => (
             pl.superpower,
             pl.superpower.build_turns_bonus(),
             pl.superpower.mars_build_turns_bonus(),
+            pl.superpower.titan_build_turns_bonus(),
             pl.stock,
         ),
         None => return,
@@ -1138,13 +1510,13 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
         Accepted::Build { cost, .. }
         | Accepted::Cargo { cost }
         | Accepted::MarsSupply { cost }
+        | Accepted::TitanSupply { cost, .. }
         | Accepted::Launch { cost, .. }
         | Accepted::Sabotage { cost, .. }
         | Accepted::ColonyShip { cost }
-        | Accepted::BuildMars { cost, .. }
+        | Accepted::TitanExpedition { cost }
         | Accepted::Gift { cost, .. } => charge(&cost),
         Accepted::Demolish { .. }
-        | Accepted::DemolishMars { .. }
         | Accepted::Propose { .. }
         | Accepted::Accept { .. }
         | Accepted::War { .. } => Some(stock),
@@ -1159,38 +1531,97 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
     };
     let mut new_stock = new_stock;
     match p.what {
-        Accepted::Build { kind, coord, .. } => {
+        Accepted::Build {
+            layer, kind, coord, ..
+        } => {
             let base = buildings::build_turns(kind);
             let turns = if base == 0 {
                 0
             } else {
-                base.saturating_sub(bonus).max(1)
+                match layer {
+                    LayerId::Mars => base
+                        .saturating_add(1)
+                        .saturating_sub(bonus)
+                        .saturating_sub(mars_bonus)
+                        .max(1),
+                    LayerId::Titan => {
+                        let extra = if kind == StructureKind::OceanDrill {
+                            sp.titan_drill_turns_bonus()
+                        } else {
+                            0
+                        };
+                        base.saturating_add(1)
+                            .saturating_sub(bonus)
+                            .saturating_sub(titan_bonus)
+                            .saturating_sub(extra)
+                            .max(1)
+                    }
+                    LayerId::Moon | LayerId::Orbit => base.saturating_sub(bonus).max(1),
+                }
             };
-            state.structures.insert(
-                coord,
-                Structure {
-                    kind,
-                    owner: p.player,
-                    coord,
-                    build_left: turns,
-                },
-            );
-            applied.push(Event::ConstructionStarted {
-                player: p.player,
+            let st = Structure {
                 kind,
+                owner: p.player,
                 coord,
-            });
+                build_left: turns,
+            };
+            match layer {
+                LayerId::Moon => {
+                    state.structures.insert(coord, st);
+                    applied.push(Event::ConstructionStarted {
+                        player: p.player,
+                        kind,
+                        coord,
+                    });
+                }
+                LayerId::Mars => {
+                    state.mars_structures.insert(coord, st);
+                    applied.push(Event::MarsConstructionStarted {
+                        player: p.player,
+                        kind,
+                        coord,
+                    });
+                }
+                LayerId::Titan => {
+                    state.titan_structures.insert(coord, st);
+                    applied.push(Event::TitanConstructionStarted {
+                        player: p.player,
+                        kind,
+                        coord,
+                    });
+                }
+                LayerId::Orbit => {}
+            }
         }
-        Accepted::Demolish { coord } => {
-            if let Some(s) = state.structures.remove(&coord) {
-                let refund =
-                    buildings::cost(s.kind).scaled_permille(1000 / rules::DEMOLISH_REFUND_DIVISOR);
+        Accepted::Demolish { layer, coord } => {
+            let removed = match layer {
+                LayerId::Moon => state.structures.remove(&coord),
+                LayerId::Mars => state.mars_structures.remove(&coord),
+                LayerId::Titan => state.titan_structures.remove(&coord),
+                LayerId::Orbit => None,
+            };
+            if let Some(s) = removed {
+                let refund = surface_build_cost(state, layer, p.player, sp, s.kind)
+                    .scaled_permille(1000 / rules::DEMOLISH_REFUND_DIVISOR);
                 new_stock = new_stock.saturating_add_capped(&refund, rules::STOCK_CAP);
-                applied.push(Event::StructureDemolished {
-                    player: p.player,
-                    kind: s.kind,
-                    coord,
-                });
+                match layer {
+                    LayerId::Moon => applied.push(Event::StructureDemolished {
+                        player: p.player,
+                        kind: s.kind,
+                        coord,
+                    }),
+                    LayerId::Mars => applied.push(Event::MarsStructureDemolished {
+                        player: p.player,
+                        kind: s.kind,
+                        coord,
+                    }),
+                    LayerId::Titan => applied.push(Event::TitanStructureDemolished {
+                        player: p.player,
+                        kind: s.kind,
+                        coord,
+                    }),
+                    LayerId::Orbit => {}
+                }
             }
         }
         Accepted::Cargo { .. } => {
@@ -1209,6 +1640,16 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 pl.mars_supply_due.push(due);
             }
             applied.push(Event::MarsSupplyRequested {
+                player: p.player,
+                due,
+            });
+        }
+        Accepted::TitanSupply { delay, .. } => {
+            let due = turn.saturating_add(delay);
+            if let Some(pl) = state.players.get_mut(pi) {
+                pl.titan_supply_due.push(due);
+            }
+            applied.push(Event::TitanSupplyRequested {
                 player: p.player,
                 due,
             });
@@ -1234,43 +1675,6 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 arrival,
             });
         }
-        Accepted::BuildMars { kind, coord, .. } => {
-            let base = buildings::build_turns(kind);
-            let turns = base
-                .saturating_add(1)
-                .saturating_sub(bonus)
-                .saturating_sub(mars_bonus)
-                .max(1);
-            state.mars_structures.insert(
-                coord,
-                Structure {
-                    kind,
-                    owner: p.player,
-                    coord,
-                    build_left: turns,
-                },
-            );
-            applied.push(Event::MarsConstructionStarted {
-                player: p.player,
-                kind,
-                coord,
-            });
-        }
-        Accepted::DemolishMars { coord } => {
-            let mars_pm = effective_mars_cost_permille(state, p.player, sp);
-            if let Some(s) = state.mars_structures.remove(&coord) {
-                let refund = buildings::cost(s.kind)
-                    .scaled_permille(sp.build_cost_permille())
-                    .scaled_permille(mars_pm)
-                    .scaled_permille(1000 / rules::DEMOLISH_REFUND_DIVISOR);
-                new_stock = new_stock.saturating_add_capped(&refund, rules::STOCK_CAP);
-                applied.push(Event::MarsStructureDemolished {
-                    player: p.player,
-                    kind: s.kind,
-                    coord,
-                });
-            }
-        }
         Accepted::ColonyShip { .. } => {
             let arrival = turn.saturating_add(effective_mars_transit_turns(state, p.player));
             if let Some(pl) = state.players.get_mut(pi) {
@@ -1278,6 +1682,17 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 pl.mars_arrival = Some(arrival);
             }
             applied.push(Event::MarsTransitStarted {
+                player: p.player,
+                arrival,
+            });
+        }
+        Accepted::TitanExpedition { .. } => {
+            let arrival = turn.saturating_add(effective_titan_transit_turns(state, p.player));
+            if let Some(pl) = state.players.get_mut(pi) {
+                pl.phase = crate::goals::PlayerPhase::Phase3;
+                pl.titan_arrival = Some(arrival);
+            }
+            applied.push(Event::TitanTransitStarted {
                 player: p.player,
                 arrival,
             });

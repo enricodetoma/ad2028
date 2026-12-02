@@ -13,15 +13,22 @@ use crate::data::kits::VictoryMode;
 use crate::data::mars_climate;
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
+use crate::data::titan_climate;
 use crate::diplomacy::{Proposal, Relation};
-use crate::goals::{GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase};
+use crate::goals::{
+    GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase, TitanGoalId, TitanGoalProgress,
+};
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
 use crate::map::{LunarMap, Tile};
 use crate::mars_climate::DustLevel;
 use crate::resources::Stock;
-use crate::state::{GameState, Satellite, Structure};
-use crate::turn::{effective_mars_cost_permille, effective_mars_ship_cost, Event};
+use crate::state::{GameState, Satellite, Structure, StructureKind};
+use crate::titan_climate::TitanWeather;
+use crate::turn::{
+    effective_mars_cost_permille, effective_mars_ship_cost, effective_titan_cost_permille,
+    effective_titan_ship_cost, effective_titan_supply, Event,
+};
 
 /// The viewer's own private data.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +69,30 @@ pub struct OwnView {
     pub mars_cost_permille: i64,
     /// Effective colony ship launch cost for this seat.
     pub mars_ship_cost: Stock,
+    /// Titan expedition arrival turn, once launched.
+    pub titan_arrival: Option<u32>,
+    /// Titan-local life-support buffer.
+    pub titan_life_stock: Stock,
+    /// Net balance of Titan on the last resolved turn.
+    pub titan_last_net: Stock,
+    /// Whether Titan life support ran dry last turn.
+    pub titan_in_shortage: bool,
+    /// Titan supply pod delivery turns in flight.
+    pub titan_supply_due: Vec<u32>,
+    /// Last turn a Titan supply pod arrived.
+    pub last_titan_supply_turn: Option<u32>,
+    /// Full Phase 3 goal progress.
+    pub titan_goals: TitanGoalProgress,
+    /// Effective Titan construction surcharge in permille (includes superpower + `SaturnDepot`).
+    pub titan_cost_permille: i64,
+    /// Effective Titan expedition launch cost for this seat.
+    pub titan_ship_cost: Stock,
+    /// Effective Titan supply pod cost for this seat.
+    pub titan_supply_cost: Stock,
+    /// Effective Titan supply pod transit delay (4 via Mars, 6 via Moon).
+    pub titan_supply_delay: u32,
+    /// Whether Titan supply pods currently route through a `MarsLaunchpad`.
+    pub titan_supply_via_mars: bool,
     /// Shade needed from each player this turn.
     pub quota: i64,
     /// Share of the quota in permille.
@@ -83,6 +114,8 @@ pub struct RivalView {
     pub goals_done: [Option<u32>; GoalId::COUNT],
     /// Turn each Phase 2 goal was completed (the public race).
     pub mars_goals_done: [Option<u32>; MarsGoalId::COUNT],
+    /// Turn each Phase 3 goal was completed (the public race).
+    pub titan_goals_done: [Option<u32>; TitanGoalId::COUNT],
 }
 
 /// A relation between two different teams (public information).
@@ -146,6 +179,62 @@ impl MarsView {
     }
 }
 
+/// The Titan layer as seen by a player whose expedition has arrived (with fog of war).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TitanView {
+    /// Radius of the Titan surface.
+    pub radius: u32,
+    /// Explored tiles, row-major; `None` = never seen.
+    pub tiles: Vec<Option<Tile>>,
+    /// Whether each Titan hex is currently within vision.
+    pub visible: Vec<bool>,
+    /// Row-major start index of each Titan row.
+    pub row_starts: Vec<u32>,
+    /// Own colony and currently visible rival colonies.
+    pub colonies: Vec<(PlayerId, HexCoord)>,
+    /// Own Titan structures and currently visible rival Titan structures.
+    pub structures: Vec<Structure>,
+    /// Current methane weather state.
+    pub weather: TitanWeather,
+    /// Remaining turns of the active weather event (0 in `Haze`).
+    pub weather_turns_left: u8,
+    /// Global subsurface ocean science progress.
+    pub ocean_mapped: i64,
+    /// Global ocean mapping threshold required for `SubsurfaceOcean` victory.
+    pub ocean_global_target: i64,
+    /// Current cryogenic heating Energy upkeep multiplier (permille).
+    pub heating_permille: i64,
+    /// Current `CryoTurbine` wind output multiplier (permille).
+    pub turbine_permille: i64,
+    /// Current `MethaneHarvester` output multiplier (permille).
+    pub harvester_permille: i64,
+}
+
+impl TitanView {
+    /// Row-major index of a coordinate on Titan, or `None` if off the map.
+    pub fn index_of(&self, c: HexCoord) -> Option<usize> {
+        index_in_disc(self.radius, &self.row_starts, c)
+    }
+
+    /// The Titan tile at `c` if it has been explored.
+    pub fn tile_at(&self, c: HexCoord) -> Option<&Tile> {
+        self.tiles.get(self.index_of(c)?)?.as_ref()
+    }
+
+    /// Whether `c` on Titan is currently within vision.
+    pub fn is_visible(&self, c: HexCoord) -> bool {
+        self.index_of(c)
+            .and_then(|i| self.visible.get(i))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Every coordinate of the Titan disc in row-major order.
+    pub fn coords(&self) -> Vec<HexCoord> {
+        disc_coords(self.radius)
+    }
+}
+
 /// One seat's filtered view of the game.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayerView {
@@ -183,12 +272,18 @@ pub struct PlayerView {
     pub pioneers: Vec<PlayerId>,
     /// Winning team members of the Mars campaign.
     pub mars_winners: Vec<PlayerId>,
+    /// Who unlocked Titan first ("Saturnian Pioneer").
+    pub titan_pioneers: Vec<PlayerId>,
+    /// Winning team members of the Titan / Grand campaign.
+    pub titan_winners: Vec<PlayerId>,
     /// Every relation that differs from the default `Peace` (public).
     pub relations: Vec<RelationView>,
     /// Open treaty proposals made by or to the viewer's team.
     pub proposals: Vec<Proposal>,
     /// The Mars layer, once the viewer's colony ship arrived.
     pub mars: Option<MarsView>,
+    /// The Titan layer, once the viewer's expedition arrived.
+    pub titan: Option<TitanView>,
 }
 
 fn index_in_disc(radius: u32, row_starts: &[u32], c: HexCoord) -> Option<usize> {
@@ -249,6 +344,38 @@ fn mars_visible_set(state: &GameState, mars: &LunarMap, viewer: PlayerId) -> Vec
     {
         for h in c.spiral(rules::VISION_RADIUS) {
             if let Some(slot) = mars.index_of(h).and_then(|i| seen.get_mut(i)) {
+                *slot = true;
+            }
+        }
+    }
+    seen
+}
+
+fn titan_visible_set(state: &GameState, titan: &LunarMap, viewer: PlayerId) -> Vec<bool> {
+    let mut seen = vec![false; titan.len()];
+    let base = state.titan_base_vision(viewer);
+    for (c, r) in state
+        .titan_colonies
+        .iter()
+        .filter(|(p, _)| **p == viewer || state.shares_vision(viewer, **p))
+        .map(|(_, c)| (*c, base))
+        .chain(
+            state
+                .titan_structures
+                .values()
+                .filter(|s| s.owner == viewer || state.shares_vision(viewer, s.owner))
+                .map(|s| {
+                    let r = if s.kind == StructureKind::AeroHub && s.operational() {
+                        base.saturating_add(titan_climate::AERO_HUB_VISION_BONUS)
+                    } else {
+                        base
+                    };
+                    (s.coord, r)
+                }),
+        )
+    {
+        for h in c.spiral(r) {
+            if let Some(slot) = titan.index_of(h).and_then(|i| seen.get_mut(i)) {
                 *slot = true;
             }
         }
@@ -319,6 +446,48 @@ impl PlayerView {
                     atmo_global_target: mars_climate::mars_atmo_global_target(n),
                 }
             });
+        let titan = state
+            .titan
+            .as_ref()
+            .filter(|_| state.titan_colonies.contains_key(&viewer))
+            .map(|t| {
+                let titan_vis = titan_visible_set(state, t, viewer);
+                let titan_tiles = t
+                    .tiles()
+                    .iter()
+                    .zip(me.titan_explored.iter())
+                    .map(|(tile, seen)| seen.then_some(*tile))
+                    .collect();
+                let colonies = state
+                    .titan_colonies
+                    .iter()
+                    .filter(|(p, c)| **p == viewer || is_visible_in(t, &titan_vis, **c))
+                    .map(|(p, c)| (*p, *c))
+                    .collect();
+                let titan_structures = state
+                    .titan_structures
+                    .values()
+                    .filter(|s| s.owner == viewer || is_visible_in(t, &titan_vis, s.coord))
+                    .copied()
+                    .collect();
+                TitanView {
+                    radius: t.radius(),
+                    tiles: titan_tiles,
+                    visible: titan_vis,
+                    row_starts: t.row_starts().to_vec(),
+                    colonies,
+                    structures: titan_structures,
+                    weather: state.titan_weather,
+                    weather_turns_left: state.titan_weather_turns_left,
+                    ocean_mapped: state.titan_ocean_mapped,
+                    ocean_global_target: titan_climate::titan_ocean_global_target(n),
+                    heating_permille: state.titan_weather.heating_permille(),
+                    turbine_permille: state.titan_weather.turbine_permille(),
+                    harvester_permille: state.titan_weather.harvester_permille(),
+                }
+            });
+        let (titan_supply_cost, titan_supply_delay, titan_supply_via_mars) =
+            effective_titan_supply(state, viewer, me.superpower);
 
         Some(PlayerView {
             viewer,
@@ -348,6 +517,18 @@ impl PlayerView {
                 mars_goals: me.mars_goals,
                 mars_cost_permille: effective_mars_cost_permille(state, viewer, me.superpower),
                 mars_ship_cost: effective_mars_ship_cost(state, viewer, me.superpower),
+                titan_arrival: me.titan_arrival,
+                titan_life_stock: me.titan_life_stock,
+                titan_last_net: me.titan_last_net,
+                titan_in_shortage: me.titan_in_shortage,
+                titan_supply_due: me.titan_supply_due.clone(),
+                last_titan_supply_turn: me.last_titan_supply_turn,
+                titan_goals: me.titan_goals,
+                titan_cost_permille: effective_titan_cost_permille(state, viewer, me.superpower),
+                titan_ship_cost: effective_titan_ship_cost(state, viewer, me.superpower),
+                titan_supply_cost,
+                titan_supply_delay,
+                titan_supply_via_mars,
                 quota: quota(state.turn, n),
                 share_permille: shadow_share_permille(state.turn, n, me.shade),
             },
@@ -364,6 +545,7 @@ impl PlayerView {
                     phase: p.phase,
                     goals_done: p.goals.done,
                     mars_goals_done: p.mars_goals.done,
+                    titan_goals_done: p.titan_goals.done,
                 })
                 .collect(),
             anomaly: state.anomaly,
@@ -371,6 +553,8 @@ impl PlayerView {
             climate_penalty: state.climate_penalty,
             pioneers: state.pioneers.clone(),
             mars_winners: state.mars_winners.clone(),
+            titan_pioneers: state.titan_pioneers.clone(),
+            titan_winners: state.titan_winners.clone(),
             relations: state
                 .relations
                 .iter()
@@ -387,6 +571,7 @@ impl PlayerView {
                 .copied()
                 .collect(),
             mars,
+            titan,
         })
     }
 
@@ -426,6 +611,12 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
         .as_ref()
         .filter(|_| has_mars)
         .map(|m| mars_visible_set(state, m, viewer));
+    let has_titan = state.titan_colonies.contains_key(&viewer);
+    let titan_visible = state
+        .titan
+        .as_ref()
+        .filter(|_| has_titan)
+        .map(|t| titan_visible_set(state, t, viewer));
 
     events
         .iter()
@@ -436,9 +627,14 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::LifeSupportShortage { player, .. }
             | Event::MarsLifeSupportShortage { player, .. }
             | Event::MarsSupplyRequested { player, .. }
-            | Event::MarsSupplyDelivered { player, .. } => *player == viewer,
+            | Event::MarsSupplyDelivered { player, .. }
+            | Event::TitanLifeSupportShortage { player, .. }
+            | Event::TitanSupplyRequested { player, .. }
+            | Event::TitanSupplyDelivered { player, .. }
+            | Event::ReactorHe3Starved { player, .. } => *player == viewer,
             Event::HexContested { contenders, .. }
             | Event::MarsHexContested { contenders, .. }
+            | Event::TitanHexContested { contenders, .. }
             | Event::SlotContested { contenders, .. } => contenders.contains(&viewer),
             Event::ConstructionStarted { player, coord, .. }
             | Event::ConstructionCompleted { player, coord, .. }
@@ -451,6 +647,15 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
                 *player == viewer
                     || match (state.mars.as_ref(), mars_visible.as_ref()) {
                         (Some(m), Some(vis)) => is_visible_in(m, vis, *coord),
+                        _ => false,
+                    }
+            }
+            Event::TitanConstructionStarted { player, coord, .. }
+            | Event::TitanConstructionCompleted { player, coord, .. }
+            | Event::TitanStructureDemolished { player, coord, .. } => {
+                *player == viewer
+                    || match (state.titan.as_ref(), titan_visible.as_ref()) {
+                        (Some(t), Some(vis)) => is_visible_in(t, vis, *coord),
                         _ => false,
                     }
             }
@@ -485,6 +690,15 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::MarsFootholdEstablished { .. }
             | Event::Phase2Completed { .. }
             | Event::MarsCampaignWon { .. }
+            | Event::TitanTransitStarted { .. }
+            | Event::TitanArrived { .. }
+            | Event::TitanWeatherChanged { .. }
+            | Event::TitanOceanMilestone { .. }
+            | Event::TitanGoalCompleted { .. }
+            | Event::TitanFootholdEstablished { .. }
+            | Event::Phase3Completed { .. }
+            | Event::SaturnianPioneer { .. }
+            | Event::TitanCampaignWon { .. }
             | Event::TurnAdvanced { .. } => true,
         })
         .cloned()
@@ -629,5 +843,120 @@ mod tests {
             assert!(!mars.colonies.iter().any(|(p, _)| *p == PlayerId(1)));
             assert!(mars.tile_at(far_colony).is_none());
         }
+    }
+
+    #[test]
+    fn titan_fog_of_war_squall_radar_aerohub_and_no_leak() {
+        let mut g = GameState::new(&GameSetup::titan_scenario(2028, 3)).expect("titan");
+        let v0 = PlayerView::of(&g, PlayerId(0)).expect("view");
+        let tv = v0.titan.as_ref().expect("titan view");
+        let known = tv.tiles.iter().filter(|t| t.is_some()).count();
+        assert!(known > 0 && known < tv.tiles.len());
+
+        let far_colony = g.titan_colonies()[&PlayerId(1)];
+        let own_colony = g.titan_colonies()[&PlayerId(0)];
+        if own_colony.distance(far_colony) > rules::VISION_RADIUS {
+            assert!(!tv.colonies.iter().any(|(p, _)| *p == PlayerId(1)));
+            assert!(tv.tile_at(far_colony).is_none());
+        }
+
+        // CryoSquall shrinks vision by TITAN_SQUALL_VISION_PENALTY; RadarOrbiter restores/boosts it.
+        g.titan_weather = crate::TitanWeather::CryoSquall;
+        g.update_vision();
+        let vsquall = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .titan
+            .expect("titan view");
+        let squall_vis = vsquall.visible.iter().filter(|b| **b).count();
+
+        g.satellites.insert(
+            1,
+            crate::state::Satellite {
+                owner: PlayerId(0),
+                kind: crate::SatelliteKind::RadarOrbiter,
+                node: crate::OrbitalNode::TitanOrbit,
+                arrival_turn: 0,
+            },
+        );
+        g.update_vision();
+        let vradar = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .titan
+            .expect("titan view");
+        let radar_vis = vradar.visible.iter().filter(|b| **b).count();
+        assert!(radar_vis > squall_vis);
+
+        // AeroHub also boosts Titan colony vision radius.
+        g.satellites.clear();
+        let out = g
+            .titan()
+            .expect("titan")
+            .coords()
+            .into_iter()
+            .find(|c| {
+                *c != own_colony
+                    && c.distance(own_colony) <= rules::BUILD_MAX_RANGE
+                    && g.titan()
+                        .expect("titan")
+                        .get(*c)
+                        .is_some_and(|t| buildings::allowed_on(StructureKind::AeroHub, t))
+            })
+            .expect("aerohub site");
+        g.titan_structures.insert(
+            out,
+            Structure {
+                kind: StructureKind::AeroHub,
+                owner: PlayerId(0),
+                coord: out,
+                build_left: 0,
+            },
+        );
+        g.update_vision();
+        let vaero = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .titan
+            .expect("titan view");
+        let aero_vis = vaero.visible.iter().filter(|b| **b).count();
+        assert!(aero_vis > squall_vis);
+
+        // Order error leak check on Titan hidden hexes.
+        let hidden = g
+            .titan()
+            .expect("titan")
+            .coords()
+            .into_iter()
+            .find(|c| {
+                vaero.tile_at(*c).is_none()
+                    && g.titan()
+                        .expect("titan")
+                        .get(*c)
+                        .is_some_and(|t| t.terrain.is_buildable())
+            })
+            .expect("hidden titan hex");
+        let mut g2 = g.clone();
+        g2.titan_structures.insert(
+            hidden,
+            Structure {
+                kind: StructureKind::Outpost,
+                owner: PlayerId(1),
+                coord: hidden,
+                build_left: 0,
+            },
+        );
+        let sub = Submission {
+            player: PlayerId(0),
+            orders: vec![Order::BuildTitan {
+                kind: StructureKind::Outpost,
+                coord: hidden,
+            }],
+        };
+        let mut ga = g;
+        let mut gb = g2;
+        let ra = resolve_turn(&mut ga, std::slice::from_ref(&sub)).expect("resolve");
+        let rb = resolve_turn(&mut gb, &[sub]).expect("resolve");
+        assert_eq!(
+            visible_events(&ga, PlayerId(0), &ra.events),
+            visible_events(&gb, PlayerId(0), &rb.events)
+        );
     }
 }

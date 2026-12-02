@@ -46,6 +46,8 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       return tr.t('event.hex_contested', { q: e.q, r: e.r });
     case 'mars_hex_contested':
       return tr.t('event.mars_hex_contested', { q: e.q, r: e.r });
+    case 'titan_hex_contested':
+      return tr.t('event.titan_hex_contested', { q: e.q, r: e.r });
     case 'slot_contested':
       return tr.t('event.slot_contested', { node: tr.t(`orbit.${e.node}.name`) });
     case 'construction_started':
@@ -78,6 +80,10 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       return tr.t('event.life_support_shortage', { resource: tr.t(`resource.${e.resource}`) });
     case 'mars_life_support_shortage':
       return tr.t('event.mars_life_support_shortage', { resource: tr.t(`resource.${e.resource}`) });
+    case 'titan_life_support_shortage':
+      return tr.t('event.titan_life_support_shortage', {
+        resource: tr.t(`resource.${e.resource}`),
+      });
     case 'climate_threshold':
       return tr.t('event.climate_threshold', { level: e.level });
     case 'climate_eased':
@@ -154,6 +160,52 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       return tr.t('event.phase2_completed', { player: who(ctx, e.player) });
     case 'mars_campaign_won':
       return tr.t('event.mars_campaign_won', { player: who(ctx, e.player) });
+    case 'titan_transit_started':
+      return tr.t('event.titan_transit_started', {
+        player: who(ctx, e.player),
+        arrival: e.arrival,
+      });
+    case 'titan_arrived':
+      return tr.t('event.titan_arrived', { player: who(ctx, e.player) });
+    case 'titan_construction_started':
+    case 'titan_construction_completed':
+    case 'titan_structure_demolished':
+      return tr.t(`event.${e.type}`, {
+        player: who(ctx, e.player),
+        building: tr.t(`building.${e.kind}.name`),
+        q: e.q,
+        r: e.r,
+      });
+    case 'titan_supply_requested':
+      return tr.t('event.titan_supply_requested', { due: e.due });
+    case 'titan_supply_delivered':
+      return tr.t('event.titan_supply_delivered');
+    case 'titan_weather_changed':
+      return e.weather === 'haze'
+        ? tr.t('event.titan_weather_haze')
+        : tr.t('event.titan_weather_changed', {
+            weather: tr.t(`weather.${e.weather}`),
+            duration: e.duration,
+          });
+    case 'titan_ocean_milestone':
+      return tr.t('event.titan_ocean_milestone', { level: e.level });
+    case 'titan_goal_completed':
+      return tr.t('event.titan_goal_completed', {
+        player: who(ctx, e.player),
+        goal: tr.t(`titan_goal.${e.goal}.name`),
+      });
+    case 'titan_foothold_established':
+      return tr.t('event.titan_foothold_established', { player: who(ctx, e.player) });
+    case 'phase3_completed':
+      return tr.t('event.phase3_completed', { player: who(ctx, e.player) });
+    case 'saturnian_pioneer':
+      return tr.t('event.saturnian_pioneer', { player: who(ctx, e.player) });
+    case 'titan_campaign_won':
+      return tr.t('event.titan_campaign_won', { player: who(ctx, e.player) });
+    case 'reactor_he3_starved':
+      return tr.t('event.reactor_he3_starved', {
+        layer: tr.t(`layer.${e.layer}`),
+      });
     case 'turn_advanced':
       return tr.t('event.turn_advanced', { turn: e.turn });
   }
@@ -170,14 +222,19 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'order_rejected':
     case 'hex_contested':
     case 'mars_hex_contested':
+    case 'titan_hex_contested':
     case 'slot_contested':
     case 'life_support_shortage':
     case 'mars_life_support_shortage':
+    case 'titan_life_support_shortage':
     case 'mars_dust_storm_started':
+    case 'reactor_he3_starved':
     case 'climate_threshold':
     case 'war_declared':
     case 'satellite_destroyed':
       return 'bad';
+    case 'titan_weather_changed':
+      return e.weather === 'cryo_squall' ? 'bad' : 'info';
     case 'goal_completed':
     case 'phase1_completed':
     case 'martian_pioneer':
@@ -191,6 +248,14 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'mars_foothold_established':
     case 'phase2_completed':
     case 'mars_campaign_won':
+    case 'titan_arrived':
+    case 'titan_supply_delivered':
+    case 'titan_ocean_milestone':
+    case 'titan_goal_completed':
+    case 'titan_foothold_established':
+    case 'phase3_completed':
+    case 'saturnian_pioneer':
+    case 'titan_campaign_won':
       return 'good';
     default:
       return 'info';

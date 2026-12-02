@@ -18,5 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Compare with the committed baseline
-        run: cargo run -p ad2028-sim --release -- --check docs/balance/baseline.json --jobs auto
+      - name: Compare with the committed baselines
+        run: |
+          cargo run -p ad2028-sim --release -- --check docs/balance/baseline.json --jobs auto
+          cargo run -p ad2028-sim --release -- --check docs/balance/mars-baseline.json --jobs auto
+          cargo run -p ad2028-sim --release -- --check docs/balance/titan-baseline.json --jobs auto

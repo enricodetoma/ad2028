@@ -1,0 +1,51 @@
+{
+  "id": "titan",
+  "config": {
+    "seed": "2028",
+    "radius": 18,
+    "players": 2,
+    "seats": ["human", "easy"],
+    "victory_mode": "titan_scenario",
+    "kit": "titan_lesson"
+  },
+  "steps": [
+    {
+      "id": "intro",
+      "text": "tutorial.titan.intro",
+      "why": "tutorial.titan.intro_why",
+      "highlight": "#map",
+      "until": { "type": "acknowledged" }
+    },
+    {
+      "id": "harvester",
+      "text": "tutorial.titan.harvester",
+      "why": "tutorial.titan.harvester_why",
+      "hint": "tutorial.titan.harvester_hint",
+      "highlight": "#panel-build",
+      "until": { "type": "titan_building_exists", "kind": "methane_harvester" }
+    },
+    {
+      "id": "refinery",
+      "text": "tutorial.titan.refinery",
+      "why": "tutorial.titan.refinery_why",
+      "hint": "tutorial.titan.refinery_hint",
+      "highlight": "#panel-build",
+      "until": { "type": "titan_building_exists", "kind": "tholin_refinery" }
+    },
+    {
+      "id": "drill",
+      "text": "tutorial.titan.drill",
+      "why": "tutorial.titan.drill_why",
+      "hint": "tutorial.titan.drill_hint",
+      "highlight": "#panel-build",
+      "until": { "type": "titan_building_exists", "kind": "ocean_drill" }
+    },
+    {
+      "id": "goals",
+      "text": "tutorial.titan.goals",
+      "why": "tutorial.titan.goals_why",
+      "highlight": "#panel-goals",
+      "until": { "type": "acknowledged" }
+    }
+  ]
+}

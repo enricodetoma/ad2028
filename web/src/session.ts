@@ -22,7 +22,7 @@ export type Request =
   | { op: 'load'; save: string }
   | { op: 'rules' }
   | { op: 'view'; player: number }
-  | { op: 'valid_sites'; player: number; kind: string; layer?: 'mars' }
+  | { op: 'valid_sites'; player: number; kind: string; layer?: 'mars' | 'titan' }
   | { op: 'submit'; player: number; orders: Order[] }
   | { op: 'resolve' }
   | { op: 'set_seat'; player: number; kind: string }
@@ -137,7 +137,7 @@ export interface GameSession {
   onStatus?(cb: (status: SessionStatus) => void): void;
   rules(): Promise<RulesMsg>;
   view(): Promise<PlayerViewMsg>;
-  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]>;
+  validSites(kind: string, layer?: 'mars' | 'titan'): Promise<[number, number][]>;
   /** Submits the drafted orders and resolves the turn. */
   endTurn(orders: readonly Order[]): Promise<TurnResolvedMsg>;
   save(): Promise<string>;
@@ -178,7 +178,7 @@ export class LocalSession implements GameSession {
     return call(this.transport, { op: 'view', player: this.seat });
   }
 
-  validSites(kind: string, layer?: 'mars'): Promise<[number, number][]> {
+  validSites(kind: string, layer?: 'mars' | 'titan'): Promise<[number, number][]> {
     return call(this.transport, {
       op: 'valid_sites',
       player: this.seat,

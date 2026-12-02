@@ -16,6 +16,7 @@ Reproduce: `cargo run -p ad2028-sim --release -- --games 400 --players 2,4,8 --d
 
 Share of games where somebody becomes the Martian Pioneer first, per superpower index (4 players, fair share 25 %): 25 / 24 / 25 / **32** %.
 Mean finish turn per superpower at 4 players: 128 / 128 / 129 / 130 (the spread in speed is small; the pioneer share is what differs).
+At 4 players seats take superpowers 0–3, so Private Consortium is not in this table; see [`superpowers.md`](superpowers.md) for all five, with the scripted AI and the RL agent.
 
 ## Against the exit numbers
 

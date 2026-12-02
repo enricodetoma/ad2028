@@ -110,6 +110,11 @@ test('Titan scenario renders HUD, textures, build + turn advance, and 3D orbit v
   await page.locator('#set-terrain-textures').check();
   await page.locator('#settings-close').click();
 
+  // Layer switcher shows unlocked Moon, Mars, Titan surface tabs plus Orbit.
+  const tabs = page.locator('#layer-tabs button');
+  await expect(tabs).toHaveCount(4);
+  await expect(page.locator('#layer-tabs button[aria-pressed="true"]')).toContainText('Titan');
+
   // Queue a Methane harvester and advance turn.
   await queueTitanBuildNearColony(page, /Methane harvester/);
   await expect(page.locator('#panel-orders li')).toHaveCount(1);
@@ -117,6 +122,19 @@ test('Titan scenario renders HUD, textures, build + turn advance, and 3D orbit v
   await expect(page.locator('#turn-label')).toHaveText('Turn 2');
   await expect(page.locator('#panel-log')).toContainText('Methane harvester');
   await expect(page.locator('#panel-orders li')).toHaveCount(0);
+
+  // Switch to the Moon layer and advance turns until the Methane harvester finishes:
+  // the inactive Titan tab displays a non-colour-only completed badge.
+  await page.locator('#layer-tabs').getByRole('button', { name: 'the Moon' }).click();
+  await expect(page.locator('#layer-tabs button[aria-pressed="true"]')).toContainText('the Moon');
+  for (let t = 2; t <= 5; t++) {
+    if ((await page.locator('#layer-tabs .layer-badge-completed').count()) > 0) break;
+    await page.locator('#end-turn').click();
+    await expect(page.locator('#turn-label')).toHaveText(`Turn ${t + 1}`);
+  }
+  await expect(
+    page.locator('#layer-tabs button', { hasText: 'Titan' }).locator('.layer-badge-completed'),
+  ).toContainText('✓ Built');
 
   // Open 3D orbit view (loads lazy chunk + Titan globe texture if WebGL is active).
   const globePromise = page.waitForResponse(TITAN_GLOBE).catch(() => null);

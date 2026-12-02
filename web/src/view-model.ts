@@ -6,6 +6,7 @@ import { Light, indexOf, type DepositKind, type MapData, type Terrain, type Tile
 import {
   RESOURCE_KEYS,
   type BuildingKey,
+  type GameEvent,
   type GoalKey,
   type MarsGoalKey,
   type Order,
@@ -603,4 +604,40 @@ export function projectedNet(v: PlayerViewMsg, rules: RulesMsg): Stock {
     net = { ...net, credits: Math.trunc((net.credits * (1000 - penalty)) / 1000) };
   }
   return net;
+}
+
+export type LayerAlertKey = 'shortage' | 'storm' | 'completed';
+
+/** Non-colour-only alert badges shown on unlocked surface layer tabs when inactive. */
+export function layerAlerts(
+  v: PlayerViewMsg,
+  lastEvents: readonly GameEvent[],
+): Record<SurfaceLayerKey, LayerAlertKey[]> {
+  const moon: LayerAlertKey[] = [];
+  if (v.own.in_shortage) moon.push('shortage');
+  if (lastEvents.some((e) => e.type === 'construction_completed' && e.player === v.viewer)) {
+    moon.push('completed');
+  }
+
+  const mars: LayerAlertKey[] = [];
+  if (v.mars !== null) {
+    if (v.own.mars_in_shortage) mars.push('shortage');
+    if (v.mars.dust_level !== 'clear') mars.push('storm');
+    if (lastEvents.some((e) => e.type === 'mars_construction_completed' && e.player === v.viewer)) {
+      mars.push('completed');
+    }
+  }
+
+  const titan: LayerAlertKey[] = [];
+  if (v.titan !== null) {
+    if (v.own.titan_in_shortage) titan.push('shortage');
+    if (v.titan.weather === 'cryo_squall') titan.push('storm');
+    if (
+      lastEvents.some((e) => e.type === 'titan_construction_completed' && e.player === v.viewer)
+    ) {
+      titan.push('completed');
+    }
+  }
+
+  return { moon, mars, titan };
 }

@@ -39,6 +39,7 @@ import {
   covers,
   goalStatuses,
   launchCapacity,
+  layerAlerts,
   mapFromView,
   marsGoals,
   marsMapFromView,
@@ -89,6 +90,8 @@ export interface GameScreenHooks {
   onUpdate?(view: PlayerViewMsg, draft: readonly Order[], kindSelected: boolean): void;
   /** Plays a sound effect (a no-op unless the player enabled sound). */
   onSound?(name: SoundName): void;
+  /** Called whenever the active planetary surface layer changes. */
+  onLayerChange?(layer: SurfaceLayerKey): void;
   /** Opens the lazily loaded 3D orbit view. */
   onOpenOrbit(view: PlayerViewMsg): void;
 }
@@ -114,6 +117,7 @@ export class GameScreen {
   private net: SessionStatus | undefined;
   private netTimer: ReturnType<typeof setInterval> | undefined;
   private layer: SurfaceLayerKey = 'moon';
+  private lastReportedLayer: SurfaceLayerKey | undefined;
   private launchNode: NodeKey = 'l1';
   private launchKind: SatelliteKey = 'solar_shade';
   private readonly mapView: MapViewController;
@@ -128,7 +132,6 @@ export class GameScreen {
     });
     byId('map').addEventListener('keydown', this.onKey);
     byId('end-turn').addEventListener('click', () => void this.endTurn());
-    byId('layer-toggle').addEventListener('click', () => this.toggleLayer());
     byId('clear-orders').addEventListener('click', () => {
       this.draft = [];
       this.redoStack = [];
@@ -188,6 +191,7 @@ export class GameScreen {
     this.sites = [];
     this.selected = null;
     this.layer = 'moon';
+    this.lastReportedLayer = undefined;
     this.log = restoredLog ?? [];
     await this.refresh(true);
     if (this.view?.victory_mode === 'titan_scenario' && this.view.titan !== null) {
@@ -237,18 +241,23 @@ export class GameScreen {
     return 'moon';
   }
 
-  private toggleLayer(): void {
-    if (!this.view) return;
-    const avail = this.availableLayers(this.view);
-    if (avail.length <= 1) return;
-    const cur = this.activeLayer(this.view);
-    this.layer = avail[(avail.indexOf(cur) + 1) % avail.length] ?? 'moon';
+  private selectLayer(next: SurfaceLayerKey): void {
+    if (!this.view || next === this.activeLayer(this.view)) return;
+    this.layer = next;
     this.selected = null;
     void this.selectKind(null).then(() => {
       if (this.view) this.map = this.currentMap(this.view);
       if (this.map) this.mapView.setMap(this.map);
       this.renderAll();
     });
+  }
+
+  private toggleLayer(): void {
+    if (!this.view) return;
+    const avail = this.availableLayers(this.view);
+    if (avail.length <= 1) return;
+    const cur = this.activeLayer(this.view);
+    this.selectLayer(avail[(avail.indexOf(cur) + 1) % avail.length] ?? 'moon');
   }
 
   /** A turn resolved without this player pressing End turn (timer, or caught up after a reconnect). */
@@ -536,6 +545,10 @@ export class GameScreen {
     const rules = this.rules;
     if (!v || !rules || !this.map) return;
     const layer = this.activeLayer(v);
+    if (layer !== this.lastReportedLayer) {
+      this.lastReportedLayer = layer;
+      this.hooks.onLayerChange?.(layer);
+    }
     this.mapView.setLayer(
       layer,
       layer === 'mars' && v.mars ? v.mars.dust_level : 'clear',
@@ -595,8 +608,38 @@ export class GameScreen {
     bar.hidden = avail.length <= 1;
     if (bar.hidden) return;
     const cur = this.activeLayer(v);
-    const to = avail[(avail.indexOf(cur) + 1) % avail.length] ?? 'moon';
-    byId('layer-toggle').textContent = this.tr.t('layer.show', { layer: this.tr.t(`layer.${to}`) });
+    const alerts = layerAlerts(v, this.log[0]?.events ?? []);
+    const tabs = avail.map((l) => {
+      const badges =
+        l === cur
+          ? []
+          : alerts[l].map((a) =>
+              h('span', { class: `layer-badge layer-badge-${a}` }, this.tr.t(`layer.badge.${a}`)),
+            );
+      return h(
+        'button',
+        {
+          type: 'button',
+          class: l === cur ? 'layer-btn active' : 'layer-btn secondary',
+          'aria-pressed': String(l === cur),
+          onclick: () => this.selectLayer(l),
+        },
+        this.tr.t(`layer.${l}`),
+        ...badges,
+      );
+    });
+    tabs.push(
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'layer-btn secondary',
+          onclick: () => this.hooks.onOpenOrbit(v),
+        },
+        this.tr.t('layer.orbit'),
+      ),
+    );
+    put(byId('layer-tabs'), ...tabs);
     byId('layer-hint').textContent =
       cur === 'mars'
         ? this.tr.t('layer.mars_hint')

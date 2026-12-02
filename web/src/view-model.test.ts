@@ -4,6 +4,7 @@ import { indexOf } from './core';
 import type { Order } from './protocol';
 import { LocalSession, loopbackTransport } from './session';
 import {
+  layerAlerts,
   mapFromTiles,
   marsGoals,
   marsMapFromView,
@@ -175,5 +176,68 @@ describe('view model', () => {
     await s.endTurn([]);
     const after = await s.view();
     expect(proj).toEqual(after.own.last_net);
+  });
+
+  it('computes per-layer inactive alerts (shortages, storms/squalls, and build completions)', async () => {
+    const s = await LocalSession.create(loopbackTransport(wasm), {
+      seed: '2028',
+      radius: 18,
+      players: 2,
+      seats: ['human', 'normal'],
+      victory_mode: 'titan_scenario',
+      kit: 'titan_start',
+    });
+    const base = await s.view();
+    expect(base.mars).not.toBeNull();
+    expect(base.titan).not.toBeNull();
+
+    const clearView = {
+      ...base,
+      own: {
+        ...base.own,
+        in_shortage: false,
+        mars_in_shortage: false,
+        titan_in_shortage: false,
+      },
+      mars: base.mars ? { ...base.mars, dust_level: 'clear' as const } : null,
+      titan: base.titan ? { ...base.titan, weather: 'methane_rain' as const } : null,
+    };
+    expect(layerAlerts(clearView, [])).toEqual({ moon: [], mars: [], titan: [] });
+
+    const alertedView = {
+      ...clearView,
+      own: {
+        ...clearView.own,
+        in_shortage: true,
+        mars_in_shortage: true,
+        titan_in_shortage: true,
+      },
+      mars: clearView.mars ? { ...clearView.mars, dust_level: 'regional' as const } : null,
+      titan: clearView.titan ? { ...clearView.titan, weather: 'cryo_squall' as const } : null,
+    };
+    const alerts = layerAlerts(alertedView, [
+      { type: 'construction_completed', player: base.viewer, kind: 'solar_array', q: 0, r: 0 },
+      { type: 'mars_construction_completed', player: base.viewer, kind: 'moxie_plant', q: 1, r: 0 },
+      {
+        type: 'titan_construction_completed',
+        player: base.viewer,
+        kind: 'cryo_turbine',
+        q: 0,
+        r: 1,
+      },
+      // Another player's completion should not light up our layer badge.
+      {
+        type: 'titan_construction_completed',
+        player: base.viewer + 1,
+        kind: 'outpost',
+        q: 2,
+        r: 0,
+      },
+    ]);
+    expect(alerts).toEqual({
+      moon: ['shortage', 'completed'],
+      mars: ['shortage', 'storm', 'completed'],
+      titan: ['shortage', 'storm', 'completed'],
+    });
   });
 });

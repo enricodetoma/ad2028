@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SOUNDS, outputGain, soundForTurn } from './audio';
-import { CHORD_SECONDS, PROGRESSION, chordAt, musicGain } from './music';
+import { CHORD_SECONDS, Music, PROGRESSION, TITAN_PROGRESSION, chordAt, musicGain } from './music';
 import { DEFAULT_SETTINGS, clampSettings, loadSettings, saveSettings } from './settings';
 
 describe('settings', () => {
@@ -101,5 +101,20 @@ describe('music', () => {
     }
     expect(chordAt(0)).toEqual(chordAt(PROGRESSION.length));
     expect(chordAt(-1)).toEqual(chordAt(PROGRESSION.length - 1));
+  });
+
+  it('provides a distinct Titan ambient chord variation and tolerates missing AudioContext', () => {
+    expect(TITAN_PROGRESSION).not.toEqual(PROGRESSION);
+    for (const chord of TITAN_PROGRESSION) {
+      expect(chord.length).toBeGreaterThanOrEqual(3);
+      for (const f of chord) {
+        expect(f).toBeGreaterThan(40);
+        expect(f).toBeLessThan(800);
+      }
+    }
+    expect(chordAt(0, 'titan')).toEqual(chordAt(TITAN_PROGRESSION.length, 'titan'));
+    expect(chordAt(0, 'titan')).not.toEqual(chordAt(0, 'moon'));
+    const music = new Music(DEFAULT_SETTINGS);
+    expect(() => music.setLayer('titan')).not.toThrow();
   });
 });

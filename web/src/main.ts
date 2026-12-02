@@ -229,6 +229,7 @@ async function main(): Promise<void> {
 
   const screen = new GameScreen(tr, {
     onSound: (name) => sfx.play(name),
+    onLayerChange: (layer) => music.setLayer(layer),
     onUpdate: (view, draft, kindSelected) => {
       snapshot = { view, draft, kindSelected };
       tutorial?.update(snapshot);

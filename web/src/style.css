@@ -618,3 +618,38 @@ svg.art {
   vertical-align: -0.2em;
   flex: none;
 }
+
+.layer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.layer-btn.active {
+  background: var(--accent);
+  color: #1b1500;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.layer-badge {
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  vertical-align: middle;
+}
+
+.layer-badge-shortage,
+.layer-badge-storm {
+  color: var(--danger);
+  background: #2a1215;
+}
+
+.layer-badge-completed {
+  color: #7ee787;
+  background: #102618;
+}

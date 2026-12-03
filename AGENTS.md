@@ -12,6 +12,8 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 ## 0. Session handoff (read this first in a new session)
 
+**Superpower balance (2026-12-03, `RULES_VERSION` 15):** world construction-cost perks retuned so all five superpowers are within a few points of a fair share in Phase 1, Mars, Titan, Ceres and Europa (scripted AI), and the RL probe spread narrowed; see [the balance note](docs/balance/superpowers.md#change-at-rules_version-15-2026-12-03).
+
 **Solar Odyssey E3–E4:** Enceladus has a refueling orbit, three units and plume research. Pluto and Charon have a playable standalone scenario with four new surface buildings, two orbital craft and three interstellar goals. Rules 14 and game protocol 5. See the [expansion plan](docs/solar-odyssey-plan.md), [balance baseline](docs/balance/pluto-baseline.json) and [art notes](docs/art/style.md#enceladus-and-pluto-illustrations).
 
 **Solar Odyssey progress (2026-12-03):** Standalone Ceres and Europa scenarios are implemented (`RULES_VERSION` = 13, `PROTOCOL_VERSION` = 4), with local hazards, buildings, objectives, AI and simulator baselines. Their ten new buildings and six objectives use an illustration atlas in the build menu and objectives panel. See [the expansion plan](docs/solar-odyssey-plan.md) and [art notes](docs/art/style.md#ceres-and-europa-illustrations).
@@ -53,8 +55,8 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles across layers, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 12) |
-| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 13_770_232_214_394_259_746`) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 15) |
+| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 13_823_427_968_253_264_423`) |
 
 **Other code:**
 

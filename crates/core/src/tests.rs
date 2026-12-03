@@ -413,7 +413,7 @@ fn contested_hex_goes_to_the_closer_contender_and_the_loser_pays_nothing() {
     assert_eq!(stock(&g, 0, R::Minerals), m0 + 4, "the loser pays nothing");
     assert_eq!(
         stock(&g, 1, R::Minerals),
-        m1 - 40 + 4 + 3,
+        m1 - 41 + 4 + 3, // player 1 is China: 40 Minerals at 1025 permille
         "the winner pays and its outpost works"
     );
 }
@@ -1381,7 +1381,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 14_605_410_449_826_472_578;
+const GOLDEN_SCRIPTED_GAME: u64 = 13_823_427_968_253_264_423;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 

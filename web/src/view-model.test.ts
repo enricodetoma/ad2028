@@ -4,6 +4,12 @@ import { indexOf } from './core';
 import type { Order } from './protocol';
 import { LocalSession, loopbackTransport } from './session';
 import {
+  ceresGoals,
+  ceresMapFromView,
+  ceresOverlayFromView,
+  europaGoals,
+  europaMapFromView,
+  europaOverlayFromView,
   layerAlerts,
   mapFromTiles,
   marsGoals,
@@ -16,6 +22,8 @@ import {
   nodeUsage,
   orderCost,
   overlayFromView,
+  projectedCeresNet,
+  projectedEuropaNet,
   projectedMarsNet,
   projectedNet,
   zeroStock,
@@ -202,7 +210,13 @@ describe('view model', () => {
       mars: base.mars ? { ...base.mars, dust_level: 'clear' as const } : null,
       titan: base.titan ? { ...base.titan, weather: 'methane_rain' as const } : null,
     };
-    expect(layerAlerts(clearView, [])).toEqual({ moon: [], mars: [], titan: [] });
+    expect(layerAlerts(clearView, [])).toEqual({
+      moon: [],
+      mars: [],
+      titan: [],
+      ceres: [],
+      europa: [],
+    });
 
     const alertedView = {
       ...clearView,
@@ -238,6 +252,88 @@ describe('view model', () => {
       moon: ['shortage', 'completed'],
       mars: ['shortage', 'storm', 'completed'],
       titan: ['shortage', 'storm', 'completed'],
+      ceres: [],
+      europa: [],
     });
+  });
+
+  it('exposes Ceres map, goals, valid sites, overlay, and net balance in ceres_scenario', async () => {
+    const s = await LocalSession.create(loopbackTransport(wasm), {
+      seed: '2028',
+      radius: 16,
+      players: 2,
+      seats: ['human', 'normal'],
+      victory_mode: 'ceres_scenario',
+      kit: 'ceres_start',
+    });
+    const [v, rules] = [await s.view(), await s.rules()];
+    const cmap = ceresMapFromView(v);
+    expect(cmap).toBeDefined();
+    if (!cmap) throw new Error('expected ceres map');
+    expect(ceresGoals(v, rules).map((g) => g.key)).toEqual([
+      'ceres_foothold',
+      'belt_stepping_stone',
+      'ceres_prebiotic_survey',
+    ]);
+    const sites = await s.validSites('brine_extractor', 'ceres');
+    expect(sites.length).toBeGreaterThan(0);
+    const first = sites[0] ?? [0, 0];
+    const overlay = ceresOverlayFromView(v, cmap, {
+      orders: [
+        {
+          type: 'build_surface',
+          layer: 'ceres',
+          kind: 'brine_extractor',
+          q: first[0],
+          r: first[1],
+        },
+      ],
+      selected: null,
+      highlights: sites,
+    });
+    expect(overlay.structures.some((x) => x.ghost && x.kind === 'brine_extractor')).toBe(true);
+    expect(projectedCeresNet(v, rules).credits).toBe(0);
+    expect(layerAlerts(v, []).ceres).toEqual([]);
+  });
+
+  it('exposes Europa map, goals, valid sites, overlay, and net balance in europa_scenario', async () => {
+    const s = await LocalSession.create(loopbackTransport(wasm), {
+      seed: '2028',
+      radius: 16,
+      players: 2,
+      seats: ['human', 'normal'],
+      victory_mode: 'europa_scenario',
+      kit: 'europa_start',
+    });
+    const [v, rules] = [await s.view(), await s.rules()];
+    const emap = europaMapFromView(v);
+    expect(emap).toBeDefined();
+    if (!emap) throw new Error('expected europa map');
+    expect(europaGoals(v, rules).map((g) => g.key)).toEqual([
+      'shielded_sub_ice_colony',
+      'jovian_infrastructure',
+      'europa_ocean_life_search',
+    ]);
+    const sites = await s.validSites('cryobot_dock', 'europa');
+    expect(sites.length).toBeGreaterThan(0);
+    const iceSites = await s.validSites('ice_vault_habitat', 'europa');
+    expect(iceSites.length).toBeGreaterThan(0);
+    const first = sites[0] ?? [0, 0];
+    const overlay = europaOverlayFromView(v, emap, {
+      orders: [
+        {
+          type: 'build_surface',
+          layer: 'europa',
+          kind: 'cryobot_dock',
+          q: first[0],
+          r: first[1],
+        },
+      ],
+      selected: null,
+      highlights: sites,
+    });
+    expect(overlay.structures.some((x) => x.ghost && x.kind === 'cryobot_dock')).toBe(true);
+    expect(projectedEuropaNet(v, rules).credits).toBe(0);
+    expect(layerAlerts(v, []).europa).toEqual([]);
   });
 });

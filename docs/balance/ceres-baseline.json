@@ -1,0 +1,21 @@
+{
+  "config": {"games": 60, "players": 2, "seed": 42, "radius": 24, "max_turns": 300, "difficulty": "normal", "mode": "ceres"},
+  "tolerance_permille": 60,
+  "metrics": {
+    "ceres_finish_p50": 52,
+    "ceres_finish_p90": 58,
+    "ceres_finished_seats_permille": 1000,
+    "ceres_games_with_winner_permille": 1000,
+    "ceres_goal0_p50": 25,
+    "ceres_goal1_p50": 52,
+    "ceres_goal2_p50": 35,
+    "ceres_hazards": 272,
+    "ceres_shortages": 0,
+    "rejected_permille": 0,
+    "superpower0_ceres_finish_mean": 54,
+    "superpower1_ceres_finish_mean": 50,
+    "superpower2_ceres_finish_mean": 0,
+    "superpower3_ceres_finish_mean": 0,
+    "superpower4_ceres_finish_mean": 0
+  }
+}

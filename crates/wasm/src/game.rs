@@ -9,21 +9,25 @@ use std::collections::BTreeMap;
 
 use ad2028_ai::{decide, AiParams};
 use ad2028_core::data::buildings;
+use ad2028_core::data::ceres_climate;
 use ad2028_core::data::climate as climate_tables;
+use ad2028_core::data::europa_climate;
 use ad2028_core::data::mars_climate;
 use ad2028_core::data::orbit;
 use ad2028_core::data::rules;
 use ad2028_core::data::titan_climate;
 use ad2028_core::{
-    visible_events, Event, Game, GameSetup, GoalId, HexCoord, LayerId, MarsGoalId, OrbitalNode,
-    Order, PlayerId, PlayerView, ResourceKind, SatelliteKind, ScenarioKit, Stock, Submission,
-    Superpower, TitanGoalId, TreatyKind, VictoryMode,
+    visible_events, AstrobiologyPillar, AstrobiologyProgress, CeresGoalId, CeresHazard,
+    EuropaCycle, EuropaGoalId, Event, Game, GameSetup, GoalId, HexCoord, InterstellarTech, LayerId,
+    MarsGoalId, OrbitalNode, Order, PlayerId, PlayerOuterView, PlayerView, ResourceKind,
+    SatelliteKind, ScenarioKit, Stock, Submission, Superpower, TitanGoalId, TreatyKind,
+    VictoryMode,
 };
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 /// Wire protocol version carried by every message; peers must match.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Who controls a seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +113,22 @@ fn order_from_json(v: &Value) -> Option<Order> {
             kind: find_key(&buildings::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
             coord: hex_of(v)?,
         }),
+        "build_surface" => Some(Order::BuildSurface {
+            layer: find_key(&LayerId::ALL, v.get("layer")?.as_str()?, |l| l.key())?,
+            kind: find_key(&buildings::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
+            coord: hex_of(v)?,
+        }),
+        "demolish_surface" => Some(Order::DemolishSurface {
+            layer: find_key(&LayerId::ALL, v.get("layer")?.as_str()?, |l| l.key())?,
+            coord: hex_of(v)?,
+        }),
+        "launch_expedition" => Some(Order::LaunchExpedition {
+            target: find_key(&LayerId::ALL, v.get("target")?.as_str()?, |l| l.key())?,
+        }),
+        "send_supply" => Some(Order::SendSupply {
+            target: find_key(&LayerId::ALL, v.get("target")?.as_str()?, |l| l.key())?,
+        }),
+        "launch_interstellar_expedition" => Some(Order::LaunchInterstellarExpedition),
         "propose_treaty" => Some(Order::ProposeTreaty {
             to: player_of(v, "to")?,
             kind: match v.get("kind")?.as_str()? {
@@ -162,6 +182,21 @@ fn order_to_json(o: &Order) -> Value {
         }
         Order::BuildTitan { kind, coord } => {
             json!({"type":"build_titan","kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Order::BuildSurface { layer, kind, coord } => {
+            json!({"type":"build_surface","layer":layer.key(),"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Order::DemolishSurface { layer, coord } => {
+            json!({"type":"demolish_surface","layer":layer.key(),"q":coord.q,"r":coord.r})
+        }
+        Order::LaunchExpedition { target } => {
+            json!({"type":"launch_expedition","target":target.key()})
+        }
+        Order::SendSupply { target } => {
+            json!({"type":"send_supply","target":target.key()})
+        }
+        Order::LaunchInterstellarExpedition => {
+            json!({"type":"launch_interstellar_expedition"})
         }
         Order::Launch { kind, to } => json!({"type":"launch","kind":kind.key(),"to":to.key()}),
         Order::ProposeTreaty { to, kind } => {
@@ -380,8 +415,146 @@ fn event_to_json(e: &Event) -> Value {
         Event::ReactorHe3Starved { player, layer } => {
             json!({"type":"reactor_he3_starved","player":player.0,"layer":layer.key()})
         }
+        Event::AstrobiologyDiscovery {
+            player,
+            pillar,
+            tech,
+        } => {
+            json!({"type":"astrobiology_discovery","player":player.0,"pillar":pillar.key(),"tech":tech.key()})
+        }
+        Event::SurfaceConstructionStarted {
+            layer,
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"surface_construction_started","layer":layer.key(),"player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::SurfaceConstructionCompleted {
+            layer,
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"surface_construction_completed","layer":layer.key(),"player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::SurfaceStructureDemolished {
+            layer,
+            player,
+            kind,
+            coord,
+        } => {
+            json!({"type":"surface_structure_demolished","layer":layer.key(),"player":player.0,"kind":kind.key(),"q":coord.q,"r":coord.r})
+        }
+        Event::SurfaceHexContested {
+            layer,
+            coord,
+            contenders,
+        } => json!({
+            "type":"surface_hex_contested","layer":layer.key(),"q":coord.q,"r":coord.r,
+            "contenders":contenders.iter().map(|p| p.0).collect::<Vec<_>>()}),
+        Event::SurfaceLifeSupportShortage {
+            layer,
+            player,
+            resource,
+        } => {
+            json!({"type":"surface_life_support_shortage","layer":layer.key(),"player":player.0,"resource":resource.key()})
+        }
+        Event::SurfaceSupplyRequested { layer, player, due } => {
+            json!({"type":"surface_supply_requested","layer":layer.key(),"player":player.0,"due":due})
+        }
+        Event::SurfaceSupplyDelivered { layer, player } => {
+            json!({"type":"surface_supply_delivered","layer":layer.key(),"player":player.0})
+        }
+        Event::SurfaceHazardChanged {
+            layer,
+            hazard,
+            duration,
+        } => {
+            let hazard_key = match layer {
+                LayerId::Ceres => CeresHazard::from_code(*hazard)
+                    .unwrap_or(CeresHazard::Calm)
+                    .key(),
+                LayerId::Europa => EuropaCycle::from_code(*hazard)
+                    .unwrap_or(EuropaCycle::QuietTide)
+                    .key(),
+                _ => "calm",
+            };
+            json!({"type":"surface_hazard_changed","layer":layer.key(),"hazard":hazard,"hazard_key":hazard_key,"duration":duration})
+        }
+        Event::SurfaceGoalCompleted {
+            layer,
+            player,
+            goal_index,
+        } => {
+            let goal = match layer {
+                LayerId::Ceres => CeresGoalId::ALL
+                    .get(usize::from(*goal_index))
+                    .map(|g| g.key()),
+                LayerId::Europa => EuropaGoalId::ALL
+                    .get(usize::from(*goal_index))
+                    .map(|g| g.key()),
+                _ => None,
+            };
+            json!({"type":"surface_goal_completed","layer":layer.key(),"player":player.0,"goal_index":goal_index,"goal":goal})
+        }
+        Event::OuterArrived { layer, player } => {
+            json!({"type":"outer_arrived","layer":layer.key(),"player":player.0})
+        }
+        Event::OuterTransitStarted {
+            layer,
+            player,
+            arrival,
+        } => {
+            json!({"type":"outer_transit_started","layer":layer.key(),"player":player.0,"arrival":arrival})
+        }
+        Event::OuterCampaignWon { layer, player } => {
+            json!({"type":"outer_campaign_won","layer":layer.key(),"player":player.0})
+        }
         Event::TurnAdvanced { turn } => json!({"type":"turn_advanced","turn":turn}),
     }
+}
+
+fn outer_goals_done_json(layer: LayerId, done: &[Option<u32>; 3]) -> Value {
+    let mut m = serde_json::Map::new();
+    match layer {
+        LayerId::Ceres => {
+            for (g, d) in CeresGoalId::ALL.iter().zip(done.iter()) {
+                m.insert(g.key().to_string(), json!(d));
+            }
+        }
+        LayerId::Europa => {
+            for (g, d) in EuropaGoalId::ALL.iter().zip(done.iter()) {
+                m.insert(g.key().to_string(), json!(d));
+            }
+        }
+        _ => {
+            for (i, d) in done.iter().enumerate() {
+                m.insert(format!("goal_{i}"), json!(d));
+            }
+        }
+    }
+    Value::Object(m)
+}
+
+fn player_outer_json(layer: LayerId, o: &PlayerOuterView) -> Value {
+    json!({
+        "arrival": o.arrival,
+        "life_stock": stock_json(&o.life_stock),
+        "last_net": stock_json(&o.last_net),
+        "in_shortage": o.in_shortage,
+        "supply_due": o.supply_due,
+        "last_supply_turn": o.last_supply_turn,
+        "goal_done": outer_goals_done_json(layer, &o.goal_done),
+        "foothold_streak": o.foothold_streak,
+        "export_total": o.export_total,
+        "science_total": o.science_total,
+        "cost_permille": o.cost_permille,
+        "ship_cost": stock_json(&o.ship_cost),
+        "supply_cost": stock_json(&o.supply_cost),
+        "supply_delay": o.supply_delay,
+        "supply_via_mars": o.supply_via_mars,
+    })
 }
 
 fn goals_done_json(done: &[Option<u32>; GoalId::COUNT]) -> Value {
@@ -406,6 +579,35 @@ fn titan_goals_done_json(done: &[Option<u32>; TitanGoalId::COUNT]) -> Value {
         m.insert(g.key().to_string(), json!(d));
     }
     Value::Object(m)
+}
+
+fn astrobiology_pillars_done_json(done: &[Option<u32>; AstrobiologyPillar::COUNT]) -> Value {
+    let mut m = serde_json::Map::new();
+    for (p, d) in AstrobiologyPillar::ALL.iter().zip(done.iter()) {
+        m.insert(p.key().to_string(), json!(d));
+    }
+    Value::Object(m)
+}
+
+fn astrobiology_json(ab: &AstrobiologyProgress) -> Value {
+    let mut progress = serde_json::Map::new();
+    for (p, v) in AstrobiologyPillar::ALL
+        .iter()
+        .zip(ab.pillar_progress.iter())
+    {
+        progress.insert(p.key().to_string(), json!(v));
+    }
+    let unlocked_techs: Vec<&'static str> = InterstellarTech::ALL
+        .iter()
+        .copied()
+        .filter(|t| ab.has_tech(*t))
+        .map(InterstellarTech::key)
+        .collect();
+    json!({
+        "pillar_progress": Value::Object(progress),
+        "completed": astrobiology_pillars_done_json(&ab.completed),
+        "unlocked_techs": unlocked_techs,
+    })
 }
 
 fn tiles_to_flat(tiles: &[Option<ad2028_core::Tile>]) -> Vec<i32> {
@@ -441,6 +643,45 @@ fn view_to_json(v: &PlayerView) -> Value {
         .map(|b| if *b { '1' } else { '0' })
         .collect();
     let own = &v.own;
+    let outer_own_json: BTreeMap<&'static str, Value> = own
+        .outer_own
+        .iter()
+        .map(|(layer, o)| (layer.key(), player_outer_json(*layer, o)))
+        .collect();
+    let outer_surfaces_json: BTreeMap<&'static str, Value> = v
+        .outer_surfaces
+        .iter()
+        .map(|(layer, surf)| {
+            let vis: String = surf
+                .visible
+                .iter()
+                .map(|b| if *b { '1' } else { '0' })
+                .collect();
+            (
+                layer.key(),
+                json!({
+                    "layer": layer.key(),
+                    "radius": surf.radius,
+                    "tiles": tiles_to_flat(&surf.tiles),
+                    "visible": vis,
+                    "colonies": surf.colonies.iter().map(|(p, c)| json!({"owner": p.0, "q": c.q, "r": c.r})).collect::<Vec<_>>(),
+                    "structures": surf.structures.iter().map(|s| json!({
+                        "kind": s.kind.key(), "owner": s.owner.0, "q": s.coord.q, "r": s.coord.r,
+                        "build_left": s.build_left})).collect::<Vec<_>>(),
+                    "hazard_level": surf.hazard_level,
+                    "hazard_key": surf.hazard_key,
+                    "hazard_turns_left": surf.hazard_turns_left,
+                    "global_metric": surf.global_metric,
+                    "global_target": surf.global_target,
+                }),
+            )
+        })
+        .collect();
+    let outer_winners_json: BTreeMap<&'static str, Vec<u8>> = v
+        .outer_winners
+        .iter()
+        .map(|(layer, winners)| (layer.key(), winners.iter().map(|p| p.0).collect()))
+        .collect();
     json!({
         "type": "player_view",
         "protocol_version": PROTOCOL_VERSION,
@@ -471,6 +712,8 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "titan_supply_cost": stock_json(&own.titan_supply_cost),
                 "titan_supply_delay": own.titan_supply_delay,
                 "titan_supply_via_mars": own.titan_supply_via_mars,
+                "ceres_build_turns_bonus": own.superpower.ceres_build_turns_bonus(),
+                "europa_ice_vault_permille": own.superpower.europa_ice_vault_permille(),
             },
             "stock": stock_json(&own.stock),
             "phase": own.phase.key(),
@@ -518,6 +761,8 @@ fn view_to_json(v: &PlayerView) -> Value {
             },
             "quota": own.quota,
             "share_permille": own.share_permille,
+            "astrobiology": astrobiology_json(&own.astrobiology),
+            "outer_surfaces": outer_own_json,
         },
         "structures": v.structures.iter().map(|s| json!({
             "kind": s.kind.key(), "owner": s.owner.0, "q": s.coord.q, "r": s.coord.r,
@@ -525,11 +770,20 @@ fn view_to_json(v: &PlayerView) -> Value {
         "satellites": v.satellites.iter().map(|(id, s)| json!({
             "id": id, "owner": s.owner.0, "kind": s.kind.key(), "node": s.node.key(),
             "arrival_turn": s.arrival_turn})).collect::<Vec<_>>(),
-        "rivals": v.rivals.iter().map(|r| json!({
-            "id": r.id.0, "team": r.team.0, "superpower": r.superpower.key(),
-            "phase": r.phase.key(), "goals_done": goals_done_json(&r.goals_done),
-            "mars_goals_done": mars_goals_done_json(&r.mars_goals_done),
-            "titan_goals_done": titan_goals_done_json(&r.titan_goals_done)})).collect::<Vec<_>>(),
+        "rivals": v.rivals.iter().map(|r| {
+            let outer_done: BTreeMap<&'static str, Value> = r
+                .outer_goals_done
+                .iter()
+                .map(|(l, done)| (l.key(), outer_goals_done_json(*l, done)))
+                .collect();
+            json!({
+                "id": r.id.0, "team": r.team.0, "superpower": r.superpower.key(),
+                "phase": r.phase.key(), "goals_done": goals_done_json(&r.goals_done),
+                "mars_goals_done": mars_goals_done_json(&r.mars_goals_done),
+                "titan_goals_done": titan_goals_done_json(&r.titan_goals_done),
+                "astrobiology_pillars_done": astrobiology_pillars_done_json(&r.astrobiology_pillars_done),
+                "outer_goals_done": outer_done})
+        }).collect::<Vec<_>>(),
         "climate": {
             "anomaly": v.anomaly, "level": v.climate_level, "penalty_permille": v.climate_penalty,
             "thresholds": climate_tables::THRESHOLDS,
@@ -538,6 +792,7 @@ fn view_to_json(v: &PlayerView) -> Value {
         "mars_winners": v.mars_winners.iter().map(|p| p.0).collect::<Vec<_>>(),
         "titan_pioneers": v.titan_pioneers.iter().map(|p| p.0).collect::<Vec<_>>(),
         "titan_winners": v.titan_winners.iter().map(|p| p.0).collect::<Vec<_>>(),
+        "outer_winners": outer_winners_json,
         "mars": v.mars.as_ref().map(|m| {
             let mars_vis: String = m.visible.iter().map(|b| if *b { '1' } else { '0' }).collect();
             json!({
@@ -575,6 +830,7 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "harvester_permille": t.harvester_permille,
             })
         }),
+        "outer_surfaces": outer_surfaces_json,
         "relations": v.relations.iter().map(|r| json!({
             "a": r.a.0, "b": r.b.0, "relation": r.relation.key()})).collect::<Vec<_>>(),
         "proposals": v.proposals.iter().map(|p| json!({
@@ -593,6 +849,8 @@ fn rules_json() -> Value {
                 "lunar": buildings::available_on(*k, LayerId::Moon),
                 "mars": buildings::available_on(*k, LayerId::Mars),
                 "titan": buildings::available_on(*k, LayerId::Titan),
+                "ceres": buildings::available_on(*k, LayerId::Ceres),
+                "europa": buildings::available_on(*k, LayerId::Europa),
                 "cost": stock_json(&buildings::cost(*k)),
                 "build_turns": buildings::build_turns(*k),
                 "output": stock_json(&buildings::output(*k)),
@@ -640,6 +898,34 @@ fn rules_json() -> Value {
         "titan_supply_delay_moon": rules::TITAN_SUPPLY_DELAY_MOON,
         "titan_ship_cost": stock_json(&rules::TITAN_SHIP_COST),
         "titan_transit_turns": rules::TITAN_TRANSIT_TURNS,
+        "ceres_buildable": buildings::CERES_BUILDABLE.iter().map(|k| k.key()).collect::<Vec<_>>(),
+        "ceres_cost_permille": rules::CERES_COST_PERMILLE,
+        "ceres_foothold_turns": rules::CERES_FOOTHOLD_TURNS,
+        "ceres_propellant_export_target": rules::CERES_EXPORT_TARGET,
+        "ceres_prebiotic_player_target": ceres_climate::CERES_SCIENCE_PLAYER_TARGET,
+        "ceres_supply_cost_mars": stock_json(&rules::CERES_SUPPLY_COST_MARS),
+        "ceres_supply_cost_moon": stock_json(&rules::CERES_SUPPLY_COST_MOON),
+        "ceres_supply_content": stock_json(&rules::CERES_SUPPLY_CONTENT),
+        "ceres_supply_delay_mars": rules::CERES_SUPPLY_DELAY_MARS,
+        "ceres_supply_delay_moon": rules::CERES_SUPPLY_DELAY_MOON,
+        "ceres_ship_cost": stock_json(&rules::CERES_SHIP_COST),
+        "ceres_transit_turns": rules::CERES_TRANSIT_TURNS,
+        "belt_drydock_launch_cost": stock_json(&orbit::BELT_DRYDOCK_LAUNCH_COST),
+        "europa_buildable": buildings::EUROPA_BUILDABLE.iter().map(|k| k.key()).collect::<Vec<_>>(),
+        "europa_cost_permille": rules::EUROPA_COST_PERMILLE,
+        "europa_foothold_turns": rules::EUROPA_FOOTHOLD_TURNS,
+        "europa_propellant_export_target": rules::EUROPA_EXPORT_TARGET,
+        "europa_ocean_player_target": europa_climate::EUROPA_SCIENCE_PLAYER_TARGET,
+        "europa_supply_cost_ceres": stock_json(&rules::EUROPA_SUPPLY_COST_CERES),
+        "europa_supply_cost_mars": stock_json(&rules::EUROPA_SUPPLY_COST_MARS),
+        "europa_supply_cost_moon": stock_json(&rules::EUROPA_SUPPLY_COST_MOON),
+        "europa_supply_content": stock_json(&rules::EUROPA_SUPPLY_CONTENT),
+        "europa_supply_delay_ceres": rules::EUROPA_SUPPLY_DELAY_CERES,
+        "europa_supply_delay_mars": rules::EUROPA_SUPPLY_DELAY_MARS,
+        "europa_supply_delay_moon": rules::EUROPA_SUPPLY_DELAY_MOON,
+        "europa_ship_cost": stock_json(&rules::EUROPA_SHIP_COST),
+        "europa_transit_turns": rules::EUROPA_TRANSIT_TURNS,
+        "jovian_launchpad_launch_cost": stock_json(&orbit::JOVIAN_LAUNCHPAD_LAUNCH_COST),
         "reactor_he3_upkeep": rules::REACTOR_HE3_UPKEEP,
         "max_gift": rules::MAX_GIFT,
         "proposal_ttl": rules::PROPOSAL_TTL,
@@ -658,6 +944,8 @@ fn rules_json() -> Value {
         "goals": GoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
         "mars_goals": MarsGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
         "titan_goals": TitanGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
+        "ceres_goals": CeresGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
+        "europa_goals": EuropaGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
         "victory_modes": VictoryMode::ALL.iter().map(|m| m.key()).collect::<Vec<_>>(),
     })
 }
@@ -930,6 +1218,18 @@ impl GameHandle {
                     |c| t.tile_at(c),
                 )
             }),
+            LayerId::Ceres | LayerId::Europa | LayerId::Pluto => {
+                view.outer_surfaces.get(&layer).map_or_else(Vec::new, |s| {
+                    collect(
+                        view.viewer,
+                        kind,
+                        &s.structures,
+                        &s.colonies,
+                        s.coords(),
+                        |c| s.tile_at(c),
+                    )
+                })
+            }
             LayerId::Moon | LayerId::Orbit => Vec::new(),
         })
     }
@@ -940,6 +1240,16 @@ impl GameHandle {
 
     fn valid_sites_titan_for(&self, player: u8, kind: &str) -> Result<Vec<i32>, Code> {
         self.valid_surface_sites(LayerId::Titan, player, kind)
+    }
+
+    fn valid_sites_surface_for(
+        &self,
+        layer: &str,
+        player: u8,
+        kind: &str,
+    ) -> Result<Vec<i32>, Code> {
+        let layer = find_key(&LayerId::ALL, layer, |l| l.key()).ok_or("game.invalid_config")?;
+        self.valid_surface_sites(layer, player, kind)
     }
 
     fn load_session(text: &str) -> Result<GameHandle, Code> {
@@ -1055,6 +1365,17 @@ impl GameHandle {
     /// Like `valid_sites` for the Titan layer (empty before the player's colony exists).
     pub fn valid_sites_titan(&self, player: u8, kind: &str) -> Result<Vec<i32>, JsValue> {
         self.valid_sites_titan_for(player, kind).map_err(js)
+    }
+
+    /// Like `valid_sites` for an outer-system surface layer (`ceres`, `europa`, `pluto`).
+    pub fn valid_sites_surface(
+        &self,
+        layer: &str,
+        player: u8,
+        kind: &str,
+    ) -> Result<Vec<i32>, JsValue> {
+        self.valid_sites_surface_for(layer, player, kind)
+            .map_err(js)
     }
 
     /// Fills AI seats, resolves the turn and returns a `turn_resolved` message holding, per human
@@ -1346,7 +1667,10 @@ mod tests {
             code(r#"{"protocol_version":99}"#),
             Some("protocol.version_mismatch")
         );
-        assert_eq!(code(r#"{"protocol_version":3}"#), Some("save.bad_format"));
+        assert_eq!(
+            code(&format!(r#"{{"protocol_version":{PROTOCOL_VERSION}}}"#)),
+            Some("save.bad_format")
+        );
         let bad = handle().save().replace(
             &format!("ad2028-save {}", ad2028_core::data::rules::RULES_VERSION),
             "ad2028-save 1",
@@ -1536,6 +1860,11 @@ mod tests {
         assert_eq!(v["own"]["phase"], "phase3");
         assert_eq!(v["titan"]["layer"], "titan");
         assert!(v["own"]["stock"]["hydrocarbons"].as_i64().is_some());
+        assert!(v["own"]["stock"]["bio_data"].as_i64().is_some());
+        assert!(v["own"]["astrobiology"]["unlocked_techs"]
+            .as_array()
+            .is_some());
+        assert!(v["rivals"][0]["astrobiology_pillars_done"].is_object());
         let sites = g
             .valid_sites_titan_for(0, "methane_harvester")
             .expect("titan sites");
@@ -1559,5 +1888,93 @@ mod tests {
             .expect("list")
             .iter()
             .any(|k| k == "ocean_drill"));
+    }
+
+    #[test]
+    fn ceres_scenario_and_rules_work_through_the_json_api() {
+        let mut g = GameHandle::create(
+            r#"{"seed":"2028","players":2,"victory_mode":"ceres_scenario","kit":"ceres_start"}"#,
+        )
+        .expect("ceres scenario");
+        let v = json_of(&g.view_json(0).expect("view"));
+        assert_eq!(v["victory_mode"], "ceres_scenario");
+        assert_eq!(v["outer_surfaces"]["ceres"]["layer"], "ceres");
+        assert!(v["own"]["outer_surfaces"]["ceres"]["life_stock"]["oxygen"]
+            .as_i64()
+            .is_some());
+        assert!(v["rivals"][0]["outer_goals_done"]["ceres"].is_object());
+        let sites = g
+            .valid_sites_surface_for("ceres", 0, "brine_extractor")
+            .expect("ceres sites");
+        assert!(!sites.is_empty());
+        let build = json!([{
+            "type": "build_surface",
+            "layer": "ceres",
+            "kind": "brine_extractor",
+            "q": sites[0],
+            "r": sites[1]
+        }]);
+        g.submit_orders(0, &build.to_string()).expect("submit");
+        let msg = json_of(&g.resolve_turn().expect("resolve"));
+        let mine = msg["events"]["0"].as_array().expect("events");
+        assert!(mine
+            .iter()
+            .any(|e| e["type"] == "surface_construction_started" && e["layer"] == "ceres"));
+        let r = json_of(&rules_json().to_string());
+        assert_eq!(r["ceres_cost_permille"], rules::CERES_COST_PERMILLE);
+        assert!(r["ceres_buildable"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|k| k == "belt_drydock"));
+        assert!(r["ceres_goals"]
+            .as_array()
+            .expect("goals")
+            .iter()
+            .any(|g| g == "ceres_prebiotic_survey"));
+    }
+
+    #[test]
+    fn europa_scenario_and_rules_work_through_the_json_api() {
+        let mut g = GameHandle::create(
+            r#"{"seed":"2028","players":2,"victory_mode":"europa_scenario","kit":"europa_start"}"#,
+        )
+        .expect("europa scenario");
+        let v = json_of(&g.view_json(0).expect("view"));
+        assert_eq!(v["victory_mode"], "europa_scenario");
+        assert_eq!(v["outer_surfaces"]["europa"]["layer"], "europa");
+        assert!(v["own"]["outer_surfaces"]["europa"]["life_stock"]["oxygen"]
+            .as_i64()
+            .is_some());
+        assert!(v["rivals"][0]["outer_goals_done"]["europa"].is_object());
+        let sites = g
+            .valid_sites_surface_for("europa", 0, "tidal_harness")
+            .expect("europa sites");
+        assert!(!sites.is_empty());
+        let build = json!([{
+            "type": "build_surface",
+            "layer": "europa",
+            "kind": "tidal_harness",
+            "q": sites[0],
+            "r": sites[1]
+        }]);
+        g.submit_orders(0, &build.to_string()).expect("submit");
+        let msg = json_of(&g.resolve_turn().expect("resolve"));
+        let mine = msg["events"]["0"].as_array().expect("events");
+        assert!(mine
+            .iter()
+            .any(|e| e["type"] == "surface_construction_started" && e["layer"] == "europa"));
+        let r = json_of(&rules_json().to_string());
+        assert_eq!(r["europa_cost_permille"], rules::EUROPA_COST_PERMILLE);
+        assert!(r["europa_buildable"]
+            .as_array()
+            .expect("list")
+            .iter()
+            .any(|k| k == "cryobot_dock"));
+        assert!(r["europa_goals"]
+            .as_array()
+            .expect("goals")
+            .iter()
+            .any(|g| g == "europa_ocean_life_search"));
     }
 }

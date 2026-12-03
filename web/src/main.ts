@@ -292,6 +292,8 @@ async function main(): Promise<void> {
           'grand_campaign',
           'full_campaign',
           'mars_scenario',
+          'ceres_scenario',
+          'europa_scenario',
           'titan_scenario',
           'phase1_only',
         ] as const
@@ -335,6 +337,8 @@ async function main(): Promise<void> {
       victory_mode: mode,
       ...(mode === 'mars_scenario' ? { kit: 'mars_start' } : {}),
       ...(mode === 'titan_scenario' ? { kit: 'titan_start' } : {}),
+      ...(mode === 'ceres_scenario' ? { kit: 'ceres_start' } : {}),
+      ...(mode === 'europa_scenario' ? { kit: 'europa_start' } : {}),
     };
     if (chosen !== 'auto') {
       config.superpowers = [

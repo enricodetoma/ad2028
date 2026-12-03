@@ -13,8 +13,8 @@ if [ "$HAVE" != "$WANTED" ]; then
   exit 1
 fi
 
-cargo build -p ad2028-wasm --target wasm32-unknown-unknown --release
+cargo build -p ad2028-wasm --target wasm32-unknown-unknown --profile wasm-release
 rm -rf web/src/wasm
 wasm-bindgen --target web --out-dir web/src/wasm \
-  target/wasm32-unknown-unknown/release/ad2028_wasm.wasm
+  target/wasm32-unknown-unknown/wasm-release/ad2028_wasm.wasm
 echo "ok: web/src/wasm generated ($(wc -c < web/src/wasm/ad2028_wasm_bg.wasm) bytes of wasm)"

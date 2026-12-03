@@ -4,6 +4,7 @@ use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::diplomacy::TreatyKind;
 use crate::hex::HexCoord;
 use crate::ids::PlayerId;
+use crate::layer::LayerId;
 use crate::state::StructureKind;
 
 /// Orders resolve phase by phase, in this fixed order.
@@ -96,6 +97,34 @@ pub enum Order {
     },
     /// Send an emergency Titan life-support supply pod (prefers MarsLaunchpad, falls back to Moon).
     SendTitanSupply,
+    /// Build on a unified outer-system surface (`Ceres`, `Europa`, `Pluto`).
+    BuildSurface {
+        /// Target outer surface layer.
+        layer: LayerId,
+        /// What to build.
+        kind: StructureKind,
+        /// Target hex on that surface.
+        coord: HexCoord,
+    },
+    /// Demolish an own structure on a unified outer-system surface (`Ceres`, `Europa`, `Pluto`).
+    DemolishSurface {
+        /// Target outer surface layer.
+        layer: LayerId,
+        /// Target hex on that surface.
+        coord: HexCoord,
+    },
+    /// Launch an expedition ship to a unified outer-system surface (`Ceres`, `Europa`, `Pluto`).
+    LaunchExpedition {
+        /// Target outer surface layer.
+        target: LayerId,
+    },
+    /// Send an emergency life-support supply pod to a unified outer-system surface.
+    SendSupply {
+        /// Target outer surface layer.
+        target: LayerId,
+    },
+    /// Launch the Interstellar Precursor / Ark from Pluto's `InterstellarDrydock`.
+    LaunchInterstellarExpedition,
     /// Give Credits to a teammate.
     GiftCredits {
         /// Receiving teammate.
@@ -112,15 +141,20 @@ impl Order {
             Order::Build { .. }
             | Order::BuildMars { .. }
             | Order::BuildTitan { .. }
+            | Order::BuildSurface { .. }
             | Order::Demolish { .. }
             | Order::DemolishMars { .. }
-            | Order::DemolishTitan { .. } => OrderPhase::Construction,
+            | Order::DemolishTitan { .. }
+            | Order::DemolishSurface { .. } => OrderPhase::Construction,
             Order::RequestCargo
             | Order::Launch { .. }
             | Order::LaunchColonyShip
             | Order::LaunchTitanExpedition
+            | Order::LaunchExpedition { .. }
+            | Order::LaunchInterstellarExpedition
             | Order::SendMarsSupply
-            | Order::SendTitanSupply => OrderPhase::Logistics,
+            | Order::SendTitanSupply
+            | Order::SendSupply { .. } => OrderPhase::Logistics,
             Order::ProposeTreaty { .. }
             | Order::AcceptTreaty { .. }
             | Order::DeclareWar { .. }
@@ -189,6 +223,8 @@ pub enum RejectReason {
     NotReady = 21,
     /// Titan orbital launch halted by an active cryogenic squall (`TitanWeather::CryoSquall`).
     SquallBlocked = 22,
+    /// Europa orbital launch halted by a severe Jovian magnetospheric `RadiationStorm`.
+    RadiationBlocked = 23,
 }
 
 impl RejectReason {
@@ -218,6 +254,7 @@ impl RejectReason {
             RejectReason::NoProposal => "no_proposal",
             RejectReason::NotReady => "not_ready",
             RejectReason::SquallBlocked => "squall_blocked",
+            RejectReason::RadiationBlocked => "radiation_blocked",
         }
     }
 

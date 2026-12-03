@@ -22,6 +22,22 @@ export const TITAN_PROGRESSION: readonly (readonly number[])[] = [
   [65.41, 110.0, 164.81, 220.0], // C2 A2 E3 A3
 ];
 
+/** Cool crystalline suspended progression in Hz for Ceres in the Main Belt. */
+export const CERES_PROGRESSION: readonly (readonly number[])[] = [
+  [98.0, 146.83, 220.0, 329.63], // G2 D3 A3 E4
+  [87.31, 130.81, 196.0, 293.66], // F2 C3 G3 D4
+  [110.0, 164.81, 246.94, 329.63], // A2 E3 B3 E4
+  [98.0, 146.83, 196.0, 293.66], // G2 D3 G3 D4
+];
+
+/** Ethereal icy tidal progression in Hz for Europa under Jupiter's magnetosphere. */
+export const EUROPA_PROGRESSION: readonly (readonly number[])[] = [
+  [82.41, 123.47, 196.0, 293.66], // E2 B2 G3 D4
+  [73.42, 110.0, 164.81, 246.94], // D2 A2 E3 B3
+  [98.0, 146.83, 220.0, 293.66], // G2 D3 A3 D4
+  [82.41, 123.47, 164.81, 246.94], // E2 B2 E3 B3
+];
+
 /** Seconds per chord. */
 export const CHORD_SECONDS = 8;
 
@@ -30,9 +46,16 @@ export function musicGain(s: Pick<Settings, 'music' | 'volume'>): number {
   return s.music ? (s.volume / 100) * 0.09 : 0;
 }
 
-/** The chord to play at a given step (the progression loops, with a Titan variant). */
+/** The chord to play at a given step (the progression loops across lunar/Mars, Titan, Ceres, and Europa). */
 export function chordAt(step: number, layer: SurfaceLayerKey = 'moon'): readonly number[] {
-  const prog = layer === 'titan' ? TITAN_PROGRESSION : PROGRESSION;
+  const prog =
+    layer === 'titan'
+      ? TITAN_PROGRESSION
+      : layer === 'ceres'
+        ? CERES_PROGRESSION
+        : layer === 'europa'
+          ? EUROPA_PROGRESSION
+          : PROGRESSION;
   return prog[((step % prog.length) + prog.length) % prog.length] ?? [];
 }
 
@@ -46,10 +69,13 @@ export class Music {
 
   constructor(private settings: Settings) {}
 
-  /** Switches between the shared progression and Titan's deeper ambient filter. */
+  /** Switches between the shared progression and Titan/Ceres/Europa ambient filters. */
   setLayer(layer: SurfaceLayerKey): void {
     this.layer = layer;
-    if (this.filter) this.filter.frequency.value = layer === 'titan' ? 720 : 900;
+    if (this.filter) {
+      this.filter.frequency.value =
+        layer === 'titan' ? 720 : layer === 'ceres' ? 820 : layer === 'europa' ? 780 : 900;
+    }
   }
 
   /** Applies new settings: starts, stops or re-levels the music. Call from a user gesture to start. */

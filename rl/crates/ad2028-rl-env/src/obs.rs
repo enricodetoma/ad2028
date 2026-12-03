@@ -13,7 +13,7 @@ pub const MAP_CHANNELS: usize = 32;
 /// Number of scalar features in the flat observation vector.
 pub const SCALAR_DIM: usize = 96;
 
-/// Phase 1 resources occupy fixed slots `11..19` and `19..27` even after `Hydrocarbons` (`COUNT = 9`).
+/// Phase 1 resources occupy fixed slots `11..19` and `19..27` even after `Hydrocarbons` and `BioData` (`COUNT = 10`).
 const PHASE1_RESOURCES: [ResourceKind; 8] = [
     ResourceKind::Oxygen,
     ResourceKind::Water,
@@ -86,14 +86,14 @@ pub fn write_map_obs(view: &PlayerView, plan: &TurnPlan, coords: &[HexCoord], ou
                 Terrain::CraterFloor => 6,
                 Terrain::CraterRim => 7,
                 Terrain::Peak => 8,
-                Terrain::HydrocarbonSea => 6,
+                Terrain::HydrocarbonSea | Terrain::ChaosIce => 6,
             };
             out[t_ch * plane + cell] = 1.0;
             // 9..12: light one-hot
             let l_ch = match tile.light {
-                Light::Variable => 9,
+                Light::Variable | Light::DimSolar => 9,
                 Light::EternalLight => 10,
-                Light::PermanentShadow | Light::DenseHaze => 11,
+                Light::PermanentShadow | Light::DenseHaze | Light::JovianDim => 11,
             };
             out[l_ch * plane + cell] = 1.0;
             // 12..15: lunar deposit one-hot
@@ -105,7 +105,11 @@ pub fn write_map_obs(view: &PlayerView, plan: &TurnPlan, coords: &[HexCoord], ou
                     DepositKind::Geothermal
                     | DepositKind::HydrocarbonLake
                     | DepositKind::TholinDunes
-                    | DepositKind::CryoVent => None,
+                    | DepositKind::CryoVent
+                    | DepositKind::BrineFacula
+                    | DepositKind::OrganicClay
+                    | DepositKind::LineaeCrack
+                    | DepositKind::PlumeVent => None,
                 };
                 if let Some(ch) = d_ch {
                     out[ch * plane + cell] = 1.0;

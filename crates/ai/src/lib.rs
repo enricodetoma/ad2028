@@ -34,8 +34,9 @@ use ad2028_core::data::rules;
 use ad2028_core::data::titan_climate as titan_tables;
 use ad2028_core::goals::PlayerPhase;
 use ad2028_core::{
-    DustLevel, HexCoord, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock,
-    StructureKind as K, TitanGoalId, TitanWeather,
+    CeresGoalId, CeresHazard, DustLevel, EuropaCycle, EuropaGoalId, HexCoord, InterstellarTech,
+    LayerId, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock, StructureKind as K,
+    TitanGoalId, TitanWeather, VictoryMode,
 };
 
 /// Tunables of the AI. They change decision quality only, never rules, costs or vision.
@@ -168,6 +169,8 @@ const MAX_OUTPOSTS: usize = 10;
 const MAX_MARS_OUTPOSTS: usize = 6;
 /// Upper bound on Titan outposts.
 const MAX_TITAN_OUTPOSTS: usize = 8;
+/// Upper bound on Ceres outposts.
+const MAX_CERES_OUTPOSTS: usize = 8;
 
 /// Minimum projected net per turn the AI wants on each life-support resource.
 const LIFE_MARGIN: i64 = 2;
@@ -229,6 +232,37 @@ impl<'a> Plan<'a> {
         buildings::cost(kind)
             .scaled_permille(self.view.own.superpower.build_cost_permille())
             .scaled_permille(self.view.own.titan_cost_permille)
+    }
+
+    /// Ceres construction cost for this player (includes Ceres surcharge & `BeltBeacon`).
+    fn ceres_cost_of(&self, kind: K) -> Stock {
+        let ceres_pm = self
+            .view
+            .own
+            .outer_own
+            .get(&LayerId::Ceres)
+            .map_or(rules::CERES_COST_PERMILLE, |o| o.cost_permille);
+        buildings::cost(kind)
+            .scaled_permille(self.view.own.superpower.build_cost_permille())
+            .scaled_permille(ceres_pm)
+    }
+
+    /// Europa construction cost for this player (includes Europa surcharge, `JovianRelay`, and `IceVaultHabitat` perk).
+    fn europa_cost_of(&self, kind: K) -> Stock {
+        let europa_pm = self
+            .view
+            .own
+            .outer_own
+            .get(&LayerId::Europa)
+            .map_or(rules::EUROPA_COST_PERMILLE, |o| o.cost_permille);
+        let scaled = buildings::cost(kind)
+            .scaled_permille(self.view.own.superpower.build_cost_permille())
+            .scaled_permille(europa_pm);
+        if kind == K::IceVaultHabitat {
+            scaled.scaled_permille(self.view.own.superpower.europa_ice_vault_permille())
+        } else {
+            scaled
+        }
     }
 
     fn count(&self, kind: K) -> usize {
@@ -426,6 +460,8 @@ pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
     diplomacy(&mut plan, params);
     emergency_cargo(&mut plan, params);
     titan(&mut plan, params);
+    europa(&mut plan, params);
+    ceres(&mut plan, params);
     mars(&mut plan, params);
     launches(&mut plan, params);
     builds(&mut plan, params);
@@ -493,10 +529,15 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
     let players = plan.view.rivals.len() + 1;
     let horizon = plan.view.turn.saturating_add(params.shade_lookahead);
     let quota = ad2028_core::climate::quota(horizon, players);
-    let wanted = usize::try_from(
-        (quota + orbit::SHADE_PER_SATELLITE - 1) / orbit::SHADE_PER_SATELLITE + params.shade_margin,
-    )
-    .unwrap_or(0);
+    let wanted = if plan.view.victory_mode == VictoryMode::EuropaScenario {
+        0
+    } else {
+        usize::try_from(
+            (quota + orbit::SHADE_PER_SATELLITE - 1) / orbit::SHADE_PER_SATELLITE
+                + params.shade_margin,
+        )
+        .unwrap_or(0)
+    };
     let infrastructure_ready = plan.operational(K::MassDriver) > 0
         || plan.view.anomaly * 4 >= climate_tables::THRESHOLDS[0] * 3;
     let launch_extra = |plan: &Plan<'_>, mass_driver: bool| {
@@ -508,7 +549,11 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
         base.scaled_permille(plan.view.own.superpower.launch_cost_permille())
     };
     let energy_reserve = Stock::ZERO.with(R::Energy, 25);
-    let in_mars_race = plan.view.mars.is_some();
+    let in_mars_race = plan.view.mars.is_some()
+        && !matches!(
+            plan.view.victory_mode,
+            VictoryMode::CeresScenario | VictoryMode::EuropaScenario
+        );
 
     while capacity > 0 {
         let use_md = md > 0 && capacity > lp;
@@ -562,11 +607,214 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
             SatelliteKind::OrbitalMirror => mirrors += 1,
             SatelliteKind::RelayPower
             | SatelliteKind::RadarOrbiter
-            | SatelliteKind::SaturnDepot => {}
+            | SatelliteKind::SaturnDepot
+            | SatelliteKind::DawnSurveyor
+            | SatelliteKind::BeltBeacon
+            | SatelliteKind::ClipperProbe
+            | SatelliteKind::JovianRelay => {}
         }
     }
 
     launch_titan_orbit(plan, params, &energy_reserve);
+    launch_ceres_orbit(plan, params, &energy_reserve);
+    launch_jovian_flyby(plan, params, &energy_reserve);
+}
+
+fn launch_ceres_orbit(plan: &mut Plan<'_>, params: &AiParams, energy_reserve: &Stock) {
+    let Some(ceres) = plan.view.outer_surfaces.get(&LayerId::Ceres) else {
+        return;
+    };
+    let me = plan.view.viewer;
+    let drydocks = ceres
+        .structures
+        .iter()
+        .filter(|s| s.owner == me && s.kind == K::BeltDrydock && s.operational())
+        .count();
+    let mut cap = drydocks * orbit::BELT_DRYDOCK_CAPACITY as usize;
+    if cap == 0 {
+        return;
+    }
+    let mine = |kind: SatelliteKind| {
+        plan.view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.owner == me && s.kind == kind && s.node == OrbitalNode::CeresOrbit)
+            .count()
+            + plan
+                .orders
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o,
+                        Order::Launch {
+                            kind: k,
+                            to: OrbitalNode::CeresOrbit
+                        } if *k == kind
+                    )
+                })
+                .count()
+    };
+    let mut dawns = mine(SatelliteKind::DawnSurveyor);
+    let mut beacons = mine(SatelliteKind::BeltBeacon);
+    let beacon_target = if params.max_builds >= 3 {
+        2
+    } else if params.max_builds >= 2 {
+        1
+    } else {
+        0
+    };
+    let extra = orbit::BELT_DRYDOCK_LAUNCH_COST
+        .scaled_permille(plan.view.own.superpower.launch_cost_permille());
+    let cost_guard = Stock::ZERO.with(R::Minerals, 110).with(R::Credits, 100);
+    while cap > 0 {
+        let kind = if dawns < 1 {
+            SatelliteKind::DawnSurveyor
+        } else if beacons < beacon_target {
+            SatelliteKind::BeltBeacon
+        } else {
+            break;
+        };
+        let taken = plan
+            .view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.node == OrbitalNode::CeresOrbit)
+            .count()
+            + plan
+                .orders
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o,
+                        Order::Launch {
+                            to: OrbitalNode::CeresOrbit,
+                            ..
+                        }
+                    )
+                })
+                .count();
+        if u32::try_from(taken).unwrap_or(u32::MAX) >= OrbitalNode::CeresOrbit.slots() {
+            break;
+        }
+        let cost = kind.cost().saturating_add(&extra);
+        let need = if dawns == 0 {
+            cost.saturating_add(energy_reserve)
+        } else {
+            cost.saturating_add(energy_reserve)
+                .saturating_add(&cost_guard)
+        };
+        if !plan.affordable(&need) {
+            break;
+        }
+        plan.spend(&cost);
+        plan.orders.push(Order::Launch {
+            kind,
+            to: OrbitalNode::CeresOrbit,
+        });
+        cap -= 1;
+        match kind {
+            SatelliteKind::DawnSurveyor => dawns += 1,
+            SatelliteKind::BeltBeacon => beacons += 1,
+            _ => {}
+        }
+    }
+}
+
+fn launch_jovian_flyby(plan: &mut Plan<'_>, params: &AiParams, energy_reserve: &Stock) {
+    let Some(europa) = plan.view.outer_surfaces.get(&LayerId::Europa) else {
+        return;
+    };
+    let shielded = plan
+        .view
+        .own
+        .astrobiology
+        .has_tech(InterstellarTech::RadiotrophicShielding);
+    if europa.hazard_level == EuropaCycle::RadiationStorm.code() && !shielded {
+        return;
+    }
+    let me = plan.view.viewer;
+    let pads = europa
+        .structures
+        .iter()
+        .filter(|s| s.owner == me && s.kind == K::JovianLaunchpad && s.operational())
+        .count();
+    let mut cap = pads * orbit::JOVIAN_LAUNCHPAD_CAPACITY as usize;
+    if cap == 0 {
+        return;
+    }
+    let mine = |kind: SatelliteKind| {
+        plan.view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.owner == me && s.kind == kind && s.node == OrbitalNode::JovianFlyby)
+            .count()
+            + plan
+                .orders
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o,
+                        Order::Launch {
+                            kind: k,
+                            to: OrbitalNode::JovianFlyby
+                        } if *k == kind
+                    )
+                })
+                .count()
+    };
+    let mut clippers = mine(SatelliteKind::ClipperProbe);
+    let mut relays = mine(SatelliteKind::JovianRelay);
+    let clipper_target = if params.max_builds >= 2 { 2 } else { 1 };
+    let relay_target = 1usize;
+    let extra = orbit::JOVIAN_LAUNCHPAD_LAUNCH_COST
+        .scaled_permille(plan.view.own.superpower.launch_cost_permille());
+
+    while cap > 0 {
+        let kind = if clippers < clipper_target {
+            SatelliteKind::ClipperProbe
+        } else if relays < relay_target {
+            SatelliteKind::JovianRelay
+        } else {
+            break;
+        };
+        let taken = plan
+            .view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.node == OrbitalNode::JovianFlyby)
+            .count()
+            + plan
+                .orders
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o,
+                        Order::Launch {
+                            to: OrbitalNode::JovianFlyby,
+                            ..
+                        }
+                    )
+                })
+                .count();
+        if u32::try_from(taken).unwrap_or(u32::MAX) >= OrbitalNode::JovianFlyby.slots() {
+            break;
+        }
+        let cost = kind.cost().saturating_add(&extra);
+        if !plan.affordable(&cost.saturating_add(energy_reserve)) {
+            break;
+        }
+        plan.spend(&cost);
+        plan.orders.push(Order::Launch {
+            kind,
+            to: OrbitalNode::JovianFlyby,
+        });
+        cap -= 1;
+        match kind {
+            SatelliteKind::ClipperProbe => clippers += 1,
+            SatelliteKind::JovianRelay => relays += 1,
+            _ => {}
+        }
+    }
 }
 
 fn launch_titan_orbit(plan: &mut Plan<'_>, params: &AiParams, energy_reserve: &Stock) {
@@ -672,7 +920,10 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
             .iter()
             .any(|s| s.owner == me && s.kind == K::MarsLaunchpad && s.operational())
     });
-    if view.own.phase == PlayerPhase::Phase2Complete
+    if matches!(
+        view.victory_mode,
+        VictoryMode::GrandCampaign | VictoryMode::TitanScenario | VictoryMode::SolarOdyssey
+    ) && view.own.phase == PlayerPhase::Phase2Complete
         && view.own.titan_arrival.is_none()
         && plan.operational(K::Shipyard) > 0
         && has_mars_pad
@@ -995,10 +1246,790 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
     }
 }
 
+/// Upper bound on Europa outposts.
+const MAX_EUROPA_OUTPOSTS: usize = 3;
+
+/// Europa strategy: stage from Ceres `BeltDrydock` in `SolarOdyssey`, shield life support against
+/// `RadiationStorm`, tap `LineaeCrack` & `PlumeVent` deposits, and unlock Astrobiology Pillar 2.
+fn europa(plan: &mut Plan<'_>, params: &AiParams) {
+    let view = plan.view;
+    let me = view.viewer;
+    let europa_own = view.own.outer_own.get(&LayerId::Europa);
+
+    // 1. Launch expedition to Europa in Solar Odyssey once Phase 2 and Ceres stepping stone are ready.
+    let has_mars_pad = view.mars.as_ref().is_some_and(|m| {
+        m.structures
+            .iter()
+            .any(|s| s.owner == me && s.kind == K::MarsLaunchpad && s.operational())
+    });
+    let has_ceres_dock = view.outer_surfaces.get(&LayerId::Ceres).is_some_and(|s| {
+        s.structures
+            .iter()
+            .any(|st| st.owner == me && st.kind == K::BeltDrydock && st.operational())
+    });
+    let phase_ok = matches!(
+        view.own.phase,
+        PlayerPhase::Phase2Complete | PlayerPhase::Phase3 | PlayerPhase::Phase3Complete
+    );
+    if view.victory_mode == VictoryMode::SolarOdyssey
+        && phase_ok
+        && europa_own.map_or(true, |o| o.arrival.is_none())
+        && has_ceres_dock
+    {
+        let ship_cost = europa_own.map_or(rules::EUROPA_SHIP_COST, |o| o.ship_cost);
+        if plan.affordable(&ship_cost) {
+            plan.spend(&ship_cost);
+            plan.orders.push(Order::LaunchExpedition {
+                target: LayerId::Europa,
+            });
+            return;
+        }
+    }
+
+    let Some(europa) = view.outer_surfaces.get(&LayerId::Europa) else {
+        return;
+    };
+    let Some(europa_own) = europa_own else {
+        return;
+    };
+    let Some(colony) = europa
+        .colonies
+        .iter()
+        .find(|(p, _)| *p == me)
+        .map(|(_, c)| *c)
+    else {
+        return;
+    };
+
+    // 2. Emergency Europa supply pod if local life support runs low before foothold completes.
+    let lunar_launchers = plan.operational(K::MassDriver) + plan.operational(K::Launchpad);
+    let can_supply = has_ceres_dock || has_mars_pad || lunar_launchers > 0;
+    if params.emergency_cargo
+        && europa_own.supply_due.is_empty()
+        && can_supply
+        && europa_own
+            .goal_done
+            .get(EuropaGoalId::ShieldedSubIceColony as usize)
+            .map_or(true, Option::is_none)
+    {
+        let horizon = i64::from(europa_own.supply_delay.saturating_add(4));
+        let europa_low = rules::LIFE_SUPPORT.iter().any(|k| {
+            let net = europa_own.last_net.get(*k);
+            net < 0 && europa_own.life_stock.get(*k) + net * horizon < 0
+        });
+        let supply_cost = europa_own.supply_cost;
+        if europa_low
+            && plan.affordable(&supply_cost.saturating_add(&Stock::ZERO.with(R::Credits, 60)))
+        {
+            plan.spend(&supply_cost);
+            plan.orders.push(Order::SendSupply {
+                target: LayerId::Europa,
+            });
+        }
+    }
+
+    let mut taken: BTreeSet<HexCoord> = europa
+        .structures
+        .iter()
+        .map(|s| s.coord)
+        .chain(europa.colonies.iter().map(|(_, c)| *c))
+        .collect();
+    let mut own: Vec<(K, HexCoord, bool)> = europa
+        .structures
+        .iter()
+        .filter(|s| s.owner == me)
+        .map(|s| (s.kind, s.coord, s.operational()))
+        .collect();
+
+    let europa_count = |own: &[(K, HexCoord, bool)], k: K| -> usize {
+        own.iter().filter(|(kind, _, _)| *kind == k).count()
+    };
+
+    let has_relay = view.satellites.iter().any(|(_, s)| {
+        s.owner == me
+            && s.kind == SatelliteKind::JovianRelay
+            && s.node == OrbitalNode::JovianFlyby
+            && s.arrival_turn <= view.turn
+    });
+    let has_radiotrophic = view
+        .own
+        .astrobiology
+        .has_tech(InterstellarTech::RadiotrophicShielding);
+    let upkeep_pm = if params.max_builds >= 2 {
+        EuropaCycle::RadiationStorm.upkeep_permille(has_relay, has_radiotrophic)
+    } else {
+        EuropaCycle::QuietTide.upkeep_permille(has_relay, has_radiotrophic)
+    };
+    let has_bio_regen = view
+        .own
+        .astrobiology
+        .has_tech(InterstellarTech::BioRegenEcology);
+    let scale_bio = |raw: Stock| -> Stock {
+        if has_bio_regen {
+            raw.with(
+                R::Food,
+                raw.get(R::Food) * rules::BIO_REGEN_UPKEEP_PERMILLE / 1000,
+            )
+            .with(
+                R::Water,
+                raw.get(R::Water) * rules::BIO_REGEN_UPKEEP_PERMILLE / 1000,
+            )
+        } else {
+            raw
+        }
+    };
+    let reserved_he3 = view.mars.as_ref().map_or(0, |m| {
+        m.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::Reactor && s.operational())
+            .count() as i64
+            * rules::REACTOR_HE3_UPKEEP
+    }) + view.titan.as_ref().map_or(0, |t| {
+        t.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::Reactor && s.operational())
+            .count() as i64
+            * rules::REACTOR_HE3_UPKEEP
+    }) + view.outer_surfaces.get(&LayerId::Ceres).map_or(0, |c| {
+        c.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::Reactor && s.operational())
+            .count() as i64
+            * rules::REACTOR_HE3_UPKEEP
+    });
+
+    let projected_europa_net = |own: &[(K, HexCoord, bool)]| -> Stock {
+        let up_col = scale_bio(rules::EUROPA_COLONY_UPKEEP);
+        let up_col = up_col.with(R::Energy, up_col.get(R::Energy) * upkeep_pm / 1000);
+        let mut net = rules::EUROPA_COLONY_OUTPUT.saturating_add(&up_col.scaled_permille(-1000));
+        let mut he3_left = view.own.stock.get(R::Helium3).saturating_sub(reserved_he3);
+        for (kind, _, _) in own {
+            if *kind == K::Reactor {
+                if he3_left < rules::REACTOR_HE3_UPKEEP {
+                    continue;
+                }
+                he3_left -= rules::REACTOR_HE3_UPKEEP;
+            }
+            let mut out = buildings::output(*kind);
+            if *kind == K::RadiolysisCollector {
+                out = out.scaled_permille(view.own.superpower.europa_radiolysis_permille());
+            }
+            net = net.saturating_add(&out);
+            let up_raw = scale_bio(buildings::upkeep(*kind));
+            let up = if *kind == K::IceVaultHabitat {
+                up_raw
+            } else {
+                up_raw.with(R::Energy, up_raw.get(R::Energy) * upkeep_pm / 1000)
+            };
+            net = net.saturating_add(&up.scaled_permille(-1000));
+        }
+        net
+    };
+
+    let candidates =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Vec<HexCoord> {
+            let mut seen = BTreeSet::new();
+            for anchor in std::iter::once(colony).chain(own.iter().map(|(_, c, _)| *c)) {
+                for h in anchor.spiral(rules::BUILD_MAX_RANGE) {
+                    if taken.contains(&h) {
+                        continue;
+                    }
+                    if europa
+                        .tile_at(h)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                    {
+                        seen.insert(h);
+                    }
+                }
+            }
+            seen.into_iter().collect()
+        };
+
+    let best_europa_site =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Option<HexCoord> {
+            candidates(own, taken, kind).into_iter().min_by_key(|c| {
+                let tile = europa.tile_at(*c);
+                let rich = tile.is_some_and(|t| t.deposit.is_some());
+                let waste = match kind {
+                    K::IceMiner | K::RegolithMine | K::TidalHarness | K::CryobotDock => 0,
+                    _ => i32::from(rich),
+                };
+                (waste, c.distance(colony), *c)
+            })
+        };
+
+    let mut placed = 0usize;
+    let max_europa_builds = params.max_builds;
+    let try_place_europa = |plan: &mut Plan<'_>,
+                            own: &mut Vec<(K, HexCoord, bool)>,
+                            taken: &mut BTreeSet<HexCoord>,
+                            placed: &mut usize,
+                            kind: K|
+     -> Placed {
+        let cost = plan.europa_cost_of(kind);
+        if !plan.affordable(&cost) {
+            return Placed::Wait;
+        }
+        if let Some(site) = best_europa_site(own, taken, kind) {
+            plan.spend(&cost);
+            taken.insert(site);
+            own.push((kind, site, false));
+            plan.orders.push(Order::BuildSurface {
+                layer: LayerId::Europa,
+                kind,
+                coord: site,
+            });
+            *placed += 1;
+            return Placed::Yes;
+        }
+        let out_cost = plan.europa_cost_of(K::Outpost);
+        let reserve = out_cost.saturating_add(&Stock::ZERO.with(R::Credits, EXPLORE_RESERVE));
+        let outpost_cnt = own.iter().filter(|(k, _, _)| *k == K::Outpost).count();
+        let outpost_pending = own.iter().any(|(k, _, op)| *k == K::Outpost && !*op);
+        if plan.affordable(&reserve) && outpost_cnt < MAX_EUROPA_OUTPOSTS && !outpost_pending {
+            let all = europa.coords();
+            let mut targets: Vec<HexCoord> = all
+                .iter()
+                .copied()
+                .filter(|c| !taken.contains(c))
+                .filter(|c| {
+                    europa
+                        .tile_at(*c)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                })
+                .collect();
+            if targets.is_empty() {
+                targets = all
+                    .iter()
+                    .copied()
+                    .filter(|c| europa.tile_at(*c).is_none())
+                    .collect();
+            }
+            let own_dist = |t: &HexCoord| {
+                std::iter::once(colony)
+                    .chain(own.iter().map(|(_, c, _)| *c))
+                    .map(|c| c.distance(*t))
+                    .min()
+                    .unwrap_or(u32::MAX)
+            };
+            if let Some(target) = targets.into_iter().min_by_key(|t| (own_dist(t), *t)) {
+                let now = own_dist(&target);
+                if let Some(step) = candidates(own, taken, K::Outpost)
+                    .into_iter()
+                    .filter(|c| c.distance(target) < now)
+                    .min_by_key(|c| (c.distance(target), *c))
+                {
+                    plan.spend(&out_cost);
+                    taken.insert(step);
+                    own.push((K::Outpost, step, false));
+                    plan.orders.push(Order::BuildSurface {
+                        layer: LayerId::Europa,
+                        kind: K::Outpost,
+                        coord: step,
+                    });
+                    *placed += 1;
+                }
+            }
+        }
+        Placed::Blocked
+    };
+
+    let europa_producer_for =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, r: R| -> K {
+            match r {
+                R::Energy => {
+                    if !candidates(own, taken, K::TidalHarness).is_empty() {
+                        K::TidalHarness
+                    } else {
+                        K::RtgArray
+                    }
+                }
+                R::Water => {
+                    if !candidates(own, taken, K::IceMiner).is_empty() {
+                        K::IceMiner
+                    } else {
+                        K::CryobotDock
+                    }
+                }
+                R::Oxygen => K::RadiolysisCollector,
+                _ => K::Greenhouse,
+            }
+        };
+
+    // 3. Fix projected Europa life-support deficits first.
+    let mut guard = 0;
+    while placed < max_europa_builds && guard < 6 {
+        guard += 1;
+        let net = projected_europa_net(&own);
+        let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| net.get(*k) < LIFE_MARGIN)
+        else {
+            break;
+        };
+        let kind = europa_producer_for(&own, &taken, worst);
+        if own.iter().filter(|(_, _, op)| !*op).count() >= 4 {
+            break;
+        }
+        match try_place_europa(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Yes => {}
+            Placed::Wait => return,
+            Placed::Blocked => {
+                if kind == K::TidalHarness
+                    && try_place_europa(plan, &mut own, &mut taken, &mut placed, K::RtgArray)
+                        == Placed::Yes
+                {
+                    continue;
+                }
+                if kind == K::IceMiner
+                    && try_place_europa(plan, &mut own, &mut taken, &mut placed, K::CryobotDock)
+                        == Placed::Yes
+                {
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    // 4. Europa goal-driven build order: TidalHarness + Radiolysis + IceVault + Cryobot/AstroBioLab + Pad.
+    let mut europa_order: Vec<(K, usize)> = vec![
+        (K::TidalHarness, 1),
+        (K::RadiolysisCollector, 1),
+        (K::IceMiner, 1),
+        (K::Greenhouse, 1),
+        (K::IceVaultHabitat, 1),
+        (K::RtgArray, 1),
+        (K::JovianLaunchpad, 1),
+        (K::CryobotDock, 1),
+        (K::AstroBioLab, 1),
+        (K::RegolithMine, 1),
+    ];
+    if params.max_builds >= 2 {
+        europa_order.push((K::RtgArray, 2));
+        europa_order.push((K::CryobotDock, 2));
+        europa_order.push((K::AstroBioLab, 2));
+        europa_order.push((K::JovianLaunchpad, 2));
+    }
+    if params.max_builds >= 3 {
+        europa_order.push((K::AstroBioLab, 3));
+    }
+
+    for (kind, target) in europa_order {
+        if placed >= max_europa_builds {
+            return;
+        }
+        if europa_count(&own, kind) >= target {
+            continue;
+        }
+        let after = projected_europa_net(&own)
+            .saturating_add(&buildings::output(kind))
+            .saturating_add(&scale_bio(buildings::upkeep(kind)).scaled_permille(-1000));
+        if let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| after.get(*k) < 0)
+        {
+            let fix = europa_producer_for(&own, &taken, worst);
+            let res = try_place_europa(plan, &mut own, &mut taken, &mut placed, fix);
+            if res == Placed::Blocked && worst == R::Energy && fix != K::RtgArray {
+                try_place_europa(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
+            }
+            return;
+        }
+        match try_place_europa(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Wait => return,
+            Placed::Blocked | Placed::Yes => {}
+        }
+    }
+}
+
+/// Ceres strategy: launch expedition (in `SolarOdyssey`), maintain isolated Main Belt life support,
+/// tap `BrineFacula` & `OrganicClay` deposits, and pursue all 3 Ceres goals + Astrobiology Pillar 1.
+fn ceres(plan: &mut Plan<'_>, params: &AiParams) {
+    let view = plan.view;
+    if view.victory_mode == VictoryMode::EuropaScenario {
+        return;
+    }
+    let me = view.viewer;
+    let ceres_own = view.own.outer_own.get(&LayerId::Ceres);
+
+    // 1. Launch expedition to Ceres in Solar Odyssey once Mars foothold/Phase 2 is complete.
+    let has_mars_pad = view.mars.as_ref().is_some_and(|m| {
+        m.structures
+            .iter()
+            .any(|s| s.owner == me && s.kind == K::MarsLaunchpad && s.operational())
+    });
+    if view.victory_mode == VictoryMode::SolarOdyssey
+        && view.own.phase == PlayerPhase::Phase2Complete
+        && ceres_own.map_or(true, |o| o.arrival.is_none())
+        && has_mars_pad
+    {
+        let ship_cost = ceres_own.map_or_else(
+            || rules::CERES_SHIP_COST.scaled_permille(view.own.superpower.launch_cost_permille()),
+            |o| o.ship_cost,
+        );
+        if plan.affordable(&ship_cost) {
+            plan.spend(&ship_cost);
+            plan.orders.push(Order::LaunchExpedition {
+                target: LayerId::Ceres,
+            });
+            return;
+        }
+    }
+
+    let Some(ceres) = view.outer_surfaces.get(&LayerId::Ceres) else {
+        return;
+    };
+    let Some(ceres_own) = ceres_own else {
+        return;
+    };
+    let Some(colony) = ceres
+        .colonies
+        .iter()
+        .find(|(p, _)| *p == me)
+        .map(|(_, c)| *c)
+    else {
+        return;
+    };
+
+    // 2. Emergency Ceres supply pod if Ceres life support is running low before foothold completes.
+    let lunar_launchers = plan.operational(K::MassDriver) + plan.operational(K::Launchpad);
+    let can_supply = has_mars_pad || lunar_launchers > 0;
+    if params.emergency_cargo
+        && ceres_own.supply_due.is_empty()
+        && can_supply
+        && ceres_own
+            .goal_done
+            .get(CeresGoalId::CeresFoothold as usize)
+            .map_or(true, Option::is_none)
+    {
+        let horizon = i64::from(ceres_own.supply_delay.saturating_add(4));
+        let ceres_low = rules::LIFE_SUPPORT.iter().any(|k| {
+            let net = ceres_own.last_net.get(*k);
+            net < 0 && ceres_own.life_stock.get(*k) + net * horizon < 0
+        });
+        let supply_cost = ceres_own.supply_cost;
+        if ceres_low
+            && plan.affordable(&supply_cost.saturating_add(&Stock::ZERO.with(R::Credits, 60)))
+        {
+            plan.spend(&supply_cost);
+            plan.orders.push(Order::SendSupply {
+                target: LayerId::Ceres,
+            });
+        }
+    }
+
+    let mut taken: BTreeSet<HexCoord> = ceres
+        .structures
+        .iter()
+        .map(|s| s.coord)
+        .chain(ceres.colonies.iter().map(|(_, c)| *c))
+        .collect();
+    let mut own: Vec<(K, HexCoord, bool)> = ceres
+        .structures
+        .iter()
+        .filter(|s| s.owner == me)
+        .map(|s| (s.kind, s.coord, s.operational()))
+        .collect();
+
+    let ceres_count = |own: &[(K, HexCoord, bool)], k: K| -> usize {
+        own.iter().filter(|(kind, _, _)| *kind == k).count()
+    };
+
+    let has_beacon = view.satellites.iter().any(|(_, s)| {
+        s.owner == me
+            && s.kind == SatelliteKind::BeltBeacon
+            && s.node == OrbitalNode::CeresOrbit
+            && s.arrival_turn <= view.turn
+    });
+    let upkeep_pm = if params.max_builds >= 2 {
+        CeresHazard::BeltDebrisShower.upkeep_permille(has_beacon)
+    } else {
+        CeresHazard::Calm.upkeep_permille(has_beacon)
+    };
+    let has_bio_regen = view
+        .own
+        .astrobiology
+        .has_tech(InterstellarTech::BioRegenEcology);
+    let scale_bio = |raw: Stock| -> Stock {
+        if has_bio_regen {
+            raw.with(
+                R::Food,
+                raw.get(R::Food) * rules::BIO_REGEN_UPKEEP_PERMILLE / 1000,
+            )
+            .with(
+                R::Water,
+                raw.get(R::Water) * rules::BIO_REGEN_UPKEEP_PERMILLE / 1000,
+            )
+        } else {
+            raw
+        }
+    };
+    let reserved_he3 = view.mars.as_ref().map_or(0, |m| {
+        m.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::Reactor && s.operational())
+            .count() as i64
+            * rules::REACTOR_HE3_UPKEEP
+    }) + view.titan.as_ref().map_or(0, |t| {
+        t.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::Reactor && s.operational())
+            .count() as i64
+            * rules::REACTOR_HE3_UPKEEP
+    });
+
+    let projected_ceres_net = |own: &[(K, HexCoord, bool)]| -> Stock {
+        let up_col = scale_bio(rules::CERES_COLONY_UPKEEP);
+        let up_col = up_col.with(R::Energy, up_col.get(R::Energy) * upkeep_pm / 1000);
+        let mut net = rules::CERES_COLONY_OUTPUT.saturating_add(&up_col.scaled_permille(-1000));
+        let mut he3_left = view.own.stock.get(R::Helium3).saturating_sub(reserved_he3);
+        for (kind, _, _) in own {
+            if *kind == K::Reactor {
+                if he3_left < rules::REACTOR_HE3_UPKEEP {
+                    continue;
+                }
+                he3_left -= rules::REACTOR_HE3_UPKEEP;
+            }
+            let mut out = buildings::output(*kind);
+            match *kind {
+                K::SolarArray => {
+                    out = out.scaled_permille(200 * view.own.superpower.solar_permille() / 1000);
+                }
+                K::SolarConcentrator => {
+                    out = out.scaled_permille(view.own.superpower.solar_permille());
+                }
+                _ => {}
+            }
+            net = net.saturating_add(&out);
+            let up_raw = scale_bio(buildings::upkeep(*kind));
+            let up = up_raw.with(R::Energy, up_raw.get(R::Energy) * upkeep_pm / 1000);
+            net = net.saturating_add(&up.scaled_permille(-1000));
+        }
+        net
+    };
+
+    let candidates =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Vec<HexCoord> {
+            let mut seen = BTreeSet::new();
+            for anchor in std::iter::once(colony).chain(own.iter().map(|(_, c, _)| *c)) {
+                for h in anchor.spiral(rules::BUILD_MAX_RANGE) {
+                    if taken.contains(&h) {
+                        continue;
+                    }
+                    if ceres
+                        .tile_at(h)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                    {
+                        seen.insert(h);
+                    }
+                }
+            }
+            seen.into_iter().collect()
+        };
+
+    let best_ceres_site =
+        |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, kind: K| -> Option<HexCoord> {
+            candidates(own, taken, kind).into_iter().min_by_key(|c| {
+                let tile = ceres.tile_at(*c);
+                let rich = tile.is_some_and(|t| t.deposit.is_some());
+                let waste = match kind {
+                    K::IceMiner | K::RegolithMine | K::BrineExtractor | K::OrganicClayLab => 0,
+                    _ => i32::from(rich),
+                };
+                (waste, c.distance(colony), *c)
+            })
+        };
+
+    let mut placed = 0usize;
+    let max_ceres_builds = params.max_builds;
+    let try_place_ceres = |plan: &mut Plan<'_>,
+                           own: &mut Vec<(K, HexCoord, bool)>,
+                           taken: &mut BTreeSet<HexCoord>,
+                           placed: &mut usize,
+                           kind: K|
+     -> Placed {
+        let cost = plan.ceres_cost_of(kind);
+        if !plan.affordable(&cost) {
+            return Placed::Wait;
+        }
+        if let Some(site) = best_ceres_site(own, taken, kind) {
+            plan.spend(&cost);
+            taken.insert(site);
+            own.push((kind, site, false));
+            plan.orders.push(Order::BuildSurface {
+                layer: LayerId::Ceres,
+                kind,
+                coord: site,
+            });
+            *placed += 1;
+            return Placed::Yes;
+        }
+        // Extend towards a known deposit or unexplored frontier with an Outpost.
+        let out_cost = plan.ceres_cost_of(K::Outpost);
+        let reserve = out_cost.saturating_add(&Stock::ZERO.with(R::Credits, EXPLORE_RESERVE));
+        let outpost_cnt = own.iter().filter(|(k, _, _)| *k == K::Outpost).count();
+        let outpost_pending = own.iter().any(|(k, _, op)| *k == K::Outpost && !*op);
+        if plan.affordable(&reserve) && outpost_cnt < MAX_CERES_OUTPOSTS && !outpost_pending {
+            let all = ceres.coords();
+            let mut targets: Vec<HexCoord> = all
+                .iter()
+                .copied()
+                .filter(|c| !taken.contains(c))
+                .filter(|c| {
+                    ceres
+                        .tile_at(*c)
+                        .is_some_and(|t| buildings::allowed_on(kind, t))
+                })
+                .collect();
+            if targets.is_empty() {
+                targets = all
+                    .iter()
+                    .copied()
+                    .filter(|c| ceres.tile_at(*c).is_none())
+                    .collect();
+            }
+            let own_dist = |t: &HexCoord| {
+                std::iter::once(colony)
+                    .chain(own.iter().map(|(_, c, _)| *c))
+                    .map(|c| c.distance(*t))
+                    .min()
+                    .unwrap_or(u32::MAX)
+            };
+            if let Some(target) = targets.into_iter().min_by_key(|t| (own_dist(t), *t)) {
+                let now = own_dist(&target);
+                if let Some(step) = candidates(own, taken, K::Outpost)
+                    .into_iter()
+                    .filter(|c| c.distance(target) < now)
+                    .min_by_key(|c| (c.distance(target), *c))
+                {
+                    plan.spend(&out_cost);
+                    taken.insert(step);
+                    own.push((K::Outpost, step, false));
+                    plan.orders.push(Order::BuildSurface {
+                        layer: LayerId::Ceres,
+                        kind: K::Outpost,
+                        coord: step,
+                    });
+                    *placed += 1;
+                }
+            }
+        }
+        Placed::Blocked
+    };
+
+    let ceres_producer_for = |own: &[(K, HexCoord, bool)], taken: &BTreeSet<HexCoord>, r: R| -> K {
+        match r {
+            R::Energy => K::SolarConcentrator,
+            R::Water => {
+                if !candidates(own, taken, K::BrineExtractor).is_empty() {
+                    K::BrineExtractor
+                } else {
+                    K::IceMiner
+                }
+            }
+            R::Oxygen => K::Electrolyzer,
+            _ => K::Greenhouse,
+        }
+    };
+
+    // 3. Fix projected Ceres life-support deficits first.
+    let mut guard = 0;
+    while placed < max_ceres_builds && guard < 6 {
+        guard += 1;
+        let net = projected_ceres_net(&own);
+        let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| net.get(*k) < LIFE_MARGIN)
+        else {
+            break;
+        };
+        let kind = ceres_producer_for(&own, &taken, worst);
+        if own.iter().filter(|(_, _, op)| !*op).count() >= 4 {
+            break;
+        }
+        match try_place_ceres(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Yes => {}
+            Placed::Wait => return,
+            Placed::Blocked => {
+                if kind == K::BrineExtractor
+                    && try_place_ceres(plan, &mut own, &mut taken, &mut placed, K::IceMiner)
+                        == Placed::Yes
+                {
+                    continue;
+                }
+                if kind == K::SolarConcentrator
+                    && try_place_ceres(plan, &mut own, &mut taken, &mut placed, K::RtgArray)
+                        == Placed::Yes
+                {
+                    continue;
+                }
+                break;
+            }
+        }
+    }
+
+    // 4. Ceres goal-driven build order: establish brine + clay + drydock + footholds promptly.
+    let mut ceres_order: Vec<(K, usize)> = vec![
+        (K::SolarConcentrator, 1),
+        (K::BrineExtractor, 1),
+        (K::IceMiner, 1),
+        (K::Electrolyzer, 1),
+        (K::Greenhouse, 1),
+        (K::Habitat, 1),
+        (K::SolarConcentrator, 2),
+        (K::OrganicClayLab, 1),
+        (K::BeltDrydock, 1),
+        (K::RegolithMine, 1),
+    ];
+    if params.max_builds >= 2 {
+        ceres_order.push((K::RtgArray, 1));
+        ceres_order.push((K::BrineExtractor, 2));
+        ceres_order.push((K::OrganicClayLab, 2));
+        ceres_order.push((K::BeltDrydock, 2));
+    }
+    if params.max_builds >= 3 {
+        ceres_order.push((K::OrganicClayLab, 3));
+    }
+
+    for (kind, target) in ceres_order {
+        if placed >= max_ceres_builds {
+            return;
+        }
+        if ceres_count(&own, kind) >= target {
+            continue;
+        }
+        let after = projected_ceres_net(&own)
+            .saturating_add(&buildings::output(kind))
+            .saturating_add(&scale_bio(buildings::upkeep(kind)).scaled_permille(-1000));
+        if let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
+            .into_iter()
+            .find(|k| after.get(*k) < 0)
+        {
+            let fix = ceres_producer_for(&own, &taken, worst);
+            let res = try_place_ceres(plan, &mut own, &mut taken, &mut placed, fix);
+            if res == Placed::Blocked && worst == R::Energy && fix != K::RtgArray {
+                try_place_ceres(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
+            }
+            return;
+        }
+        match try_place_ceres(plan, &mut own, &mut taken, &mut placed, kind) {
+            Placed::Wait => return,
+            Placed::Blocked | Placed::Yes => {}
+        }
+    }
+}
+
 /// Phase 2 Mars strategy: launch colony ship (for Pioneers AND catch-up!), survive dust storms,
 /// build local life support, and pursue all 3 Phase 2 goals.
 fn mars(plan: &mut Plan<'_>, params: &AiParams) {
     let view = plan.view;
+    if matches!(
+        view.victory_mode,
+        VictoryMode::CeresScenario | VictoryMode::EuropaScenario
+    ) {
+        return;
+    }
     let me = view.viewer;
 
     // 1. Launch colony ship for any Phase1Complete seat (catch-up unlocked).
@@ -1305,6 +2336,9 @@ fn mars(plan: &mut Plan<'_>, params: &AiParams) {
 }
 
 fn builds(plan: &mut Plan<'_>, params: &AiParams) {
+    if plan.view.victory_mode == VictoryMode::EuropaScenario {
+        return;
+    }
     let rush = params.phase1_rush;
     // The opening lasts until the economy target is met (`RUSH_OPENING_MINES` mines and
     // `RUSH_OPENING_HABITATS` habitats) or `RUSH_OPENING_TURNS` have passed. Afterwards life support

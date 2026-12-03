@@ -51,6 +51,8 @@ export const NODE_POSITIONS: Record<NodeKey, [number, number, number]> = {
   l5: [-3.5, 0, 6.06],
   mars_orbit: [7.52, 0.3, -3.2],
   titan_orbit: [-2.4, 0.55, 9.6],
+  ceres_orbit: [9.4, 0.2, 3.8],
+  jovian_flyby: [5.4, 0.45, 7.9],
 };
 
 export function webglAvailable(): boolean {
@@ -178,6 +180,73 @@ export function createOrbitView(
     new LineBasicMaterial({ color: 0x8f5b28 }),
   );
   scene.add(titanTransfer);
+  // Procedural Ceres dwarf planet & Main Belt schematic (no raster texture assets).
+  const ceresBody = new Mesh(
+    new SphereGeometry(0.32, 22, 14),
+    new MeshStandardMaterial({ color: 0x6b707a, roughness: 0.94 }),
+  );
+  ceresBody.position.set(8.85, 0.2, 3.8);
+  scene.add(ceresBody);
+  const ceresBeltPts = Array.from({ length: 65 }, (_, i) => {
+    const a = (i / 64) * Math.PI * 2;
+    return new Vector3(Math.cos(a) * 9.6, 0.15, Math.sin(a) * 9.6);
+  });
+  const ceresBeltRing = new Line(
+    new BufferGeometry().setFromPoints(ceresBeltPts),
+    new LineBasicMaterial({ color: 0x454c59 }),
+  );
+  scene.add(ceresBeltRing);
+  const ceresRingPts = Array.from({ length: 49 }, (_, i) => {
+    const a = (i / 48) * Math.PI * 2;
+    return new Vector3(Math.cos(a) * 0.55, 0, Math.sin(a) * 0.55).add(ceresBody.position);
+  });
+  const ceresOrbit = new Line(
+    new BufferGeometry().setFromPoints(ceresRingPts),
+    new LineBasicMaterial({ color: 0x7e8a9c }),
+  );
+  scene.add(ceresOrbit);
+  const ceresRoute = new QuadraticBezierCurve3(
+    new Vector3(...NODE_POSITIONS.mars_orbit),
+    new Vector3(8.9, 0.65, 0.2),
+    new Vector3(...NODE_POSITIONS.ceres_orbit),
+  );
+  const ceresTransfer = new Line(
+    new BufferGeometry().setFromPoints(ceresRoute.getPoints(24)),
+    new LineBasicMaterial({ color: 0x5c6878 }),
+  );
+  scene.add(ceresTransfer);
+  // Procedural Jupiter & Europa flyby ellipse (asset-free).
+  const jupiterBody = new Mesh(
+    new SphereGeometry(0.82, 24, 16),
+    new MeshStandardMaterial({ color: 0xc9966b, roughness: 0.78 }),
+  );
+  jupiterBody.position.set(4.65, 0.45, 7.6);
+  scene.add(jupiterBody);
+  const europaBody = new Mesh(
+    new SphereGeometry(0.24, 18, 12),
+    new MeshStandardMaterial({ color: 0xc8deee, roughness: 0.72 }),
+  );
+  europaBody.position.set(...NODE_POSITIONS.jovian_flyby);
+  scene.add(europaBody);
+  const jovianFlybyPts = Array.from({ length: 49 }, (_, i) => {
+    const a = (i / 48) * Math.PI * 2;
+    return new Vector3(Math.cos(a) * 1.15, 0, Math.sin(a) * 0.72).add(jupiterBody.position);
+  });
+  const jovianFlybyOrbit = new Line(
+    new BufferGeometry().setFromPoints(jovianFlybyPts),
+    new LineBasicMaterial({ color: 0x6ba7cf }),
+  );
+  scene.add(jovianFlybyOrbit);
+  const europaRoute = new QuadraticBezierCurve3(
+    new Vector3(...NODE_POSITIONS.ceres_orbit),
+    new Vector3(7.6, 0.75, 6.2),
+    new Vector3(...NODE_POSITIONS.jovian_flyby),
+  );
+  const europaTransfer = new Line(
+    new BufferGeometry().setFromPoints(europaRoute.getPoints(24)),
+    new LineBasicMaterial({ color: 0x5689ad }),
+  );
+  scene.add(europaTransfer);
   const moonPivot = new Group();
   const moon = new Mesh(
     new SphereGeometry(0.28, 24, 16),
@@ -320,6 +389,22 @@ export function createOrbitView(
       titanOrbit.geometry.dispose();
       titanTransfer.material.dispose();
       titanTransfer.geometry.dispose();
+      ceresBody.material.dispose();
+      ceresBody.geometry.dispose();
+      ceresBeltRing.material.dispose();
+      ceresBeltRing.geometry.dispose();
+      ceresOrbit.material.dispose();
+      ceresOrbit.geometry.dispose();
+      ceresTransfer.material.dispose();
+      ceresTransfer.geometry.dispose();
+      jupiterBody.material.dispose();
+      jupiterBody.geometry.dispose();
+      europaBody.material.dispose();
+      europaBody.geometry.dispose();
+      jovianFlybyOrbit.material.dispose();
+      jovianFlybyOrbit.geometry.dispose();
+      europaTransfer.material.dispose();
+      europaTransfer.geometry.dispose();
       renderer.dispose();
       renderer.domElement.remove();
       for (const el of labels.values()) el.remove();

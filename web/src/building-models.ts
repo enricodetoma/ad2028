@@ -405,6 +405,65 @@ const MODELS: Record<BuildingKey, readonly Face[]> = {
     ...cylinder(0.06, 0.04, 0.2, 0.15, 0.52, '#f0f4f5', CERAMIC),
     ...cylinder(0.06, 0.04, 0.72, 0.09, 0.1, '#d98a3b'),
   ],
+  brine_extractor: [
+    ...box(-0.5, -0.42, 0, 1.0, 0.84, 0.1, '#58626e'),
+    ...cylinder(-0.14, 0, 0.1, 0.22, 0.44, '#c8dce6', CERAMIC),
+    ...cylinder(-0.14, 0, 0.54, 0.11, 0.18, '#eef6fa'),
+    ...box(0.18, -0.24, 0.1, 0.24, 0.48, 0.26, '#7a94a6'),
+  ],
+  organic_clay_lab: [
+    ...box(-0.52, -0.42, 0, 1.04, 0.84, 0.1, '#5a5f66'),
+    ...cylinder(-0.16, 0, 0.1, 0.26, 0.34, '#b8a894', CERAMIC),
+    ...box(0.16, -0.26, 0.1, 0.28, 0.52, 0.3, '#8fb89f', CERAMIC),
+    ...cylinder(0.3, 0, 0.4, 0.08, 0.16, '#dbe8e0'),
+  ],
+  solar_concentrator: [
+    ...box(-0.48, -0.4, 0, 0.96, 0.8, 0.08, '#535863'),
+    ...cylinder(0, 0, 0.08, 0.14, 0.22, '#9aa5b5'),
+    ...box(-0.42, -0.34, 0.3, 0.84, 0.68, 0.06, '#3b6ba6', SILICON),
+    ...box(-0.12, -0.12, 0.36, 0.24, 0.24, 0.22, '#e6eef5'),
+  ],
+  belt_drydock: [
+    ...box(-0.56, -0.46, 0, 1.12, 0.92, 0.12, '#4d535e'),
+    ...box(-0.48, -0.38, 0.12, 0.96, 0.16, 0.42, '#a3aebd', CERAMIC),
+    ...box(-0.48, 0.22, 0.12, 0.96, 0.16, 0.42, '#a3aebd', CERAMIC),
+    ...cylinder(0.05, 0, 0.12, 0.16, 0.56, '#dce6ed', CERAMIC),
+  ],
+  ice_vault_habitat: [
+    ...box(-0.52, -0.42, 0, 1.04, 0.84, 0.1, '#4c6780'),
+    ...cylinder(-0.14, 0, 0.1, 0.3, 0.26, '#a5cde3', CERAMIC),
+    ...cylinder(-0.14, 0, 0.36, 0.2, 0.1, '#d7eef9', CERAMIC),
+    ...box(0.2, -0.22, 0.1, 0.26, 0.44, 0.24, '#79a5c4', CERAMIC),
+  ],
+  radiolysis_collector: [
+    ...box(-0.48, -0.4, 0, 0.96, 0.8, 0.08, '#4f6275'),
+    ...cylinder(-0.2, 0, 0.08, 0.16, 0.48, '#7ad1e8', CERAMIC),
+    ...cylinder(0.2, -0.15, 0.08, 0.12, 0.38, '#5eb8d9'),
+    ...cylinder(0.2, 0.18, 0.08, 0.12, 0.38, '#5eb8d9'),
+  ],
+  tidal_harness: [
+    ...box(-0.54, -0.42, 0, 1.08, 0.84, 0.1, '#5d4a46'),
+    ...box(-0.44, -0.26, 0.1, 0.28, 0.52, 0.44, '#c77e5b', OCHRE),
+    ...box(0.16, -0.26, 0.1, 0.28, 0.52, 0.44, '#c77e5b', OCHRE),
+    ...box(-0.16, -0.1, 0.28, 0.32, 0.2, 0.18, '#8be0f0'),
+  ],
+  cryobot_dock: [
+    ...box(-0.5, -0.42, 0, 1.0, 0.84, 0.1, '#45596b'),
+    ...cylinder(0, 0, 0.1, 0.22, 0.46, '#90d8f2', CERAMIC),
+    ...cylinder(0, 0, 0.56, 0.1, 0.2, '#e2f6ff'),
+  ],
+  astro_bio_lab: [
+    ...box(-0.54, -0.44, 0, 1.08, 0.88, 0.1, '#4d5d6e'),
+    ...cylinder(-0.18, 0, 0.1, 0.24, 0.36, '#e3eef5', CERAMIC),
+    ...box(0.14, -0.26, 0.1, 0.3, 0.52, 0.32, '#80c2a8', CERAMIC),
+    ...cylinder(0.28, 0, 0.42, 0.09, 0.16, '#c7f0df'),
+  ],
+  jovian_launchpad: [
+    ...box(-0.54, -0.46, 0, 1.08, 0.92, 0.12, '#4a5766'),
+    ...box(-0.36, -0.34, 0.12, 0.14, 0.14, 0.62, '#a7c4d9', CERAMIC),
+    ...cylinder(0.08, 0.02, 0.12, 0.16, 0.54, '#e6f2fa', CERAMIC),
+    ...cylinder(0.08, 0.02, 0.66, 0.09, 0.12, '#73c6eb'),
+  ],
 };
 
 const MARS_COLONY = [
@@ -428,6 +487,24 @@ const TITAN_COLONY = [
   ...cylinder(-0.42, 0.22, 0.09, 0.08, 0.26, '#e08b36'),
 ];
 
+const CERES_COLONY = [
+  ...box(-0.54, -0.36, 0, 1.08, 0.72, 0.09, '#555b66'),
+  ...cylinder(-0.08, 0, 0.09, 0.32, 0.3, '#cfd8e0', CERAMIC),
+  ...cylinder(-0.08, 0, 0.39, 0.2, 0.1, '#eef5fa', CERAMIC),
+  ...box(0.2, -0.15, 0.09, 0.28, 0.3, 0.22, '#7d98ad', CERAMIC),
+  ...cylinder(-0.4, -0.22, 0.09, 0.08, 0.24, '#9ab2c4'),
+  ...cylinder(-0.4, 0.22, 0.09, 0.08, 0.24, '#9ab2c4'),
+];
+
+const EUROPA_COLONY = [
+  ...box(-0.54, -0.36, 0, 1.08, 0.72, 0.09, '#49637a'),
+  ...cylinder(-0.08, 0, 0.09, 0.32, 0.28, '#b8dcf0', CERAMIC),
+  ...cylinder(-0.08, 0, 0.37, 0.2, 0.1, '#e8f6ff', CERAMIC),
+  ...box(0.2, -0.15, 0.09, 0.28, 0.3, 0.22, '#7db4d6', CERAMIC),
+  ...cylinder(-0.4, -0.22, 0.09, 0.08, 0.24, '#88d0ec'),
+  ...cylinder(-0.4, 0.22, 0.09, 0.08, 0.24, '#88d0ec'),
+];
+
 export function buildingModel(
   kind: BuildingKey,
   layer: SurfaceLayerKey | boolean = false,
@@ -435,6 +512,8 @@ export function buildingModel(
   if (kind === 'base') {
     if (layer === true || layer === 'mars') return MARS_COLONY;
     if (layer === 'titan') return TITAN_COLONY;
+    if (layer === 'ceres') return CERES_COLONY;
+    if (layer === 'europa') return EUROPA_COLONY;
   }
   return MODELS[kind];
 }
@@ -583,6 +662,75 @@ const DEPOSITS: Record<DepositKind, readonly Face[]> = {
     ...cylinder(-0.08, -0.06, 0, 0.24, 0.14, '#4e798c'),
     ...cylinder(-0.08, -0.06, 0.14, 0.14, 0.22, '#7ecde6'),
     ...cylinder(0.18, 0.14, 0, 0.14, 0.18, '#66b2cc'),
+  ],
+  [DepositKind.BrineFacula]: [
+    ...shard(
+      [
+        [0, -0.38, 0],
+        [0.34, 0, 0],
+        [0, 0.38, 0],
+        [-0.34, 0, 0],
+      ],
+      [0, 0, 0.34],
+      '#f2f7fa',
+    ),
+    ...shard(
+      [
+        [0.14, -0.2, 0],
+        [0.4, 0.16, 0],
+        [0.06, 0.32, 0],
+      ],
+      [0.2, 0.08, 0.2],
+      '#cde2ed',
+    ),
+  ],
+  [DepositKind.OrganicClay]: [
+    ...shard(
+      [
+        [-0.34, -0.22, 0],
+        [0.24, -0.32, 0],
+        [0.36, 0.2, 0],
+        [-0.22, 0.32, 0],
+      ],
+      [0, 0, 0.2],
+      '#7a6d5e',
+    ),
+    ...shard(
+      [
+        [-0.14, 0.06, 0],
+        [0.34, 0.02, 0],
+        [0.18, 0.34, 0],
+      ],
+      [0.12, 0.14, 0.15],
+      '#6b997c',
+    ),
+  ],
+  [DepositKind.LineaeCrack]: [
+    ...shard(
+      [
+        [-0.4, -0.14, 0],
+        [0.4, -0.24, 0],
+        [0.36, 0.06, 0],
+        [-0.36, 0.16, 0],
+      ],
+      [0, -0.04, 0.24],
+      '#b86b4d',
+    ),
+    ...shard(
+      [
+        [-0.32, 0.12, 0],
+        [0.34, 0.08, 0],
+        [0.26, 0.32, 0],
+        [-0.28, 0.34, 0],
+      ],
+      [0.02, 0.2, 0.18],
+      '#8c4e38',
+    ),
+  ],
+  [DepositKind.PlumeVent]: [
+    ...cylinder(-0.04, -0.02, 0, 0.24, 0.12, '#5a82a6'),
+    ...cylinder(-0.04, -0.02, 0.12, 0.14, 0.26, '#a6e5ff'),
+    ...cylinder(0.18, 0.14, 0, 0.12, 0.2, '#d4f4ff'),
   ],
 };
 

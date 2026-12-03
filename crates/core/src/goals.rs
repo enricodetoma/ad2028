@@ -1,13 +1,17 @@
 //! Phase 1, Phase 2 (Mars), and Phase 3 (Titan) completion goals and per-player phase state.
 
+use crate::astrobiology::AstrobiologyPillar;
 use crate::climate::shadow_share_permille;
+use crate::data::ceres_climate;
 use crate::data::climate as tables;
+use crate::data::europa_climate;
 use crate::data::kits::VictoryMode;
 use crate::data::mars_climate;
 use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::titan_climate;
 use crate::hash::Fnv1a64;
+use crate::layer::LayerId;
 use crate::state::{GameState, StructureKind};
 use crate::turn::Event;
 
@@ -120,6 +124,82 @@ impl TitanGoalId {
             TitanGoalId::CryoFoothold => "cryo_foothold",
             TitanGoalId::HydrocarbonHub => "hydrocarbon_hub",
             TitanGoalId::SubsurfaceOcean => "subsurface_ocean",
+        }
+    }
+
+    /// Stable numeric code.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+/// A Ceres completion goal. Codes are stable (locale keys `ceres_goal.<key>.*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum CeresGoalId {
+    /// Self-sufficient Main Belt colony (life support, power, no supply drops).
+    CeresFoothold = 0,
+    /// Low-gravity drydock & brine logistics hub exporting outer-system propellant.
+    BeltSteppingStone = 1,
+    /// Prebiotic brine + organic-clay survey unlocking Astrobiology Pillar 1 (`BioRegenEcology`).
+    CeresPrebioticSurvey = 2,
+}
+
+impl CeresGoalId {
+    /// Number of Ceres goals.
+    pub const COUNT: usize = 3;
+
+    /// All Ceres goals in code order.
+    pub const ALL: [CeresGoalId; Self::COUNT] = [
+        CeresGoalId::CeresFoothold,
+        CeresGoalId::BeltSteppingStone,
+        CeresGoalId::CeresPrebioticSurvey,
+    ];
+
+    /// Stable snake_case key; locale keys are `ceres_goal.<key>.name` / `.desc`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            CeresGoalId::CeresFoothold => "ceres_foothold",
+            CeresGoalId::BeltSteppingStone => "belt_stepping_stone",
+            CeresGoalId::CeresPrebioticSurvey => "ceres_prebiotic_survey",
+        }
+    }
+
+    /// Stable numeric code.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+/// A Europa completion goal. Codes are stable (locale keys `europa_goal.<key>.*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[repr(u8)]
+pub enum EuropaGoalId {
+    /// Shielded sub-ice colony (`IceVaultHabitat` + positive life support without supply drops).
+    ShieldedSubIceColony = 0,
+    /// Tidally powered Jovian infrastructure (`TidalHarness` + `JovianLaunchpad` + `ClipperProbe` + export).
+    JovianInfrastructure = 1,
+    /// Subsurface ocean life search unlocking Astrobiology Pillar 2 (`RadiotrophicShielding`).
+    EuropaOceanLifeSearch = 2,
+}
+
+impl EuropaGoalId {
+    /// Number of Europa goals.
+    pub const COUNT: usize = 3;
+
+    /// All Europa goals in code order.
+    pub const ALL: [EuropaGoalId; Self::COUNT] = [
+        EuropaGoalId::ShieldedSubIceColony,
+        EuropaGoalId::JovianInfrastructure,
+        EuropaGoalId::EuropaOceanLifeSearch,
+    ];
+
+    /// Stable snake_case key; locale keys are `europa_goal.<key>.name` / `.desc`.
+    pub const fn key(self) -> &'static str {
+        match self {
+            EuropaGoalId::ShieldedSubIceColony => "shielded_sub_ice_colony",
+            EuropaGoalId::JovianInfrastructure => "jovian_infrastructure",
+            EuropaGoalId::EuropaOceanLifeSearch => "europa_ocean_life_search",
         }
     }
 
@@ -529,6 +609,227 @@ pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
         }
     }
 
+    // Ceres goals (evaluated whenever the Ceres surface is present).
+    if state.outer_surface(LayerId::Ceres).is_some() {
+        let global_ceres = state
+            .outer_surface(LayerId::Ceres)
+            .map_or(0, |s| s.global_metric);
+        let global_ceres_target = ceres_climate::ceres_science_global_target(n_players);
+        for pi in 0..state.players.len() {
+            let Some(id) = state.players.get(pi).map(|p| p.id) else {
+                continue;
+            };
+            let Some(surf) = state.outer_surface(LayerId::Ceres) else {
+                continue;
+            };
+            if !surf.colonies.contains_key(&id) {
+                continue;
+            }
+            let has_op = |k: StructureKind| {
+                surf.structures
+                    .values()
+                    .any(|s| s.owner == id && s.kind == k && s.operational())
+            };
+            let has_ceres_infra = [
+                StructureKind::Habitat,
+                StructureKind::IceMiner,
+                StructureKind::Electrolyzer,
+                StructureKind::Greenhouse,
+            ]
+            .iter()
+            .all(|k| has_op(*k))
+                && surf.structures.values().any(|s| {
+                    s.owner == id
+                        && s.operational()
+                        && matches!(
+                            s.kind,
+                            StructureKind::SolarConcentrator
+                                | StructureKind::RtgArray
+                                | StructureKind::Reactor
+                                | StructureKind::SolarArray
+                        )
+                });
+            let has_drydock_infra =
+                has_op(StructureKind::BeltDrydock) && has_op(StructureKind::BrineExtractor);
+            let has_survey_infra =
+                has_op(StructureKind::BrineExtractor) && has_op(StructureKind::OrganicClayLab);
+
+            let Some(p) = state.players.get_mut(pi) else {
+                continue;
+            };
+            let mut unlock_ceres_pillar = false;
+            if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Ceres) {
+                let positive = rules::LIFE_SUPPORT.iter().all(|k| ps.last_net.get(*k) > 0);
+                let foothold_ok = has_ceres_infra
+                    && positive
+                    && !ps.in_shortage
+                    && ps.last_supply_turn != Some(turn);
+                ps.foothold_streak = if foothold_ok {
+                    ps.foothold_streak.saturating_add(1)
+                } else {
+                    0
+                };
+
+                if ps.foothold_streak >= rules::CERES_FOOTHOLD_TURNS && ps.goal_done[0].is_none() {
+                    ps.goal_done[0] = Some(turn);
+                    events.push(Event::SurfaceGoalCompleted {
+                        layer: LayerId::Ceres,
+                        player: id,
+                        goal_index: CeresGoalId::CeresFoothold.code(),
+                    });
+                }
+                if has_drydock_infra
+                    && ps.export_total >= rules::CERES_EXPORT_TARGET
+                    && ps.goal_done[1].is_none()
+                {
+                    ps.goal_done[1] = Some(turn);
+                    events.push(Event::SurfaceGoalCompleted {
+                        layer: LayerId::Ceres,
+                        player: id,
+                        goal_index: CeresGoalId::BeltSteppingStone.code(),
+                    });
+                }
+                if has_survey_infra
+                    && ps.science_total >= ceres_climate::CERES_SCIENCE_PLAYER_TARGET
+                    && global_ceres >= global_ceres_target
+                    && ps.goal_done[2].is_none()
+                {
+                    ps.goal_done[2] = Some(turn);
+                    events.push(Event::SurfaceGoalCompleted {
+                        layer: LayerId::Ceres,
+                        player: id,
+                        goal_index: CeresGoalId::CeresPrebioticSurvey.code(),
+                    });
+                    unlock_ceres_pillar = true;
+                }
+            }
+            if unlock_ceres_pillar
+                && p.astrobiology
+                    .unlock_pillar(AstrobiologyPillar::Ceres, turn)
+            {
+                events.push(Event::AstrobiologyDiscovery {
+                    player: id,
+                    pillar: AstrobiologyPillar::Ceres,
+                    tech: AstrobiologyPillar::Ceres.tech(),
+                });
+            }
+        }
+    }
+
+    // Europa goals (evaluated whenever the Europa surface is present).
+    if state.outer_surface(LayerId::Europa).is_some() {
+        let global_europa = state
+            .outer_surface(LayerId::Europa)
+            .map_or(0, |s| s.global_metric);
+        let global_europa_target = europa_climate::europa_science_global_target(n_players);
+        for pi in 0..state.players.len() {
+            let Some(id) = state.players.get(pi).map(|p| p.id) else {
+                continue;
+            };
+            let Some(surf) = state.outer_surface(LayerId::Europa) else {
+                continue;
+            };
+            if !surf.colonies.contains_key(&id) {
+                continue;
+            }
+            let has_op = |k: StructureKind| {
+                surf.structures
+                    .values()
+                    .any(|s| s.owner == id && s.kind == k && s.operational())
+            };
+            let has_europa_infra = has_op(StructureKind::IceVaultHabitat)
+                && (has_op(StructureKind::IceMiner) || has_op(StructureKind::CryobotDock))
+                && (has_op(StructureKind::RadiolysisCollector)
+                    || has_op(StructureKind::Electrolyzer))
+                && has_op(StructureKind::Greenhouse)
+                && surf.structures.values().any(|s| {
+                    s.owner == id
+                        && s.operational()
+                        && matches!(
+                            s.kind,
+                            StructureKind::TidalHarness
+                                | StructureKind::RtgArray
+                                | StructureKind::Reactor
+                        )
+                });
+            let clippers = state
+                .satellites
+                .values()
+                .filter(|s| {
+                    s.owner == id
+                        && s.kind == SatelliteKind::ClipperProbe
+                        && s.node == OrbitalNode::JovianFlyby
+                        && s.arrival_turn <= turn
+                })
+                .count();
+            let has_jovian_infra = has_op(StructureKind::TidalHarness)
+                && has_op(StructureKind::JovianLaunchpad)
+                && clippers >= 1;
+            let has_ocean_labs =
+                has_op(StructureKind::CryobotDock) && has_op(StructureKind::AstroBioLab);
+
+            let Some(p) = state.players.get_mut(pi) else {
+                continue;
+            };
+            let mut unlock_europa_pillar = false;
+            if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Europa) {
+                let positive = rules::LIFE_SUPPORT.iter().all(|k| ps.last_net.get(*k) > 0);
+                let foothold_ok = has_europa_infra
+                    && positive
+                    && !ps.in_shortage
+                    && ps.last_supply_turn != Some(turn);
+                ps.foothold_streak = if foothold_ok {
+                    ps.foothold_streak.saturating_add(1)
+                } else {
+                    0
+                };
+
+                if ps.foothold_streak >= rules::EUROPA_FOOTHOLD_TURNS && ps.goal_done[0].is_none() {
+                    ps.goal_done[0] = Some(turn);
+                    events.push(Event::SurfaceGoalCompleted {
+                        layer: LayerId::Europa,
+                        player: id,
+                        goal_index: EuropaGoalId::ShieldedSubIceColony.code(),
+                    });
+                }
+                if has_jovian_infra
+                    && ps.export_total >= rules::EUROPA_EXPORT_TARGET
+                    && ps.goal_done[1].is_none()
+                {
+                    ps.goal_done[1] = Some(turn);
+                    events.push(Event::SurfaceGoalCompleted {
+                        layer: LayerId::Europa,
+                        player: id,
+                        goal_index: EuropaGoalId::JovianInfrastructure.code(),
+                    });
+                }
+                if has_ocean_labs
+                    && ps.science_total >= europa_climate::EUROPA_SCIENCE_PLAYER_TARGET
+                    && global_europa >= global_europa_target
+                    && ps.goal_done[2].is_none()
+                {
+                    ps.goal_done[2] = Some(turn);
+                    events.push(Event::SurfaceGoalCompleted {
+                        layer: LayerId::Europa,
+                        player: id,
+                        goal_index: EuropaGoalId::EuropaOceanLifeSearch.code(),
+                    });
+                    unlock_europa_pillar = true;
+                }
+            }
+            if unlock_europa_pillar
+                && p.astrobiology
+                    .unlock_pillar(AstrobiologyPillar::Europa, turn)
+            {
+                events.push(Event::AstrobiologyDiscovery {
+                    player: id,
+                    pillar: AstrobiologyPillar::Europa,
+                    tech: AstrobiologyPillar::Europa.tech(),
+                });
+            }
+        }
+    }
+
     // The Mars Pioneer flag belongs to a *team*: granted when every member finishes Phase 1.
     if state.pioneers.is_empty() {
         let mut teams: Vec<_> = state.players.iter().map(|p| p.team).collect();
@@ -620,5 +921,69 @@ pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
             }
         }
         state.titan_winners.sort();
+    }
+
+    // Standalone Ceres scenario victory (`VictoryMode::CeresScenario`).
+    if state.victory_mode == VictoryMode::CeresScenario
+        && !state.outer_winners.contains_key(&LayerId::Ceres)
+    {
+        let mut teams: Vec<_> = state.players.iter().map(|p| p.team).collect();
+        teams.sort();
+        teams.dedup();
+        let mut winners = Vec::new();
+        for team in teams {
+            let members: Vec<_> = state.players.iter().filter(|p| p.team == team).collect();
+            if !members.is_empty()
+                && members.iter().all(|p| {
+                    p.outer_surfaces
+                        .get(&LayerId::Ceres)
+                        .is_some_and(|ps| ps.goal_done.iter().all(Option::is_some))
+                })
+            {
+                for m in members {
+                    winners.push(m.id);
+                    events.push(Event::OuterCampaignWon {
+                        layer: LayerId::Ceres,
+                        player: m.id,
+                    });
+                }
+            }
+        }
+        if !winners.is_empty() {
+            winners.sort();
+            state.outer_winners.insert(LayerId::Ceres, winners);
+        }
+    }
+
+    // Standalone Europa scenario victory (`VictoryMode::EuropaScenario`).
+    if state.victory_mode == VictoryMode::EuropaScenario
+        && !state.outer_winners.contains_key(&LayerId::Europa)
+    {
+        let mut teams: Vec<_> = state.players.iter().map(|p| p.team).collect();
+        teams.sort();
+        teams.dedup();
+        let mut winners = Vec::new();
+        for team in teams {
+            let members: Vec<_> = state.players.iter().filter(|p| p.team == team).collect();
+            if !members.is_empty()
+                && members.iter().all(|p| {
+                    p.outer_surfaces
+                        .get(&LayerId::Europa)
+                        .is_some_and(|ps| ps.goal_done.iter().all(Option::is_some))
+                })
+            {
+                for m in members {
+                    winners.push(m.id);
+                    events.push(Event::OuterCampaignWon {
+                        layer: LayerId::Europa,
+                        player: m.id,
+                    });
+                }
+            }
+        }
+        if !winners.is_empty() {
+            winners.sort();
+            state.outer_winners.insert(LayerId::Europa, winners);
+        }
     }
 }

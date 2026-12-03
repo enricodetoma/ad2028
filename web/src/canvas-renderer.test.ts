@@ -124,6 +124,13 @@ describe('CanvasMapRenderer.pick', () => {
     const [x, y] = proj.toScreen(w.x, w.y); // flat position
     expect(r.pick(map, x, y)?.q).toBe(1);
     expect(DepositKind.WaterIce).toBeDefined();
+    expect(DepositKind.BrineFacula).toBeDefined();
+    expect(DepositKind.OrganicClay).toBeDefined();
+    expect(DepositKind.LineaeCrack).toBeDefined();
+    expect(DepositKind.PlumeVent).toBeDefined();
+    expect(Light.DimSolar).toBe(4);
+    expect(Light.JovianDim).toBe(5);
+    expect(Terrain.ChaosIce).toBe(6);
   });
 });
 
@@ -137,5 +144,27 @@ describe('CanvasMapRenderer.fit', () => {
     expect(flat.angle).toBe(0);
     expect(oblique.tilt).toBe(PERSPECTIVE_TILT);
     expect(oblique.scale).toBeGreaterThanOrEqual(flat.scale);
+  });
+
+  it('draws Europa chaos ice, plume vents, and radiation storm without throwing', () => {
+    const map = disc(3, () => 0);
+    if (map.tiles[0]) {
+      map.tiles[0].terrain = Terrain.ChaosIce;
+      map.tiles[0].light = Light.JovianDim;
+      map.tiles[0].deposit = { kind: DepositKind.PlumeVent, amount: 100 };
+    }
+    if (map.tiles[1]) {
+      map.tiles[1].deposit = { kind: DepositKind.LineaeCrack, amount: 100 };
+    }
+    const r = renderer(PERSPECTIVE_TILT);
+    expect(() =>
+      r.draw({
+        map,
+        hover: null,
+        terrainTextures: false,
+        layer: 'europa',
+        europaCycle: 'radiation_storm',
+      }),
+    ).not.toThrow();
   });
 });

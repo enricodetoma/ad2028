@@ -27,3 +27,8 @@ indexing_slicing = "warn"
 overflow-checks = true
 lto = true
 codegen-units = 1
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+strip = "symbols"

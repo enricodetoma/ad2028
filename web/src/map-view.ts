@@ -15,7 +15,13 @@ import {
   stepToward,
   type ArrowKey,
 } from './projection';
-import type { DustLevelKey, SurfaceLayerKey, TitanWeatherKey } from './protocol';
+import type {
+  CeresHazardKey,
+  DustLevelKey,
+  EuropaCycleKey,
+  SurfaceLayerKey,
+  TitanWeatherKey,
+} from './protocol';
 import type { MapRenderer, Overlay, ViewState } from './renderer';
 
 const ANIMATION_MS = 260;
@@ -59,6 +65,8 @@ export class MapViewController {
   private layer: SurfaceLayerKey = 'moon';
   private dustLevel: DustLevelKey = 'clear';
   private titanWeather: TitanWeatherKey = 'haze';
+  private ceresHazard: CeresHazardKey = 'calm';
+  private europaCycle: EuropaCycleKey = 'quiet_tide';
 
   constructor(
     private readonly container: HTMLElement,
@@ -92,15 +100,19 @@ export class MapViewController {
     this.schedule();
   }
 
-  /** Switches between lunar, Martian, and Titan palette/climate overlay without refitting camera. */
+  /** Switches between lunar, Martian, Titan, Ceres, and Europa palette/climate overlay without refitting camera. */
   setLayer(
     layer: SurfaceLayerKey,
     dustLevel: DustLevelKey = 'clear',
     titanWeather: TitanWeatherKey = 'haze',
+    ceresHazard: CeresHazardKey = 'calm',
+    europaCycle: EuropaCycleKey = 'quiet_tide',
   ): void {
     this.layer = layer;
     this.dustLevel = dustLevel;
     this.titanWeather = titanWeather;
+    this.ceresHazard = ceresHazard;
+    this.europaCycle = europaCycle;
     this.schedule();
   }
 
@@ -260,6 +272,8 @@ export class MapViewController {
         layer: this.layer,
         dustLevel: this.dustLevel,
         titanWeather: this.titanWeather,
+        ceresHazard: this.ceresHazard,
+        europaCycle: this.europaCycle,
         ...(this.overlay ? { overlay: this.overlay } : {}),
       });
       if (animating) this.schedule();

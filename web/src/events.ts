@@ -206,6 +206,89 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       return tr.t('event.reactor_he3_starved', {
         layer: tr.t(`layer.${e.layer}`),
       });
+    case 'astrobiology_discovery':
+      return tr.t('event.astrobiology_discovery', {
+        player: who(ctx, e.player),
+        pillar: tr.t(`astrobiology.pillar.${e.pillar}`),
+        tech: tr.t(`astrobiology.tech.${e.tech}`),
+      });
+    case 'surface_construction_started':
+    case 'surface_construction_completed':
+    case 'surface_structure_demolished':
+      return tr.t(`event.${e.type}`, {
+        layer: tr.t(`layer.${e.layer}`),
+        player: who(ctx, e.player),
+        building: tr.t(`building.${e.kind}.name`),
+        q: e.q,
+        r: e.r,
+      });
+    case 'surface_hex_contested':
+      return tr.t('event.surface_hex_contested', {
+        layer: tr.t(`layer.${e.layer}`),
+        q: e.q,
+        r: e.r,
+      });
+    case 'surface_life_support_shortage':
+      return tr.t('event.surface_life_support_shortage', {
+        layer: tr.t(`layer.${e.layer}`),
+        resource: tr.t(`resource.${e.resource}`),
+      });
+    case 'surface_supply_requested':
+      return tr.t('event.surface_supply_requested', {
+        layer: tr.t(`layer.${e.layer}`),
+        due: e.due,
+      });
+    case 'surface_supply_delivered':
+      return tr.t('event.surface_supply_delivered', {
+        layer: tr.t(`layer.${e.layer}`),
+      });
+    case 'surface_hazard_changed': {
+      const hKey =
+        e.hazard_key ??
+        (e.layer === 'europa'
+          ? e.hazard === 0
+            ? 'quiet_tide'
+            : 'tidal_flex'
+          : e.hazard === 0
+            ? 'calm'
+            : 'vapor_outgassing');
+      if (hKey === 'calm' || hKey === 'quiet_tide') {
+        return tr.t('event.surface_hazard_calm', { layer: tr.t(`layer.${e.layer}`) });
+      }
+      const hazardPrefix = e.layer === 'europa' ? 'europa_cycle' : 'ceres_hazard';
+      return tr.t('event.surface_hazard_changed', {
+        layer: tr.t(`layer.${e.layer}`),
+        hazard: tr.t(`${hazardPrefix}.${hKey}` as MessageKey),
+        duration: e.duration,
+      });
+    }
+    case 'surface_goal_completed': {
+      const goalPrefix = e.layer === 'europa' ? 'europa_goal' : 'ceres_goal';
+      const goalName = e.goal
+        ? tr.t(`${goalPrefix}.${e.goal}.name` as MessageKey)
+        : `#${e.goal_index + 1}`;
+      return tr.t('event.surface_goal_completed', {
+        layer: tr.t(`layer.${e.layer}`),
+        player: who(ctx, e.player),
+        goal: goalName,
+      });
+    }
+    case 'outer_arrived':
+      return tr.t('event.outer_arrived', {
+        layer: tr.t(`layer.${e.layer}`),
+        player: who(ctx, e.player),
+      });
+    case 'outer_transit_started':
+      return tr.t('event.outer_transit_started', {
+        layer: tr.t(`layer.${e.layer}`),
+        player: who(ctx, e.player),
+        arrival: e.arrival,
+      });
+    case 'outer_campaign_won':
+      return tr.t('event.outer_campaign_won', {
+        layer: tr.t(`layer.${e.layer}`),
+        player: who(ctx, e.player),
+      });
     case 'turn_advanced':
       return tr.t('event.turn_advanced', { turn: e.turn });
   }
@@ -223,16 +306,20 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'hex_contested':
     case 'mars_hex_contested':
     case 'titan_hex_contested':
+    case 'surface_hex_contested':
     case 'slot_contested':
     case 'life_support_shortage':
     case 'mars_life_support_shortage':
     case 'titan_life_support_shortage':
+    case 'surface_life_support_shortage':
     case 'mars_dust_storm_started':
     case 'reactor_he3_starved':
     case 'climate_threshold':
     case 'war_declared':
     case 'satellite_destroyed':
       return 'bad';
+    case 'surface_hazard_changed':
+      return e.hazard !== 0 ? 'bad' : 'good';
     case 'titan_weather_changed':
       return e.weather === 'cryo_squall' ? 'bad' : 'info';
     case 'goal_completed':
@@ -256,6 +343,11 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'phase3_completed':
     case 'saturnian_pioneer':
     case 'titan_campaign_won':
+    case 'astrobiology_discovery':
+    case 'surface_supply_delivered':
+    case 'surface_goal_completed':
+    case 'outer_arrived':
+    case 'outer_campaign_won':
       return 'good';
     default:
       return 'info';

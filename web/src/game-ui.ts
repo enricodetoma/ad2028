@@ -3,7 +3,7 @@
  * `MapViewController`; all text comes from the translator, all numbers from the engine.
  */
 import { CanvasMapRenderer, PLAYER_COLORS } from './canvas-renderer';
-import { emblem, resourceIcon } from './art';
+import { emblem, odysseyIcon, resourceIcon } from './art';
 import { svgPoints } from './building-shapes';
 import { soundForTurn, type SoundName } from './audio';
 import { DepositKind, Light, Terrain, type Tile } from './core';
@@ -18,6 +18,8 @@ import {
   RESOURCE_KEYS,
   SATELLITE_KEYS,
   type BuildingKey,
+  type CeresHazardKey,
+  type EuropaCycleKey,
   type GameEvent,
   type NodeKey,
   type Order,
@@ -36,7 +38,13 @@ import type { Settings } from './settings';
 import {
   budgetAfter,
   buildTurns,
+  ceresGoals,
+  ceresMapFromView,
+  ceresOverlayFromView,
   covers,
+  europaGoals,
+  europaMapFromView,
+  europaOverlayFromView,
   goalStatuses,
   launchCapacity,
   layerAlerts,
@@ -48,6 +56,8 @@ import {
   orderCost,
   overlayFromView,
   ownStructures,
+  projectedCeresNet,
+  projectedEuropaNet,
   projectedMarsNet,
   projectedNet,
   projectedTitanNet,
@@ -64,12 +74,15 @@ const TERRAIN_KEYS: Record<Terrain, MessageKey> = {
   [Terrain.CraterRim]: 'terrain.crater_rim',
   [Terrain.Peak]: 'terrain.peak',
   [Terrain.HydrocarbonSea]: 'terrain.hydrocarbon_sea',
+  [Terrain.ChaosIce]: 'terrain.chaos_ice',
 };
 const LIGHT_KEYS: Record<Light, MessageKey> = {
   [Light.Variable]: 'light.variable',
   [Light.EternalLight]: 'light.eternal_light',
   [Light.PermanentShadow]: 'light.permanent_shadow',
   [Light.DenseHaze]: 'light.dense_haze',
+  [Light.DimSolar]: 'light.dim_solar',
+  [Light.JovianDim]: 'light.jovian_dim',
 };
 const DEPOSIT_KEYS: Record<DepositKind, MessageKey> = {
   [DepositKind.WaterIce]: 'deposit.water_ice',
@@ -79,6 +92,10 @@ const DEPOSIT_KEYS: Record<DepositKind, MessageKey> = {
   [DepositKind.HydrocarbonLake]: 'deposit.hydrocarbon_lake',
   [DepositKind.TholinDunes]: 'deposit.tholin_dunes',
   [DepositKind.CryoVent]: 'deposit.cryo_vent',
+  [DepositKind.BrineFacula]: 'deposit.brine_facula',
+  [DepositKind.OrganicClay]: 'deposit.organic_clay',
+  [DepositKind.LineaeCrack]: 'deposit.lineae_crack',
+  [DepositKind.PlumeVent]: 'deposit.plume_vent',
 };
 
 const LOG_TURNS = 12;
@@ -206,6 +223,34 @@ export class GameScreen {
       this.renderAll();
       return;
     }
+    if (this.view?.victory_mode === 'europa_scenario' && this.view.outer_surfaces?.europa) {
+      this.layer = 'europa';
+      this.map = this.currentMap(this.view);
+      this.mapView.setMap(this.map);
+      const colony = this.view.outer_surfaces.europa.colonies.find(
+        (c) => c.owner === this.view?.viewer,
+      );
+      if (colony) {
+        this.selected = { q: colony.q, r: colony.r };
+        this.mapView.centerOn(colony.q, colony.r, 3.2);
+      }
+      this.renderAll();
+      return;
+    }
+    if (this.view?.victory_mode === 'ceres_scenario' && this.view.outer_surfaces?.ceres) {
+      this.layer = 'ceres';
+      this.map = this.currentMap(this.view);
+      this.mapView.setMap(this.map);
+      const colony = this.view.outer_surfaces.ceres.colonies.find(
+        (c) => c.owner === this.view?.viewer,
+      );
+      if (colony) {
+        this.selected = { q: colony.q, r: colony.r };
+        this.mapView.centerOn(colony.q, colony.r, 3.2);
+      }
+      this.renderAll();
+      return;
+    }
     if (this.view?.victory_mode === 'mars_scenario' && this.view.mars !== null) {
       this.layer = 'mars';
       this.map = this.currentMap(this.view);
@@ -231,12 +276,16 @@ export class GameScreen {
   private availableLayers(v: PlayerViewMsg): SurfaceLayerKey[] {
     const layers: SurfaceLayerKey[] = ['moon'];
     if (v.mars !== null) layers.push('mars');
+    if (v.outer_surfaces?.ceres) layers.push('ceres');
+    if (v.outer_surfaces?.europa) layers.push('europa');
     if (v.titan !== null) layers.push('titan');
     return layers;
   }
 
   private activeLayer(v: PlayerViewMsg): SurfaceLayerKey {
     if (this.layer === 'titan' && v.titan !== null) return 'titan';
+    if (this.layer === 'europa' && v.outer_surfaces?.europa) return 'europa';
+    if (this.layer === 'ceres' && v.outer_surfaces?.ceres) return 'ceres';
     if (this.layer === 'mars' && v.mars !== null) return 'mars';
     return 'moon';
   }
@@ -318,11 +367,21 @@ export class GameScreen {
 
   // ---- data flow -------------------------------------------------------
 
-  /** The map of the layer on screen (falls back to the Moon if Mars/Titan is not available). */
+  /** The map of the layer on screen (falls back to the Moon if Mars/Ceres/Europa/Titan is not available). */
   private currentMap(v: PlayerViewMsg): MapData {
     if (this.layer === 'titan') {
       const titan = titanMapFromView(v);
       if (titan) return titan;
+      this.layer = 'moon';
+    }
+    if (this.layer === 'europa') {
+      const europa = europaMapFromView(v);
+      if (europa) return europa;
+      this.layer = 'moon';
+    }
+    if (this.layer === 'ceres') {
+      const ceres = ceresMapFromView(v);
+      if (ceres) return ceres;
       this.layer = 'moon';
     }
     if (this.layer === 'mars') {
@@ -395,14 +454,23 @@ export class GameScreen {
   private queueBuild(kind: BuildingKey, q: number, r: number): void {
     if (!this.view || !this.rules) return;
     const layer = this.activeLayer(this.view);
-    const type = layer === 'titan' ? 'build_titan' : layer === 'mars' ? 'build_mars' : 'build';
-    if (this.draft.some((o) => o.type === type && o.q === q && o.r === r)) return;
+    const already = this.draft.some((o) =>
+      layer === 'ceres' || layer === 'europa'
+        ? o.type === 'build_surface' && o.layer === layer && o.q === q && o.r === r
+        : o.type ===
+            (layer === 'titan' ? 'build_titan' : layer === 'mars' ? 'build_mars' : 'build') &&
+          o.q === q &&
+          o.r === r,
+    );
+    if (already) return;
     const order: Order =
-      layer === 'titan'
-        ? { type: 'build_titan', kind, q, r }
-        : layer === 'mars'
-          ? { type: 'build_mars', kind, q, r }
-          : { type: 'build', kind, q, r };
+      layer === 'ceres' || layer === 'europa'
+        ? { type: 'build_surface', layer, kind, q, r }
+        : layer === 'titan'
+          ? { type: 'build_titan', kind, q, r }
+          : layer === 'mars'
+            ? { type: 'build_mars', kind, q, r }
+            : { type: 'build', kind, q, r };
     if (
       !covers(
         budgetAfter(this.view, this.rules, this.draft),
@@ -441,17 +509,26 @@ export class GameScreen {
 
   private async selectKind(kind: BuildingKey | null): Promise<void> {
     const layer = this.view ? this.activeLayer(this.view) : this.layer;
-    // Only a subset can be built on Mars or Titan (the rules table says which).
+    // Only a subset can be built on Mars, Ceres, Europa, or Titan (the rules table says which).
     if (layer === 'mars' && kind && !this.rules?.mars_buildable.includes(kind)) kind = null;
     if (layer === 'titan' && kind && !this.rules?.titan_buildable.includes(kind)) kind = null;
+    if (layer === 'ceres' && kind && !this.rules?.ceres_buildable?.includes(kind)) kind = null;
+    if (layer === 'europa' && kind && !this.rules?.europa_buildable?.includes(kind)) kind = null;
     this.kind = kind;
     this.sites =
       kind && this.session
         ? await this.session.validSites(kind, layer === 'moon' ? undefined : layer)
         : [];
-    const type = layer === 'titan' ? 'build_titan' : layer === 'mars' ? 'build_mars' : 'build';
     this.sites = this.sites.filter(
-      ([q, r]) => !this.draft.some((o) => o.type === type && o.q === q && o.r === r),
+      ([q, r]) =>
+        !this.draft.some((o) =>
+          layer === 'ceres' || layer === 'europa'
+            ? o.type === 'build_surface' && o.layer === layer && o.q === q && o.r === r
+            : o.type ===
+                (layer === 'titan' ? 'build_titan' : layer === 'mars' ? 'build_mars' : 'build') &&
+              o.q === q &&
+              o.r === r,
+        ),
     );
     this.renderAll();
   }
@@ -553,6 +630,12 @@ export class GameScreen {
       layer,
       layer === 'mars' && v.mars ? v.mars.dust_level : 'clear',
       layer === 'titan' && v.titan ? v.titan.weather : 'haze',
+      layer === 'ceres' && v.outer_surfaces?.ceres
+        ? (v.outer_surfaces.ceres.hazard_key as CeresHazardKey)
+        : 'calm',
+      layer === 'europa' && v.outer_surfaces?.europa
+        ? (v.outer_surfaces.europa.hazard_key as EuropaCycleKey)
+        : 'quiet_tide',
     );
     this.renderLayerBar(v);
     const draftView = {
@@ -563,11 +646,15 @@ export class GameScreen {
     };
     this.mapView.updateMap(
       this.map,
-      layer === 'titan'
-        ? titanOverlayFromView(v, this.map, draftView)
-        : layer === 'mars'
-          ? marsOverlayFromView(v, this.map, draftView)
-          : overlayFromView(v, this.map, draftView),
+      layer === 'europa'
+        ? europaOverlayFromView(v, this.map, draftView)
+        : layer === 'ceres'
+          ? ceresOverlayFromView(v, this.map, draftView)
+          : layer === 'titan'
+            ? titanOverlayFromView(v, this.map, draftView)
+            : layer === 'mars'
+              ? marsOverlayFromView(v, this.map, draftView)
+              : overlayFromView(v, this.map, draftView),
     );
     this.renderTurnBar();
     this.renderBanners(v);
@@ -643,9 +730,13 @@ export class GameScreen {
     byId('layer-hint').textContent =
       cur === 'mars'
         ? this.tr.t('layer.mars_hint')
-        : cur === 'titan'
-          ? this.tr.t('layer.titan_hint')
-          : '';
+        : cur === 'ceres'
+          ? this.tr.t('layer.ceres_hint')
+          : cur === 'europa'
+            ? this.tr.t('layer.europa_hint')
+            : cur === 'titan'
+              ? this.tr.t('layer.titan_hint')
+              : '';
   }
 
   private renderTurnBar(): void {
@@ -679,14 +770,47 @@ export class GameScreen {
 
   private renderBanners(v: PlayerViewMsg): void {
     const box = byId('victory');
+    const ceresWinners = v.outer_winners?.ceres ?? [];
+    const europaWinners = v.outer_winners?.europa ?? [];
+    const wonCeres = ceresWinners.length > 0 && v.victory_mode === 'ceres_scenario';
+    const wonEuropa = europaWinners.length > 0 && v.victory_mode === 'europa_scenario';
     const wonTitan = v.titan_winners.length > 0;
-    const wonMars = v.mars_winners.length > 0 && v.victory_mode !== 'grand_campaign';
+    const wonMars =
+      v.mars_winners.length > 0 &&
+      v.victory_mode !== 'grand_campaign' &&
+      v.victory_mode !== 'solar_odyssey';
     const phase2Done = v.own.phase === 'phase2_complete' && v.victory_mode === 'grand_campaign';
     const phase1Done =
       v.own.phase === 'phase1_complete' &&
       v.victory_mode !== 'mars_scenario' &&
-      v.victory_mode !== 'titan_scenario';
-    box.hidden = !wonTitan && !wonMars && !phase2Done && !phase1Done;
+      v.victory_mode !== 'titan_scenario' &&
+      v.victory_mode !== 'ceres_scenario' &&
+      v.victory_mode !== 'europa_scenario';
+    box.hidden = !wonCeres && !wonEuropa && !wonTitan && !wonMars && !phase2Done && !phase1Done;
+    if (wonEuropa) {
+      put(
+        box,
+        h('strong', {}, this.tr.t('victory.europa_title')),
+        h(
+          'span',
+          {},
+          ` ${this.tr.t('victory.europa_body', { winner: this.name(europaWinners[0] ?? 0) })}`,
+        ),
+      );
+      return;
+    }
+    if (wonCeres) {
+      put(
+        box,
+        h('strong', {}, this.tr.t('victory.ceres_title')),
+        h(
+          'span',
+          {},
+          ` ${this.tr.t('victory.ceres_body', { winner: this.name(ceresWinners[0] ?? 0) })}`,
+        ),
+      );
+      return;
+    }
     if (wonTitan) {
       put(
         box,
@@ -738,35 +862,72 @@ export class GameScreen {
     const layer = this.activeLayer(v);
     const onMars = layer === 'mars';
     const onTitan = layer === 'titan';
+    const onCeres = layer === 'ceres';
+    const onEuropa = layer === 'europa';
     const moonNet = v.turn === 1 ? projectedNet(v, rules) : v.own.last_net;
     const marsNet = v.turn === 1 ? projectedMarsNet(v, rules) : v.own.mars_last_net;
     const titanNet = v.turn === 1 ? projectedTitanNet(v, rules) : v.own.titan_last_net;
+    const ceresOwn = v.own.outer_surfaces?.ceres;
+    const europaOwn = v.own.outer_surfaces?.europa;
+    const ceresNet =
+      v.turn === 1
+        ? projectedCeresNet(v, rules)
+        : (ceresOwn?.last_net ?? projectedCeresNet(v, rules));
+    const europaNet =
+      v.turn === 1
+        ? projectedEuropaNet(v, rules)
+        : (europaOwn?.last_net ?? projectedEuropaNet(v, rules));
     const showHydrocarbons =
       v.titan !== null ||
       v.own.stock.hydrocarbons !== 0 ||
       moonNet.hydrocarbons !== 0 ||
       left.hydrocarbons !== 0;
-    const keys = showHydrocarbons
-      ? RESOURCE_KEYS
-      : RESOURCE_KEYS.filter((k) => k !== 'hydrocarbons');
+    const showBioData =
+      v.outer_surfaces?.ceres !== undefined ||
+      v.outer_surfaces?.europa !== undefined ||
+      v.own.stock.bio_data !== 0 ||
+      moonNet.bio_data !== 0 ||
+      left.bio_data !== 0 ||
+      v.own.astrobiology.unlocked_techs.length > 0;
+    const keys = RESOURCE_KEYS.filter(
+      (k) => (k !== 'hydrocarbons' || showHydrocarbons) && (k !== 'bio_data' || showBioData),
+    );
     const rows = keys.map((k: ResourceKey) => {
       const isLife = (LIFE_SUPPORT_KEYS as readonly string[]).includes(k);
       const stockVal = !isLife
         ? v.own.stock[k]
-        : onTitan
-          ? v.own.titan_life_stock[k]
-          : onMars
-            ? v.own.mars_life_stock[k]
-            : v.own.stock[k];
-      const net = !isLife ? moonNet[k] : onTitan ? titanNet[k] : onMars ? marsNet[k] : moonNet[k];
+        : onEuropa && europaOwn
+          ? europaOwn.life_stock[k]
+          : onCeres && ceresOwn
+            ? ceresOwn.life_stock[k]
+            : onTitan
+              ? v.own.titan_life_stock[k]
+              : onMars
+                ? v.own.mars_life_stock[k]
+                : v.own.stock[k];
+      const net = !isLife
+        ? moonNet[k]
+        : onEuropa
+          ? europaNet[k]
+          : onCeres
+            ? ceresNet[k]
+            : onTitan
+              ? titanNet[k]
+              : onMars
+                ? marsNet[k]
+                : moonNet[k];
       const deficit = isLife && net < 0;
       const draftLeft = !isLife
         ? left[k]
-        : onTitan
-          ? v.own.titan_life_stock[k]
-          : onMars
-            ? v.own.mars_life_stock[k]
-            : left[k];
+        : onEuropa && europaOwn
+          ? europaOwn.life_stock[k]
+          : onCeres && ceresOwn
+            ? ceresOwn.life_stock[k]
+            : onTitan
+              ? v.own.titan_life_stock[k]
+              : onMars
+                ? v.own.mars_life_stock[k]
+                : left[k];
       return h(
         'tr',
         { class: deficit ? 'deficit' : '' },
@@ -791,10 +952,16 @@ export class GameScreen {
         ` ${this.tr.t(`superpower.${v.own.superpower}.name`)} · ${this.tr.t(`phase.${v.own.phase}`)}`,
       ),
       onMars && h('p', { class: 'small muted' }, this.tr.t('colony.mars_life_support')),
+      onCeres && h('p', { class: 'small muted' }, this.tr.t('colony.ceres_life_support')),
+      onEuropa && h('p', { class: 'small muted' }, this.tr.t('colony.europa_life_support')),
       onTitan && h('p', { class: 'small muted' }, this.tr.t('colony.titan_life_support')),
       v.own.in_shortage && h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.shortage')),
       v.own.mars_in_shortage &&
         h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.mars_shortage')),
+      ceresOwn?.in_shortage &&
+        h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.ceres_shortage')),
+      europaOwn?.in_shortage &&
+        h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.europa_shortage')),
       v.own.titan_in_shortage &&
         h('p', { class: 'error', role: 'alert' }, this.tr.t('colony.titan_shortage')),
       h(
@@ -819,7 +986,10 @@ export class GameScreen {
 
   private renderGoals(v: PlayerViewMsg, rules: RulesMsg): void {
     const items =
-      v.victory_mode === 'mars_scenario' || v.victory_mode === 'titan_scenario'
+      v.victory_mode === 'mars_scenario' ||
+      v.victory_mode === 'titan_scenario' ||
+      v.victory_mode === 'ceres_scenario' ||
+      v.victory_mode === 'europa_scenario'
         ? []
         : goalStatuses(v, rules).map((g) => {
             const done = g.doneTurn !== null;
@@ -847,7 +1017,11 @@ export class GameScreen {
               ),
             );
           });
-    if (v.victory_mode !== 'titan_scenario') {
+    if (
+      v.victory_mode !== 'titan_scenario' &&
+      v.victory_mode !== 'ceres_scenario' &&
+      v.victory_mode !== 'europa_scenario'
+    ) {
       for (const mg of marsGoals(v, rules)) {
         const done = mg.doneTurn !== null;
         items.push(
@@ -872,6 +1046,56 @@ export class GameScreen {
           ),
         );
       }
+    }
+    for (const cg of ceresGoals(v, rules)) {
+      const done = cg.doneTurn !== null;
+      items.push(
+        h(
+          'li',
+          { class: done ? 'goal illustrated done' : 'goal illustrated' },
+          h('span', { class: 'mark', 'aria-hidden': 'true' }, done ? '✔' : '○'),
+          odysseyIcon(cg.key),
+          h(
+            'div',
+            {},
+            h('strong', {}, this.tr.t(`ceres_goal.${cg.key}.name`)),
+            h('div', { class: 'muted small' }, this.tr.t(`ceres_goal.${cg.key}.desc`)),
+            h(
+              'div',
+              { class: 'small' },
+              done
+                ? this.tr.t('goal.done', { turn: cg.doneTurn ?? 0 })
+                : this.tr.t('goal.progress', { current: cg.current, target: cg.target }),
+            ),
+            h('progress', { max: cg.target, value: done ? cg.target : cg.current }),
+          ),
+        ),
+      );
+    }
+    for (const eg of europaGoals(v, rules)) {
+      const done = eg.doneTurn !== null;
+      items.push(
+        h(
+          'li',
+          { class: done ? 'goal illustrated done' : 'goal illustrated' },
+          h('span', { class: 'mark', 'aria-hidden': 'true' }, done ? '✔' : '○'),
+          odysseyIcon(eg.key),
+          h(
+            'div',
+            {},
+            h('strong', {}, this.tr.t(`europa_goal.${eg.key}.name`)),
+            h('div', { class: 'muted small' }, this.tr.t(`europa_goal.${eg.key}.desc`)),
+            h(
+              'div',
+              { class: 'small' },
+              done
+                ? this.tr.t('goal.done', { turn: eg.doneTurn ?? 0 })
+                : this.tr.t('goal.progress', { current: eg.current, target: eg.target }),
+            ),
+            h('progress', { max: eg.target, value: done ? eg.target : eg.current }),
+          ),
+        ),
+      );
     }
     for (const tg of titanGoals(v, rules)) {
       const done = tg.doneTurn !== null;
@@ -909,15 +1133,31 @@ export class GameScreen {
       const p1Count = Object.values(r.goals_done).filter((d) => d !== null).length;
       const p2Count = Object.values(r.mars_goals_done).filter((d) => d !== null).length;
       const p3Count = Object.values(r.titan_goals_done).filter((d) => d !== null).length;
+      const ceresCount = Object.values(r.outer_goals_done?.ceres ?? {}).filter(
+        (d) => d !== null,
+      ).length;
+      const europaCount = Object.values(r.outer_goals_done?.europa ?? {}).filter(
+        (d) => d !== null,
+      ).length;
       const onTitan =
         v.victory_mode === 'titan_scenario' ||
         r.phase === 'phase3' ||
         r.phase === 'phase3_complete';
+      const onEuropa =
+        !onTitan && (v.victory_mode === 'europa_scenario' || Boolean(r.outer_goals_done?.europa));
+      const onCeres =
+        !onTitan &&
+        !onEuropa &&
+        (v.victory_mode === 'ceres_scenario' || Boolean(r.outer_goals_done?.ceres));
       const onMars =
         !onTitan &&
+        !onEuropa &&
+        !onCeres &&
         (v.victory_mode === 'mars_scenario' ||
           r.phase === 'phase2' ||
           r.phase === 'phase2_complete');
+      const ceresWinners = v.outer_winners?.ceres ?? [];
+      const europaWinners = v.outer_winners?.europa ?? [];
       return h(
         'li',
         {},
@@ -931,12 +1171,18 @@ export class GameScreen {
         `${this.name(r.id)} · ${this.tr.t(`superpower.${r.superpower}.name`)} · ${
           onTitan
             ? this.tr.t('rival.titan_goals', { count: p3Count })
-            : onMars
-              ? this.tr.t('rival.mars_goals', { count: p2Count })
-              : this.tr.t('rival.goals', { count: p1Count })
+            : onEuropa
+              ? this.tr.t('rival.europa_goals', { count: europaCount })
+              : onCeres
+                ? this.tr.t('rival.ceres_goals', { count: ceresCount })
+                : onMars
+                  ? this.tr.t('rival.mars_goals', { count: p2Count })
+                  : this.tr.t('rival.goals', { count: p1Count })
         }`,
         v.pioneers.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.pioneer')}`),
         v.mars_winners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.mars_winner')}`),
+        ceresWinners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.ceres_winner')}`),
+        europaWinners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.europa_winner')}`),
         v.titan_pioneers.includes(r.id) &&
           h('strong', {}, ` · ${this.tr.t('rival.saturnian_pioneer')}`),
         v.titan_winners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.titan_winner')}`),
@@ -1170,6 +1416,88 @@ export class GameScreen {
                 level: this.tr.t(`weather.${v.titan.weather}`),
               }),
         ),
+      v.outer_surfaces?.ceres && h('hr', {}),
+      v.outer_surfaces?.ceres &&
+        h(
+          'div',
+          {
+            class: 'meter',
+            role: 'img',
+            'aria-label': this.tr.t('climate.ceres_prebiotic', {
+              value: v.outer_surfaces.ceres.global_metric,
+              target: v.outer_surfaces.ceres.global_target,
+            }),
+          },
+          h('div', {
+            class: 'fill ceres',
+            style: `width:${Math.min(100, (v.outer_surfaces.ceres.global_metric / Math.max(1, v.outer_surfaces.ceres.global_target)) * 100)}%`,
+          }),
+        ),
+      v.outer_surfaces?.ceres &&
+        h(
+          'p',
+          {},
+          this.tr.t('climate.ceres_prebiotic', {
+            value: v.outer_surfaces.ceres.global_metric,
+            target: v.outer_surfaces.ceres.global_target,
+          }),
+        ),
+      v.outer_surfaces?.ceres &&
+        h(
+          'p',
+          { class: v.outer_surfaces.ceres.hazard_key === 'calm' ? 'muted' : 'error' },
+          v.outer_surfaces.ceres.hazard_turns_left > 0
+            ? this.tr.t('climate.ceres_hazard_turns', {
+                level: this.tr.t(`ceres_hazard.${v.outer_surfaces.ceres.hazard_key}` as MessageKey),
+                turns: v.outer_surfaces.ceres.hazard_turns_left,
+              })
+            : this.tr.t('climate.ceres_hazard', {
+                level: this.tr.t(`ceres_hazard.${v.outer_surfaces.ceres.hazard_key}` as MessageKey),
+              }),
+        ),
+      v.outer_surfaces?.europa && h('hr', {}),
+      v.outer_surfaces?.europa &&
+        h(
+          'div',
+          {
+            class: 'meter',
+            role: 'img',
+            'aria-label': this.tr.t('climate.europa_ocean', {
+              value: v.outer_surfaces.europa.global_metric,
+              target: v.outer_surfaces.europa.global_target,
+            }),
+          },
+          h('div', {
+            class: 'fill europa',
+            style: `width:${Math.min(100, (v.outer_surfaces.europa.global_metric / Math.max(1, v.outer_surfaces.europa.global_target)) * 100)}%`,
+          }),
+        ),
+      v.outer_surfaces?.europa &&
+        h(
+          'p',
+          {},
+          this.tr.t('climate.europa_ocean', {
+            value: v.outer_surfaces.europa.global_metric,
+            target: v.outer_surfaces.europa.global_target,
+          }),
+        ),
+      v.outer_surfaces?.europa &&
+        h(
+          'p',
+          { class: v.outer_surfaces.europa.hazard_key === 'quiet_tide' ? 'muted' : 'error' },
+          v.outer_surfaces.europa.hazard_turns_left > 0
+            ? this.tr.t('climate.europa_cycle_turns', {
+                level: this.tr.t(
+                  `europa_cycle.${v.outer_surfaces.europa.hazard_key}` as MessageKey,
+                ),
+                turns: v.outer_surfaces.europa.hazard_turns_left,
+              })
+            : this.tr.t('climate.europa_cycle', {
+                level: this.tr.t(
+                  `europa_cycle.${v.outer_surfaces.europa.hazard_key}` as MessageKey,
+                ),
+              }),
+        ),
     );
   }
 
@@ -1190,16 +1518,18 @@ export class GameScreen {
     const kinds = BUILDING_KEYS.filter((k) => {
       if (k === 'base') return false;
       const rule = rules.buildings.find((b) => b.kind === k);
-      return rule ? rule[layer === 'moon' ? 'lunar' : layer] : false;
+      return rule ? Boolean(rule[layer === 'moon' ? 'lunar' : layer]) : false;
     });
     const buttons = kinds.map((k) => {
       const rule = rules.buildings.find((b) => b.kind === k);
       const sampleOrder: Order =
-        layer === 'titan'
-          ? { type: 'build_titan', kind: k, q: 0, r: 0 }
-          : layer === 'mars'
-            ? { type: 'build_mars', kind: k, q: 0, r: 0 }
-            : { type: 'build', kind: k, q: 0, r: 0 };
+        layer === 'ceres' || layer === 'europa'
+          ? { type: 'build_surface', layer, kind: k, q: 0, r: 0 }
+          : layer === 'titan'
+            ? { type: 'build_titan', kind: k, q: 0, r: 0 }
+            : layer === 'mars'
+              ? { type: 'build_mars', kind: k, q: 0, r: 0 }
+              : { type: 'build', kind: k, q: 0, r: 0 };
       const cost = rule ? orderCost(v, rules, sampleOrder) : undefined;
       const can = cost ? covers(left, cost) : false;
       const active = this.kind === k;
@@ -1212,7 +1542,7 @@ export class GameScreen {
           title: this.tr.t(`building.${k}.desc`),
           onclick: () => void this.selectKind(active ? null : k),
         },
-        this.buildingIcon(k),
+        odysseyIcon(k) ?? this.buildingIcon(k),
         h(
           'span',
           {},
@@ -1293,16 +1623,26 @@ export class GameScreen {
       const layer = this.activeLayer(v);
       const onMars = layer === 'mars';
       const onTitan = layer === 'titan';
-      const colony = onTitan
-        ? v.titan?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
-        : onMars
-          ? v.mars?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
-          : undefined;
-      const st = onTitan
-        ? v.titan?.structures.find((s) => s.q === sel.q && s.r === sel.r)
-        : onMars
-          ? v.mars?.structures.find((s) => s.q === sel.q && s.r === sel.r)
-          : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
+      const onCeres = layer === 'ceres';
+      const onEuropa = layer === 'europa';
+      const colony = onEuropa
+        ? v.outer_surfaces?.europa?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
+        : onCeres
+          ? v.outer_surfaces?.ceres?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
+          : onTitan
+            ? v.titan?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
+            : onMars
+              ? v.mars?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
+              : undefined;
+      const st = onEuropa
+        ? v.outer_surfaces?.europa?.structures.find((s) => s.q === sel.q && s.r === sel.r)
+        : onCeres
+          ? v.outer_surfaces?.ceres?.structures.find((s) => s.q === sel.q && s.r === sel.r)
+          : onTitan
+            ? v.titan?.structures.find((s) => s.q === sel.q && s.r === sel.r)
+            : onMars
+              ? v.mars?.structures.find((s) => s.q === sel.q && s.r === sel.r)
+              : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
       if (colony) {
         rows.push(['info.structure', this.tr.t('info.colony', { owner: this.name(colony.owner) })]);
       }
@@ -1325,13 +1665,28 @@ export class GameScreen {
           ...rows.flatMap(([k, val]) => [h('dt', {}, this.tr.t(k)), h('dd', {}, val)]),
         ),
       );
-      const demolishType = onTitan ? 'demolish_titan' : onMars ? 'demolish_mars' : 'demolish';
+      const demolishOrder: Order =
+        onCeres || onEuropa
+          ? { type: 'demolish_surface', layer: onEuropa ? 'europa' : 'ceres', q: sel.q, r: sel.r }
+          : onTitan
+            ? { type: 'demolish_titan', q: sel.q, r: sel.r }
+            : onMars
+              ? { type: 'demolish_mars', q: sel.q, r: sel.r }
+              : { type: 'demolish', q: sel.q, r: sel.r };
+      const alreadyDemolishing = this.draft.some((o) =>
+        onCeres || onEuropa
+          ? o.type === 'demolish_surface' &&
+            o.layer === (onEuropa ? 'europa' : 'ceres') &&
+            o.q === sel.q &&
+            o.r === sel.r
+          : o.type === demolishOrder.type && o.q === sel.q && o.r === sel.r,
+      );
       if (
         st &&
         st.owner === v.viewer &&
         st.kind !== 'base' &&
-        ((!onMars && !onTitan) || !colony || colony.owner !== v.viewer) &&
-        !this.draft.some((o) => o.type === demolishType && o.q === sel.q && o.r === sel.r)
+        ((!onMars && !onTitan && !onCeres && !onEuropa) || !colony || colony.owner !== v.viewer) &&
+        !alreadyDemolishing
       ) {
         children.push(
           h(
@@ -1339,7 +1694,7 @@ export class GameScreen {
             {
               type: 'button',
               class: 'secondary',
-              onclick: () => this.queue({ type: demolishType, q: sel.q, r: sel.r }),
+              onclick: () => this.queue(demolishOrder),
             },
             this.tr.t('info.demolish'),
           ),
@@ -1375,9 +1730,23 @@ export class GameScreen {
       v.titan?.structures.some(
         (s) => s.owner === v.viewer && s.kind === 'titan_spaceport' && s.build_left === 0,
       ) ?? false;
+    const beltDrydock =
+      v.outer_surfaces?.ceres?.structures.some(
+        (s) => s.owner === v.viewer && s.kind === 'belt_drydock' && s.build_left === 0,
+      ) ?? false;
+    const jovianLaunchpad =
+      v.outer_surfaces?.europa?.structures.some(
+        (s) => s.owner === v.viewer && s.kind === 'jovian_launchpad' && s.build_left === 0,
+      ) ?? false;
     const canLunarLaunch = cap > 0 && factory;
     const launchNodes = NODE_KEYS.filter((k) =>
-      k === 'titan_orbit' ? titanSpaceport : canLunarLaunch,
+      k === 'titan_orbit'
+        ? titanSpaceport
+        : k === 'ceres_orbit'
+          ? beltDrydock
+          : k === 'jovian_flyby'
+            ? jovianLaunchpad
+            : canLunarLaunch,
     );
     if (launchNodes.length > 0 && !launchNodes.includes(this.launchNode)) {
       this.launchNode = launchNodes[0] ?? 'l1';
@@ -1437,8 +1806,25 @@ export class GameScreen {
       v.own.titan_arrival === null &&
       v.titan === null &&
       !this.draft.some((o) => o.type === 'launch_titan_expedition');
+    const ceresOwn = v.own.outer_surfaces?.ceres;
+    const europaOwn = v.own.outer_surfaces?.europa;
+    const phase2OrLater = ['phase2_complete', 'phase3', 'phase3_complete'].includes(v.own.phase);
+    const ceresShipReady =
+      v.victory_mode === 'solar_odyssey' &&
+      phase2OrLater &&
+      (ceresOwn?.arrival ?? null) === null &&
+      !v.outer_surfaces?.ceres &&
+      !this.draft.some((o) => o.type === 'launch_expedition' && o.target === 'ceres');
+    const europaShipReady =
+      v.victory_mode === 'solar_odyssey' &&
+      phase2OrLater &&
+      (europaOwn?.arrival ?? null) === null &&
+      !v.outer_surfaces?.europa &&
+      !this.draft.some((o) => o.type === 'launch_expedition' && o.target === 'europa');
     const supplyCost = orderCost(v, rules, { type: 'send_mars_supply' });
     const titanSupplyCost = orderCost(v, rules, { type: 'send_titan_supply' });
+    const ceresSupplyCost = orderCost(v, rules, { type: 'send_supply', target: 'ceres' });
+    const europaSupplyCost = orderCost(v, rules, { type: 'send_supply', target: 'europa' });
     put(
       byId('panel-orbit'),
       h('h2', {}, this.tr.t('panel.orbit')),
@@ -1452,6 +1838,10 @@ export class GameScreen {
             titanSpaceport &&
               v.titan?.weather === 'cryo_squall' &&
               h('p', { class: 'error small' }, this.tr.t('reject.squall_blocked')),
+            jovianLaunchpad &&
+              v.outer_surfaces?.europa?.hazard_key === 'radiation_storm' &&
+              !v.own.astrobiology.unlocked_techs.includes('radiotrophic_shielding') &&
+              h('p', { class: 'error small' }, this.tr.t('reject.radiation_blocked')),
             h('label', {}, this.tr.t('orbit.satellite'), kindSel),
             h('label', {}, this.tr.t('orbit.destination'), nodeSel),
             h(
@@ -1505,6 +1895,58 @@ export class GameScreen {
       v.own.titan_arrival !== null &&
         v.titan === null &&
         h('p', { class: 'small' }, this.tr.t('orbit.titan_transit', { turn: v.own.titan_arrival })),
+      ceresShipReady &&
+        h(
+          'div',
+          { class: 'launch' },
+          h(
+            'button',
+            {
+              type: 'button',
+              onclick: () => this.queue({ type: 'launch_expedition', target: 'ceres' }),
+            },
+            this.tr.t('orbit.launch_ceres_expedition'),
+          ),
+          h(
+            'p',
+            { class: 'small muted' },
+            this.tr.t('orbit.ceres_ship_cost', {
+              cost: this.fmtStock(
+                ceresOwn?.ship_cost ?? rules.ceres_ship_cost ?? v.own.perks.mars_ship_cost,
+              ),
+            }),
+          ),
+        ),
+      ceresOwn?.arrival !== null &&
+        ceresOwn?.arrival !== undefined &&
+        !v.outer_surfaces?.ceres &&
+        h('p', { class: 'small' }, this.tr.t('orbit.ceres_transit', { turn: ceresOwn.arrival })),
+      europaShipReady &&
+        h(
+          'div',
+          { class: 'launch' },
+          h(
+            'button',
+            {
+              type: 'button',
+              onclick: () => this.queue({ type: 'launch_expedition', target: 'europa' }),
+            },
+            this.tr.t('orbit.launch_europa_expedition'),
+          ),
+          h(
+            'p',
+            { class: 'small muted' },
+            this.tr.t('orbit.europa_ship_cost', {
+              cost: this.fmtStock(
+                europaOwn?.ship_cost ?? rules.europa_ship_cost ?? v.own.perks.titan_ship_cost,
+              ),
+            }),
+          ),
+        ),
+      europaOwn?.arrival !== null &&
+        europaOwn?.arrival !== undefined &&
+        !v.outer_surfaces?.europa &&
+        h('p', { class: 'small' }, this.tr.t('orbit.europa_transit', { turn: europaOwn.arrival })),
       h(
         'button',
         { type: 'button', class: 'secondary', onclick: () => this.hooks.onOpenOrbit(v) },
@@ -1559,6 +2001,58 @@ export class GameScreen {
       ...v.own.titan_supply_due.map((d) =>
         h('p', { class: 'small' }, this.tr.t('titan_supply.in_flight', { turn: d })),
       ),
+      v.outer_surfaces?.ceres !== undefined && h('hr', {}),
+      v.outer_surfaces?.ceres !== undefined &&
+        h(
+          'button',
+          {
+            type: 'button',
+            onclick: () => this.queue({ type: 'send_supply', target: 'ceres' }),
+          },
+          this.tr.t('ceres_supply.send'),
+        ),
+      v.outer_surfaces?.ceres !== undefined &&
+        ceresOwn &&
+        h(
+          'p',
+          { class: 'small muted' },
+          this.tr.t(
+            ceresOwn.supply_via_mars ? 'ceres_supply.hint_mars' : 'ceres_supply.hint_moon',
+            {
+              turns: ceresOwn.supply_delay,
+              cost: this.fmtStock(ceresSupplyCost),
+            },
+          ),
+        ),
+      ...(ceresOwn?.supply_due ?? []).map((d) =>
+        h('p', { class: 'small' }, this.tr.t('ceres_supply.in_flight', { turn: d })),
+      ),
+      v.outer_surfaces?.europa !== undefined && h('hr', {}),
+      v.outer_surfaces?.europa !== undefined &&
+        h(
+          'button',
+          {
+            type: 'button',
+            onclick: () => this.queue({ type: 'send_supply', target: 'europa' }),
+          },
+          this.tr.t('europa_supply.send'),
+        ),
+      v.outer_surfaces?.europa !== undefined &&
+        europaOwn &&
+        h(
+          'p',
+          { class: 'small muted' },
+          this.tr.t(
+            europaOwn.supply_via_mars ? 'europa_supply.hint_mars' : 'europa_supply.hint_moon',
+            {
+              turns: europaOwn.supply_delay,
+              cost: this.fmtStock(europaSupplyCost),
+            },
+          ),
+        ),
+      ...(europaOwn?.supply_due ?? []).map((d) =>
+        h('p', { class: 'small' }, this.tr.t('europa_supply.in_flight', { turn: d })),
+      ),
     );
   }
 
@@ -1598,6 +2092,29 @@ export class GameScreen {
           q: o.q,
           r: o.r,
         });
+      case 'build_surface':
+        return this.tr.t('draft.build_surface', {
+          layer: this.tr.t(`layer.${o.layer}`),
+          building: this.tr.t(`building.${o.kind}.name`),
+          q: o.q,
+          r: o.r,
+        });
+      case 'demolish_surface':
+        return this.tr.t('draft.demolish_surface', {
+          layer: this.tr.t(`layer.${o.layer}`),
+          q: o.q,
+          r: o.r,
+        });
+      case 'launch_expedition':
+        return this.tr.t('draft.launch_expedition', {
+          layer: this.tr.t(`layer.${o.target}`),
+        });
+      case 'send_supply':
+        return this.tr.t('draft.send_supply', {
+          layer: this.tr.t(`layer.${o.target}`),
+        });
+      case 'launch_interstellar_expedition':
+        return this.tr.t('draft.launch_interstellar_expedition');
       case 'propose_treaty':
         return this.tr.t('draft.propose', {
           kind: this.tr.t(`treaty.${o.kind}`),

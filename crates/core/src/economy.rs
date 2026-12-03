@@ -3,10 +3,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::astrobiology::InterstellarTech;
+use crate::ceres_climate::CeresHazard;
 use crate::data::buildings;
 use crate::data::climate;
 use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
+use crate::europa_climate::EuropaCycle;
 use crate::hex::HexCoord;
 use crate::ids::PlayerId;
 use crate::layer::LayerId;
@@ -81,12 +84,42 @@ fn advance_construction(
     }
 }
 
-/// Runs deliveries, lunar/Martian/Titan economy, satellite arrivals and construction progress.
-/// Returns `(active_titan_drills, active_titan_aero_hubs)` per player index for `titan_climate::run`.
-pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>, Vec<usize>) {
+/// Active facility counts returned from `economy::run` for climate/science steps.
+pub(crate) struct EconomyStats {
+    pub titan_drills: Vec<usize>,
+    pub titan_hubs: Vec<usize>,
+    pub ceres_brine: Vec<usize>,
+    pub ceres_clay: Vec<usize>,
+    pub europa_cryobots: Vec<usize>,
+    pub europa_biolabs: Vec<usize>,
+}
+
+/// Scales `Food` and `Water` components of an upkeep stock by `permille` (`BioRegenEcology` passive).
+fn scale_bio_regen_upkeep(up: Stock, has_bio_regen: bool) -> Stock {
+    if !has_bio_regen {
+        return up;
+    }
+    let mut out = up;
+    for k in [ResourceKind::Food, ResourceKind::Water] {
+        let v = out.get(k);
+        if v > 0 {
+            let scaled =
+                crate::fixed::mul_div(v, rules::BIO_REGEN_UPKEEP_PERMILLE, 1000).unwrap_or(v);
+            out = out.with(k, scaled);
+        }
+    }
+    out
+}
+
+/// Runs deliveries, lunar/Martian/Titan/outer economy, satellite arrivals and construction progress.
+pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStats {
     let turn = state.turn;
     let mut active_titan_drills = vec![0usize; state.players.len()];
     let mut active_titan_hubs = vec![0usize; state.players.len()];
+    let mut active_ceres_brine = vec![0usize; state.players.len()];
+    let mut active_ceres_clay = vec![0usize; state.players.len()];
+    let mut active_europa_cryobots = vec![0usize; state.players.len()];
+    let mut active_europa_biolabs = vec![0usize; state.players.len()];
 
     // 1. Earth cargo, Mars supply, and Titan supply deliveries (Earth cargo reduced by disasters).
     let cargo_permille = if state.climate_level >= climate::CARGO_PENALTY_LEVEL {
@@ -126,6 +159,36 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
             p.last_titan_supply_turn = Some(turn);
             events.push(Event::TitanSupplyDelivered { player: p.id });
         }
+
+        if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Ceres) {
+            let ceres_arrived = ps.supply_due.iter().filter(|d| **d <= turn).count();
+            ps.supply_due.retain(|d| *d > turn);
+            for _ in 0..ceres_arrived {
+                ps.life_stock = ps
+                    .life_stock
+                    .saturating_add_capped(&rules::CERES_SUPPLY_CONTENT, rules::STOCK_CAP);
+                ps.last_supply_turn = Some(turn);
+                events.push(Event::SurfaceSupplyDelivered {
+                    layer: LayerId::Ceres,
+                    player: p.id,
+                });
+            }
+        }
+
+        if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Europa) {
+            let europa_arrived = ps.supply_due.iter().filter(|d| **d <= turn).count();
+            ps.supply_due.retain(|d| *d > turn);
+            for _ in 0..europa_arrived {
+                ps.life_stock = ps
+                    .life_stock
+                    .saturating_add_capped(&rules::EUROPA_SUPPLY_CONTENT, rules::STOCK_CAP);
+                ps.last_supply_turn = Some(turn);
+                events.push(Event::SurfaceSupplyDelivered {
+                    layer: LayerId::Europa,
+                    player: p.id,
+                });
+            }
+        }
     }
 
     // 2. Production, upkeep and shortages per player (Moon/Orbit, Mars, and Titan life support isolated).
@@ -144,6 +207,20 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
         };
         let has_mars_colony = state.mars_colonies.contains_key(&id);
         let has_titan_colony = state.titan_colonies.contains_key(&id);
+        let has_ceres_colony = state
+            .outer_surface(LayerId::Ceres)
+            .is_some_and(|s| s.colonies.contains_key(&id));
+        let has_europa_colony = state
+            .outer_surface(LayerId::Europa)
+            .is_some_and(|s| s.colonies.contains_key(&id));
+        let has_bio_regen = state
+            .players
+            .get(pi)
+            .is_some_and(|p| p.astrobiology.has_tech(InterstellarTech::BioRegenEcology));
+        let has_radiotrophic = state.players.get(pi).is_some_and(|p| {
+            p.astrobiology
+                .has_tech(InterstellarTech::RadiotrophicShielding)
+        });
 
         // 2a. Lunar surface + orbital satellites.
         let mut life_net = Stock::ZERO;
@@ -180,6 +257,8 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
         let mut shades = 0i64;
         let mut mars_mirrors = 0i64;
         let mut saturn_depots = 0i64;
+        let mut ceres_beacons = 0i64;
+        let mut jovian_relays = 0i64;
         for sat in state
             .satellites
             .values()
@@ -191,6 +270,8 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
                 (OrbitalNode::L1, SatelliteKind::SolarShade) => shades += 1,
                 (OrbitalNode::MarsOrbit, SatelliteKind::OrbitalMirror) => mars_mirrors += 1,
                 (OrbitalNode::TitanOrbit, SatelliteKind::SaturnDepot) => saturn_depots += 1,
+                (OrbitalNode::CeresOrbit, SatelliteKind::BeltBeacon) => ceres_beacons += 1,
+                (OrbitalNode::JovianFlyby, SatelliteKind::JovianRelay) => jovian_relays += 1,
                 _ => {}
             }
         }
@@ -376,6 +457,174 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
             }
         }
 
+        // 2d. Ceres surface (DimSolar, Main Belt brines & organic clays, isolated life support).
+        let mut ceres_life_net = Stock::ZERO;
+        let mut ceres_other_out = Stock::ZERO;
+        let mut ceres_colony_out = Stock::ZERO;
+        let mut ceres_drydocks = 0i64;
+        let ceres_hazard = state
+            .outer_surface(LayerId::Ceres)
+            .and_then(|s| CeresHazard::from_code(s.hazard_level))
+            .unwrap_or(CeresHazard::Calm);
+        if has_ceres_colony {
+            for (k, v) in rules::CERES_COLONY_OUTPUT.iter() {
+                if is_life_support(k) {
+                    ceres_life_net = ceres_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                } else {
+                    ceres_colony_out = ceres_colony_out.saturating_add(&Stock::ZERO.with(k, v));
+                }
+            }
+            let colony_up = scale_bio_regen_upkeep(rules::CERES_COLONY_UPKEEP, has_bio_regen);
+            ceres_life_net = ceres_life_net.saturating_add(&colony_up.scaled_permille(-1000));
+
+            let ceres_upkeep_pm = ceres_hazard.upkeep_permille(ceres_beacons > 0);
+            let ceres_brine_pm = ceres_hazard.brine_permille();
+            if let Some(ceres_surf) = state.outer_surface(LayerId::Ceres) {
+                for s in ceres_surf
+                    .structures
+                    .values()
+                    .filter(|s| s.owner == id && s.operational())
+                {
+                    if s.kind == StructureKind::Reactor {
+                        if initial_he3.saturating_sub(he3_used) < rules::REACTOR_HE3_UPKEEP {
+                            events.push(Event::ReactorHe3Starved {
+                                player: id,
+                                layer: LayerId::Ceres,
+                            });
+                            continue;
+                        }
+                        he3_used = he3_used.saturating_add(rules::REACTOR_HE3_UPKEEP);
+                    }
+                    let mut out = buildings::output(s.kind);
+                    out = match s.kind {
+                        StructureKind::SolarArray => {
+                            let tile_pm = ceres_surf
+                                .map
+                                .get(s.coord)
+                                .map_or(200, |t: &Tile| buildings::solar_permille(t));
+                            out.scaled_permille(tile_pm * superpower.solar_permille() / 1000)
+                        }
+                        StructureKind::SolarConcentrator => {
+                            out.scaled_permille(superpower.solar_permille())
+                        }
+                        StructureKind::BrineExtractor => {
+                            if let Some(slot) = active_ceres_brine.get_mut(pi) {
+                                *slot += 1;
+                            }
+                            out.scaled_permille(ceres_brine_pm)
+                        }
+                        StructureKind::OrganicClayLab => {
+                            if let Some(slot) = active_ceres_clay.get_mut(pi) {
+                                *slot += 1;
+                            }
+                            out
+                        }
+                        StructureKind::BeltDrydock => {
+                            ceres_drydocks += 1;
+                            out
+                        }
+                        _ => out,
+                    };
+                    for (k, v) in out.iter() {
+                        if is_life_support(k) {
+                            ceres_life_net = ceres_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                        } else {
+                            ceres_other_out =
+                                ceres_other_out.saturating_add(&Stock::ZERO.with(k, v));
+                        }
+                    }
+                    let up_raw = scale_bio_regen_upkeep(buildings::upkeep(s.kind), has_bio_regen);
+                    let up = scale_titan_upkeep(up_raw, ceres_upkeep_pm);
+                    ceres_life_net = ceres_life_net.saturating_add(&up.scaled_permille(-1000));
+                }
+            }
+        }
+
+        // 2e. Europa surface (JovianDim, tidal flexing, radiolysis, sub-ice ocean & isolated life support).
+        let mut europa_life_net = Stock::ZERO;
+        let mut europa_other_out = Stock::ZERO;
+        let mut europa_colony_out = Stock::ZERO;
+        let mut europa_launchpads = 0i64;
+        let europa_cycle = state
+            .outer_surface(LayerId::Europa)
+            .and_then(|s| EuropaCycle::from_code(s.hazard_level))
+            .unwrap_or(EuropaCycle::QuietTide);
+        if has_europa_colony {
+            for (k, v) in rules::EUROPA_COLONY_OUTPUT.iter() {
+                if is_life_support(k) {
+                    europa_life_net = europa_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                } else {
+                    europa_colony_out = europa_colony_out.saturating_add(&Stock::ZERO.with(k, v));
+                }
+            }
+            let colony_up = scale_bio_regen_upkeep(rules::EUROPA_COLONY_UPKEEP, has_bio_regen);
+            europa_life_net = europa_life_net.saturating_add(&colony_up.scaled_permille(-1000));
+
+            let europa_upkeep_pm =
+                europa_cycle.upkeep_permille(jovian_relays > 0, has_radiotrophic);
+            let europa_tidal_pm = europa_cycle.tidal_permille();
+            let europa_radiolysis_pm =
+                europa_cycle.radiolysis_permille() * superpower.europa_radiolysis_permille() / 1000;
+            if let Some(europa_surf) = state.outer_surface(LayerId::Europa) {
+                for s in europa_surf
+                    .structures
+                    .values()
+                    .filter(|s| s.owner == id && s.operational())
+                {
+                    if s.kind == StructureKind::Reactor {
+                        if initial_he3.saturating_sub(he3_used) < rules::REACTOR_HE3_UPKEEP {
+                            events.push(Event::ReactorHe3Starved {
+                                player: id,
+                                layer: LayerId::Europa,
+                            });
+                            continue;
+                        }
+                        he3_used = he3_used.saturating_add(rules::REACTOR_HE3_UPKEEP);
+                    }
+                    let mut out = buildings::output(s.kind);
+                    out = match s.kind {
+                        StructureKind::TidalHarness => out.scaled_permille(europa_tidal_pm),
+                        StructureKind::RadiolysisCollector => {
+                            out.scaled_permille(europa_radiolysis_pm)
+                        }
+                        StructureKind::CryobotDock => {
+                            if let Some(slot) = active_europa_cryobots.get_mut(pi) {
+                                *slot += 1;
+                            }
+                            out
+                        }
+                        StructureKind::AstroBioLab => {
+                            if let Some(slot) = active_europa_biolabs.get_mut(pi) {
+                                *slot += 1;
+                            }
+                            out
+                        }
+                        StructureKind::JovianLaunchpad => {
+                            europa_launchpads += 1;
+                            out
+                        }
+                        _ => out,
+                    };
+                    for (k, v) in out.iter() {
+                        if is_life_support(k) {
+                            europa_life_net =
+                                europa_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                        } else {
+                            europa_other_out =
+                                europa_other_out.saturating_add(&Stock::ZERO.with(k, v));
+                        }
+                    }
+                    let up_raw = scale_bio_regen_upkeep(buildings::upkeep(s.kind), has_bio_regen);
+                    let up = if s.kind == StructureKind::IceVaultHabitat {
+                        up_raw
+                    } else {
+                        scale_titan_upkeep(up_raw, europa_upkeep_pm)
+                    };
+                    europa_life_net = europa_life_net.saturating_add(&up.scaled_permille(-1000));
+                }
+            }
+        }
+
         let Some(p) = state.players.get_mut(pi) else {
             continue;
         };
@@ -504,7 +753,103 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
             titan_net_report = titan_net_report.saturating_add(&titan_gain);
         }
 
-        // Negative lunar life-support stock (and Hydrocarbons) are clamped to zero.
+        // Apply isolated Ceres life support & BeltDrydock propellant export.
+        if has_ceres_colony {
+            let mut ceres_net_report = ceres_life_net;
+            if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Ceres) {
+                let ceres_shortage = resolve_isolated_life_support(
+                    id,
+                    &mut ps.life_stock,
+                    &ceres_life_net,
+                    events,
+                    |player, resource| Event::SurfaceLifeSupportShortage {
+                        layer: LayerId::Ceres,
+                        player,
+                        resource,
+                    },
+                );
+                if ceres_shortage {
+                    if let Some(slot) = active_ceres_brine.get_mut(pi) {
+                        *slot = 0;
+                    }
+                    if let Some(slot) = active_ceres_clay.get_mut(pi) {
+                        *slot = 0;
+                    }
+                } else if ceres_hazard == CeresHazard::BeltDebrisShower {
+                    ps.survived_hazard = true;
+                }
+
+                let mut ceres_gain = if ceres_shortage {
+                    ceres_colony_out
+                } else {
+                    ceres_other_out.saturating_add(&ceres_colony_out)
+                };
+                if !ceres_shortage && ceres_drydocks > 0 {
+                    let exported = ceres_drydocks
+                        .saturating_mul(rules::CERES_DRYDOCK_EXPORT)
+                        .saturating_mul(superpower.ceres_export_permille())
+                        / 1000;
+                    ps.export_total = ps.export_total.saturating_add(exported);
+                    ceres_gain = ceres_gain
+                        .saturating_add(&Stock::ZERO.with(ResourceKind::Propellant, exported));
+                }
+                ceres_gain = apply_credit_penalty(ceres_gain, penalty);
+                next = next.saturating_add_capped(&ceres_gain, rules::STOCK_CAP);
+                ceres_net_report = ceres_net_report.saturating_add(&ceres_gain);
+                ps.last_net = ceres_net_report;
+                ps.in_shortage = ceres_shortage;
+            }
+        }
+
+        // Apply isolated Europa life support & JovianLaunchpad propellant export.
+        if has_europa_colony {
+            let mut europa_net_report = europa_life_net;
+            if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Europa) {
+                let europa_shortage = resolve_isolated_life_support(
+                    id,
+                    &mut ps.life_stock,
+                    &europa_life_net,
+                    events,
+                    |player, resource| Event::SurfaceLifeSupportShortage {
+                        layer: LayerId::Europa,
+                        player,
+                        resource,
+                    },
+                );
+                if europa_shortage {
+                    if let Some(slot) = active_europa_cryobots.get_mut(pi) {
+                        *slot = 0;
+                    }
+                    if let Some(slot) = active_europa_biolabs.get_mut(pi) {
+                        *slot = 0;
+                    }
+                } else if europa_cycle == EuropaCycle::RadiationStorm {
+                    ps.survived_hazard = true;
+                }
+
+                let mut europa_gain = if europa_shortage {
+                    europa_colony_out
+                } else {
+                    europa_other_out.saturating_add(&europa_colony_out)
+                };
+                if !europa_shortage
+                    && europa_launchpads > 0
+                    && (europa_cycle != EuropaCycle::RadiationStorm || has_radiotrophic)
+                {
+                    let exported = europa_launchpads.saturating_mul(rules::EUROPA_LAUNCHPAD_EXPORT);
+                    ps.export_total = ps.export_total.saturating_add(exported);
+                    europa_gain = europa_gain
+                        .saturating_add(&Stock::ZERO.with(ResourceKind::Propellant, exported));
+                }
+                europa_gain = apply_credit_penalty(europa_gain, penalty);
+                next = next.saturating_add_capped(&europa_gain, rules::STOCK_CAP);
+                europa_net_report = europa_net_report.saturating_add(&europa_gain);
+                ps.last_net = europa_net_report;
+                ps.in_shortage = europa_shortage;
+            }
+        }
+
+        // Negative lunar life-support stock, Hydrocarbons, and BioData are clamped to zero.
         for k in rules::LIFE_SUPPORT {
             if next.get(k) < 0 {
                 next = next.with(k, 0);
@@ -512,6 +857,9 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
         }
         if next.get(ResourceKind::Hydrocarbons) < 0 {
             next = next.with(ResourceKind::Hydrocarbons, 0);
+        }
+        if next.get(ResourceKind::BioData) < 0 {
+            next = next.with(ResourceKind::BioData, 0);
         }
         p.stock = next;
         p.last_net = net_report;
@@ -563,6 +911,24 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> (Vec<usize>
             coord,
         },
     );
+    for (layer, surf) in &mut state.outer_surfaces {
+        let layer = *layer;
+        advance_construction(&mut surf.structures, events, |player, kind, coord| {
+            Event::SurfaceConstructionCompleted {
+                layer,
+                player,
+                kind,
+                coord,
+            }
+        });
+    }
 
-    (active_titan_drills, active_titan_hubs)
+    EconomyStats {
+        titan_drills: active_titan_drills,
+        titan_hubs: active_titan_hubs,
+        ceres_brine: active_ceres_brine,
+        ceres_clay: active_ceres_clay,
+        europa_cryobots: active_europa_cryobots,
+        europa_biolabs: active_europa_biolabs,
+    }
 }

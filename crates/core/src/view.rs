@@ -8,24 +8,34 @@
 //!   streak counters and stockpiles of rivals are not;
 //! * order errors never reveal hidden hexes because `BUILD_MAX_RANGE <= VISION_RADIUS` (checked at compile time).
 
+use std::collections::BTreeMap;
+
+use crate::astrobiology::{AstrobiologyPillar, AstrobiologyProgress};
+use crate::ceres_climate::CeresHazard;
 use crate::climate::{quota, shadow_share_permille};
+use crate::data::ceres_climate;
+use crate::data::europa_climate;
 use crate::data::kits::VictoryMode;
 use crate::data::mars_climate;
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
 use crate::data::titan_climate;
 use crate::diplomacy::{Proposal, Relation};
+use crate::europa_climate::EuropaCycle;
 use crate::goals::{
     GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase, TitanGoalId, TitanGoalProgress,
 };
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
+use crate::layer::LayerId;
 use crate::map::{LunarMap, Tile};
 use crate::mars_climate::DustLevel;
 use crate::resources::Stock;
 use crate::state::{GameState, Satellite, Structure, StructureKind};
 use crate::titan_climate::TitanWeather;
 use crate::turn::{
+    effective_ceres_cost_permille, effective_ceres_ship_cost, effective_ceres_supply,
+    effective_europa_cost_permille, effective_europa_ship_cost, effective_europa_supply,
     effective_mars_cost_permille, effective_mars_ship_cost, effective_titan_cost_permille,
     effective_titan_ship_cost, effective_titan_supply, Event,
 };
@@ -97,6 +107,45 @@ pub struct OwnView {
     pub quota: i64,
     /// Share of the quota in permille.
     pub share_permille: i64,
+    /// Astrobiology search progress and unlocked interstellar technologies.
+    pub astrobiology: AstrobiologyProgress,
+    /// Per-layer private outer-surface summaries (`Ceres`, `Europa`, `Pluto`).
+    pub outer_own: BTreeMap<LayerId, PlayerOuterView>,
+}
+
+/// Private per-player summary for a unified outer-system surface.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayerOuterView {
+    /// Arrival turn, once launched.
+    pub arrival: Option<u32>,
+    /// Local life-support stock (`Oxygen`, `Water`, `Food`, `Energy`).
+    pub life_stock: Stock,
+    /// Net balance of this surface on the last resolved turn.
+    pub last_net: Stock,
+    /// Whether life support ran dry last turn.
+    pub in_shortage: bool,
+    /// Supply pod delivery turns in flight.
+    pub supply_due: Vec<u32>,
+    /// Last turn a supply pod arrived.
+    pub last_supply_turn: Option<u32>,
+    /// Completion turns of the 3 goals for this surface.
+    pub goal_done: [Option<u32>; 3],
+    /// Self-sufficient foothold streak.
+    pub foothold_streak: u8,
+    /// Cumulative propellant/logistics export.
+    pub export_total: i64,
+    /// Cumulative astrobiology/science progress.
+    pub science_total: i64,
+    /// Effective construction surcharge in permille.
+    pub cost_permille: i64,
+    /// Effective expedition launch cost.
+    pub ship_cost: Stock,
+    /// Effective supply pod cost.
+    pub supply_cost: Stock,
+    /// Effective supply pod delay in turns.
+    pub supply_delay: u32,
+    /// Whether supply pods route through `MarsLaunchpad`.
+    pub supply_via_mars: bool,
 }
 
 /// What everybody may know about a rival.
@@ -116,6 +165,10 @@ pub struct RivalView {
     pub mars_goals_done: [Option<u32>; MarsGoalId::COUNT],
     /// Turn each Phase 3 goal was completed (the public race).
     pub titan_goals_done: [Option<u32>; TitanGoalId::COUNT],
+    /// Turn each astrobiology pillar was completed (the public race).
+    pub astrobiology_pillars_done: [Option<u32>; AstrobiologyPillar::COUNT],
+    /// Public goal completion turns per unified outer surface (`Ceres`, `Europa`, `Pluto`).
+    pub outer_goals_done: BTreeMap<LayerId, [Option<u32>; 3]>,
 }
 
 /// A relation between two different teams (public information).
@@ -210,6 +263,60 @@ pub struct TitanView {
     pub harvester_permille: i64,
 }
 
+/// Filtered view of a unified outer-system surface (`Ceres`, `Europa`, `Pluto`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OuterSurfaceView {
+    /// Surface layer id.
+    pub layer: LayerId,
+    /// Radius of the surface disc.
+    pub radius: u32,
+    /// Explored tiles, row-major; `None` = never seen.
+    pub tiles: Vec<Option<Tile>>,
+    /// Whether each hex is currently within vision.
+    pub visible: Vec<bool>,
+    /// Row-major start index of each row.
+    pub row_starts: Vec<u32>,
+    /// Own colony and currently visible rival colonies.
+    pub colonies: Vec<(PlayerId, HexCoord)>,
+    /// Own structures and currently visible rival structures.
+    pub structures: Vec<Structure>,
+    /// Current surface hazard/cycle code.
+    pub hazard_level: u8,
+    /// Stable snake_case hazard key.
+    pub hazard_key: &'static str,
+    /// Remaining turns of the active hazard (0 in calm state).
+    pub hazard_turns_left: u8,
+    /// Global surface science/progress metric.
+    pub global_metric: i64,
+    /// Global threshold for the surface's shared science goal.
+    pub global_target: i64,
+}
+
+impl OuterSurfaceView {
+    /// Row-major index of a coordinate, or `None` if off the map.
+    pub fn index_of(&self, c: HexCoord) -> Option<usize> {
+        index_in_disc(self.radius, &self.row_starts, c)
+    }
+
+    /// Tile at `c` if explored.
+    pub fn tile_at(&self, c: HexCoord) -> Option<&Tile> {
+        self.tiles.get(self.index_of(c)?)?.as_ref()
+    }
+
+    /// Whether `c` is currently within vision.
+    pub fn is_visible(&self, c: HexCoord) -> bool {
+        self.index_of(c)
+            .and_then(|i| self.visible.get(i))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Every coordinate of the surface disc in row-major order.
+    pub fn coords(&self) -> Vec<HexCoord> {
+        disc_coords(self.radius)
+    }
+}
+
 impl TitanView {
     /// Row-major index of a coordinate on Titan, or `None` if off the map.
     pub fn index_of(&self, c: HexCoord) -> Option<usize> {
@@ -284,6 +391,10 @@ pub struct PlayerView {
     pub mars: Option<MarsView>,
     /// The Titan layer, once the viewer's expedition arrived.
     pub titan: Option<TitanView>,
+    /// Unified outer-system surface layers (`Ceres`, `Europa`, `Pluto`), present once arrived.
+    pub outer_surfaces: BTreeMap<LayerId, OuterSurfaceView>,
+    /// Winning team players per outer-system layer.
+    pub outer_winners: BTreeMap<LayerId, Vec<PlayerId>>,
 }
 
 fn index_in_disc(radius: u32, row_starts: &[u32], c: HexCoord) -> Option<usize> {
@@ -390,6 +501,36 @@ fn is_visible_in(map: &LunarMap, visible: &[bool], c: HexCoord) -> bool {
         .unwrap_or(false)
 }
 
+fn outer_visible_set(
+    state: &GameState,
+    layer: LayerId,
+    map: &LunarMap,
+    colonies: &BTreeMap<PlayerId, HexCoord>,
+    structures: &BTreeMap<HexCoord, Structure>,
+    viewer: PlayerId,
+) -> Vec<bool> {
+    let mut seen = vec![false; map.len()];
+    let r = state.outer_vision_radius(layer, viewer);
+    for c in colonies
+        .iter()
+        .filter(|(p, _)| **p == viewer || state.shares_vision(viewer, **p))
+        .map(|(_, c)| *c)
+        .chain(
+            structures
+                .values()
+                .filter(|s| s.owner == viewer || state.shares_vision(viewer, s.owner))
+                .map(|s| s.coord),
+        )
+    {
+        for h in c.spiral(r) {
+            if let Some(slot) = map.index_of(h).and_then(|i| seen.get_mut(i)) {
+                *slot = true;
+            }
+        }
+    }
+    seen
+}
+
 impl PlayerView {
     /// Builds the view of `viewer`, or `None` if there is no such player.
     pub fn of(state: &GameState, viewer: PlayerId) -> Option<PlayerView> {
@@ -489,6 +630,127 @@ impl PlayerView {
         let (titan_supply_cost, titan_supply_delay, titan_supply_via_mars) =
             effective_titan_supply(state, viewer, me.superpower);
 
+        let mut outer_surfaces = BTreeMap::new();
+        for (layer, surf) in &state.outer_surfaces {
+            if !surf.colonies.contains_key(&viewer) {
+                continue;
+            }
+            let ps_explored = me
+                .outer_surfaces
+                .get(layer)
+                .map(|ps| ps.explored.as_slice())
+                .unwrap_or(&[]);
+            let vis = outer_visible_set(
+                state,
+                *layer,
+                &surf.map,
+                &surf.colonies,
+                &surf.structures,
+                viewer,
+            );
+            let outer_tiles = surf
+                .map
+                .tiles()
+                .iter()
+                .enumerate()
+                .map(|(i, t)| ps_explored.get(i).copied().unwrap_or(false).then_some(*t))
+                .collect();
+            let colonies = surf
+                .colonies
+                .iter()
+                .filter(|(p, c)| **p == viewer || is_visible_in(&surf.map, &vis, **c))
+                .map(|(p, c)| (*p, *c))
+                .collect();
+            let outer_structures = surf
+                .structures
+                .values()
+                .filter(|s| s.owner == viewer || is_visible_in(&surf.map, &vis, s.coord))
+                .copied()
+                .collect();
+            let hazard_key = match layer {
+                LayerId::Ceres => CeresHazard::from_code(surf.hazard_level)
+                    .unwrap_or(CeresHazard::Calm)
+                    .key(),
+                LayerId::Europa => EuropaCycle::from_code(surf.hazard_level)
+                    .unwrap_or(EuropaCycle::QuietTide)
+                    .key(),
+                _ => "calm",
+            };
+            let global_target = match layer {
+                LayerId::Ceres => ceres_climate::ceres_science_global_target(n),
+                LayerId::Europa => europa_climate::europa_science_global_target(n),
+                _ => 0,
+            };
+            outer_surfaces.insert(
+                *layer,
+                OuterSurfaceView {
+                    layer: *layer,
+                    radius: surf.map.radius(),
+                    tiles: outer_tiles,
+                    visible: vis,
+                    row_starts: surf.map.row_starts().to_vec(),
+                    colonies,
+                    structures: outer_structures,
+                    hazard_level: surf.hazard_level,
+                    hazard_key,
+                    hazard_turns_left: surf.hazard_turns_left,
+                    global_metric: surf.global_metric,
+                    global_target,
+                },
+            );
+        }
+
+        let mut outer_own = BTreeMap::new();
+        for (layer, ps) in &me.outer_surfaces {
+            if *layer == LayerId::Ceres {
+                let (supply_cost, supply_delay, supply_via_mars) =
+                    effective_ceres_supply(state, viewer, me.superpower);
+                outer_own.insert(
+                    *layer,
+                    PlayerOuterView {
+                        arrival: ps.arrival,
+                        life_stock: ps.life_stock,
+                        last_net: ps.last_net,
+                        in_shortage: ps.in_shortage,
+                        supply_due: ps.supply_due.clone(),
+                        last_supply_turn: ps.last_supply_turn,
+                        goal_done: ps.goal_done,
+                        foothold_streak: ps.foothold_streak,
+                        export_total: ps.export_total,
+                        science_total: ps.science_total,
+                        cost_permille: effective_ceres_cost_permille(state, viewer, me.superpower),
+                        ship_cost: effective_ceres_ship_cost(state, viewer, me.superpower),
+                        supply_cost,
+                        supply_delay,
+                        supply_via_mars,
+                    },
+                );
+            } else if *layer == LayerId::Europa {
+                let (supply_cost, supply_delay, via) =
+                    effective_europa_supply(state, viewer, me.superpower);
+                outer_own.insert(
+                    *layer,
+                    PlayerOuterView {
+                        arrival: ps.arrival,
+                        life_stock: ps.life_stock,
+                        last_net: ps.last_net,
+                        in_shortage: ps.in_shortage,
+                        supply_due: ps.supply_due.clone(),
+                        last_supply_turn: ps.last_supply_turn,
+                        goal_done: ps.goal_done,
+                        foothold_streak: ps.foothold_streak,
+                        export_total: ps.export_total,
+                        science_total: ps.science_total,
+                        cost_permille: effective_europa_cost_permille(state, viewer, me.superpower),
+                        ship_cost: effective_europa_ship_cost(state, viewer, me.superpower),
+                        supply_cost,
+                        supply_delay,
+                        supply_via_mars: via.is_some(),
+                    },
+                );
+            }
+        }
+
         Some(PlayerView {
             viewer,
             team: me.team,
@@ -531,6 +793,8 @@ impl PlayerView {
                 titan_supply_via_mars,
                 quota: quota(state.turn, n),
                 share_permille: shadow_share_permille(state.turn, n, me.shade),
+                astrobiology: me.astrobiology,
+                outer_own,
             },
             structures,
             satellites: state.satellites.iter().map(|(i, s)| (*i, *s)).collect(),
@@ -546,6 +810,12 @@ impl PlayerView {
                     goals_done: p.goals.done,
                     mars_goals_done: p.mars_goals.done,
                     titan_goals_done: p.titan_goals.done,
+                    astrobiology_pillars_done: p.astrobiology.completed,
+                    outer_goals_done: p
+                        .outer_surfaces
+                        .iter()
+                        .map(|(l, ps)| (*l, ps.goal_done))
+                        .collect(),
                 })
                 .collect(),
             anomaly: state.anomaly,
@@ -572,6 +842,8 @@ impl PlayerView {
                 .collect(),
             mars,
             titan,
+            outer_surfaces,
+            outer_winners: state.outer_winners.clone(),
         })
     }
 
@@ -617,6 +889,24 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
         .as_ref()
         .filter(|_| has_titan)
         .map(|t| titan_visible_set(state, t, viewer));
+    let outer_visible: BTreeMap<LayerId, Vec<bool>> = state
+        .outer_surfaces
+        .iter()
+        .filter(|(_, surf)| surf.colonies.contains_key(&viewer))
+        .map(|(layer, surf)| {
+            (
+                *layer,
+                outer_visible_set(
+                    state,
+                    *layer,
+                    &surf.map,
+                    &surf.colonies,
+                    &surf.structures,
+                    viewer,
+                ),
+            )
+        })
+        .collect();
 
     events
         .iter()
@@ -631,10 +921,14 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::TitanLifeSupportShortage { player, .. }
             | Event::TitanSupplyRequested { player, .. }
             | Event::TitanSupplyDelivered { player, .. }
+            | Event::SurfaceLifeSupportShortage { player, .. }
+            | Event::SurfaceSupplyRequested { player, .. }
+            | Event::SurfaceSupplyDelivered { player, .. }
             | Event::ReactorHe3Starved { player, .. } => *player == viewer,
             Event::HexContested { contenders, .. }
             | Event::MarsHexContested { contenders, .. }
             | Event::TitanHexContested { contenders, .. }
+            | Event::SurfaceHexContested { contenders, .. }
             | Event::SlotContested { contenders, .. } => contenders.contains(&viewer),
             Event::ConstructionStarted { player, coord, .. }
             | Event::ConstructionCompleted { player, coord, .. }
@@ -656,6 +950,30 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
                 *player == viewer
                     || match (state.titan.as_ref(), titan_visible.as_ref()) {
                         (Some(t), Some(vis)) => is_visible_in(t, vis, *coord),
+                        _ => false,
+                    }
+            }
+            Event::SurfaceConstructionStarted {
+                layer,
+                player,
+                coord,
+                ..
+            }
+            | Event::SurfaceConstructionCompleted {
+                layer,
+                player,
+                coord,
+                ..
+            }
+            | Event::SurfaceStructureDemolished {
+                layer,
+                player,
+                coord,
+                ..
+            } => {
+                *player == viewer
+                    || match (state.outer_surface(*layer), outer_visible.get(layer)) {
+                        (Some(surf), Some(vis)) => is_visible_in(&surf.map, vis, *coord),
                         _ => false,
                     }
             }
@@ -699,6 +1017,12 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::Phase3Completed { .. }
             | Event::SaturnianPioneer { .. }
             | Event::TitanCampaignWon { .. }
+            | Event::AstrobiologyDiscovery { .. }
+            | Event::SurfaceHazardChanged { .. }
+            | Event::SurfaceGoalCompleted { .. }
+            | Event::OuterArrived { .. }
+            | Event::OuterTransitStarted { .. }
+            | Event::OuterCampaignWon { .. }
             | Event::TurnAdvanced { .. } => true,
         })
         .cloned()
@@ -957,6 +1281,172 @@ mod tests {
         assert_eq!(
             visible_events(&ga, PlayerId(0), &ra.events),
             visible_events(&gb, PlayerId(0), &rb.events)
+        );
+    }
+
+    #[test]
+    fn ceres_fog_of_war_outgassing_dawn_surveyor_and_no_leak() {
+        use crate::ceres_climate::CeresHazard;
+        use crate::data::orbit::{OrbitalNode, SatelliteKind};
+        use crate::layer::LayerId;
+
+        let mut g = GameState::new(&GameSetup::ceres_scenario(2028, 2)).expect("ceres");
+        let v_calm = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .outer_surfaces
+            .remove(&LayerId::Ceres)
+            .expect("ceres view");
+        let calm_vis = v_calm.visible.iter().filter(|b| **b).count();
+        assert!(v_calm.colonies.iter().all(|(p, _)| *p == PlayerId(0)));
+
+        // VaporOutgassing trims optical vision; DawnSurveyor restores it.
+        g.outer_surface_mut(LayerId::Ceres).unwrap().hazard_level =
+            CeresHazard::VaporOutgassing.code();
+        g.outer_surface_mut(LayerId::Ceres)
+            .unwrap()
+            .hazard_turns_left = 3;
+        let v_gas = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .outer_surfaces
+            .remove(&LayerId::Ceres)
+            .expect("ceres view");
+        let gas_vis = v_gas.visible.iter().filter(|b| **b).count();
+        assert!(gas_vis < calm_vis);
+
+        g.satellites.insert(
+            901,
+            Satellite {
+                owner: PlayerId(0),
+                kind: SatelliteKind::DawnSurveyor,
+                node: OrbitalNode::CeresOrbit,
+                arrival_turn: g.turn(),
+            },
+        );
+        let v_dawn = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .outer_surfaces
+            .remove(&LayerId::Ceres)
+            .expect("ceres view");
+        let dawn_vis = v_dawn.visible.iter().filter(|b| **b).count();
+        assert_eq!(dawn_vis, calm_vis);
+
+        // Order error leak check on hidden Ceres hexes.
+        let hidden = g
+            .outer_surface(LayerId::Ceres)
+            .expect("ceres")
+            .map
+            .coords()
+            .into_iter()
+            .find(|c| {
+                v_dawn.tile_at(*c).is_none()
+                    && g.outer_surface(LayerId::Ceres)
+                        .expect("ceres")
+                        .map
+                        .get(*c)
+                        .is_some_and(|t| t.terrain.is_buildable())
+            })
+            .expect("hidden ceres hex");
+        let mut g2 = g.clone();
+        g2.outer_surface_mut(LayerId::Ceres)
+            .unwrap()
+            .structures
+            .insert(
+                hidden,
+                Structure {
+                    kind: StructureKind::Outpost,
+                    owner: PlayerId(1),
+                    coord: hidden,
+                    build_left: 0,
+                },
+            );
+        let sub = Submission {
+            player: PlayerId(0),
+            orders: vec![Order::BuildSurface {
+                layer: LayerId::Ceres,
+                kind: StructureKind::Outpost,
+                coord: hidden,
+            }],
+        };
+        let ra = resolve_turn(&mut g, std::slice::from_ref(&sub)).expect("resolve");
+        let rb = resolve_turn(&mut g2, &[sub]).expect("resolve");
+        assert_eq!(
+            visible_events(&g, PlayerId(0), &ra.events),
+            visible_events(&g2, PlayerId(0), &rb.events)
+        );
+    }
+
+    #[test]
+    fn europa_fog_of_war_clipper_vision_and_no_leak() {
+        use crate::data::orbit::{OrbitalNode, SatelliteKind};
+        use crate::layer::LayerId;
+
+        let mut g = GameState::new(&GameSetup::europa_scenario(2028, 2)).expect("europa");
+        let v_base = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .outer_surfaces
+            .remove(&LayerId::Europa)
+            .expect("europa view");
+        let base_vis = v_base.visible.iter().filter(|b| **b).count();
+        assert!(v_base.colonies.iter().all(|(p, _)| *p == PlayerId(0)));
+
+        g.satellites.insert(
+            902,
+            Satellite {
+                owner: PlayerId(0),
+                kind: SatelliteKind::ClipperProbe,
+                node: OrbitalNode::JovianFlyby,
+                arrival_turn: g.turn(),
+            },
+        );
+        let v_clipper = PlayerView::of(&g, PlayerId(0))
+            .expect("view")
+            .outer_surfaces
+            .remove(&LayerId::Europa)
+            .expect("europa view");
+        let clipper_vis = v_clipper.visible.iter().filter(|b| **b).count();
+        assert!(clipper_vis > base_vis, "ClipperProbe expands Europa vision");
+
+        let hidden = g
+            .outer_surface(LayerId::Europa)
+            .expect("europa")
+            .map
+            .coords()
+            .into_iter()
+            .find(|c| {
+                v_clipper.tile_at(*c).is_none()
+                    && g.outer_surface(LayerId::Europa)
+                        .expect("europa")
+                        .map
+                        .get(*c)
+                        .is_some_and(|t| t.terrain.is_buildable())
+            })
+            .expect("hidden europa hex");
+        let mut g2 = g.clone();
+        g2.outer_surface_mut(LayerId::Europa)
+            .unwrap()
+            .structures
+            .insert(
+                hidden,
+                Structure {
+                    kind: StructureKind::Outpost,
+                    owner: PlayerId(1),
+                    coord: hidden,
+                    build_left: 0,
+                },
+            );
+        let sub = Submission {
+            player: PlayerId(0),
+            orders: vec![Order::BuildSurface {
+                layer: LayerId::Europa,
+                kind: StructureKind::Outpost,
+                coord: hidden,
+            }],
+        };
+        let ra = resolve_turn(&mut g, std::slice::from_ref(&sub)).expect("resolve");
+        let rb = resolve_turn(&mut g2, &[sub]).expect("resolve");
+        assert_eq!(
+            visible_events(&g, PlayerId(0), &ra.events),
+            visible_events(&g2, PlayerId(0), &rb.events)
         );
     }
 }

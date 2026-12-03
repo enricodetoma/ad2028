@@ -22,11 +22,15 @@ pub enum OrbitalNode {
     MarsOrbit = 6,
     /// Low Titan / Saturnian orbit (radar orbiters and Saturn supply depots).
     TitanOrbit = 7,
+    /// Ceres orbit (Dawn surveyor probes and Main Belt logistics beacons).
+    CeresOrbit = 8,
+    /// Jovian / Europa flyby orbit (Europa Clipper probes and radiation-shielding relays).
+    JovianFlyby = 9,
 }
 
 impl OrbitalNode {
     /// All nodes in code order.
-    pub const ALL: [OrbitalNode; 8] = [
+    pub const ALL: [OrbitalNode; 10] = [
         OrbitalNode::LunarOrbit,
         OrbitalNode::L1,
         OrbitalNode::L2,
@@ -35,6 +39,8 @@ impl OrbitalNode {
         OrbitalNode::L5,
         OrbitalNode::MarsOrbit,
         OrbitalNode::TitanOrbit,
+        OrbitalNode::CeresOrbit,
+        OrbitalNode::JovianFlyby,
     ];
 
     /// Stable snake_case key; locale keys are `orbit.<key>.name`.
@@ -48,6 +54,8 @@ impl OrbitalNode {
             OrbitalNode::L5 => "l5",
             OrbitalNode::MarsOrbit => "mars_orbit",
             OrbitalNode::TitanOrbit => "titan_orbit",
+            OrbitalNode::CeresOrbit => "ceres_orbit",
+            OrbitalNode::JovianFlyby => "jovian_flyby",
         }
     }
 
@@ -67,6 +75,8 @@ impl OrbitalNode {
             5 => Some(OrbitalNode::L5),
             6 => Some(OrbitalNode::MarsOrbit),
             7 => Some(OrbitalNode::TitanOrbit),
+            8 => Some(OrbitalNode::CeresOrbit),
+            9 => Some(OrbitalNode::JovianFlyby),
             _ => None,
         }
     }
@@ -80,14 +90,20 @@ impl OrbitalNode {
             OrbitalNode::L3 | OrbitalNode::L4 | OrbitalNode::L5 => 8,
             OrbitalNode::MarsOrbit => 16,
             OrbitalNode::TitanOrbit => 16,
+            OrbitalNode::CeresOrbit => 14,
+            OrbitalNode::JovianFlyby => 14,
         }
     }
 
-    /// Turns of flight from the Moon (or from Titan for `TitanOrbit`).
+    /// Turns of flight from the Moon (or local orbital drydock/spaceport).
     pub const fn transit_turns(self) -> u32 {
         match self {
             OrbitalNode::LunarOrbit => 1,
-            OrbitalNode::L1 | OrbitalNode::L2 | OrbitalNode::TitanOrbit => 2,
+            OrbitalNode::L1
+            | OrbitalNode::L2
+            | OrbitalNode::TitanOrbit
+            | OrbitalNode::CeresOrbit
+            | OrbitalNode::JovianFlyby => 2,
             OrbitalNode::L4 | OrbitalNode::L5 => 3,
             OrbitalNode::L3 | OrbitalNode::MarsOrbit => 4,
         }
@@ -112,11 +128,19 @@ pub enum SatelliteKind {
     RadarOrbiter = 5,
     /// Cuts Titan construction surcharge and boosts `TitanSpaceport` export throughput at `TitanOrbit`.
     SaturnDepot = 6,
+    /// Expands Ceres vision during vapor outgassing and adds prebiotic science at `CeresOrbit`.
+    DawnSurveyor = 7,
+    /// Mitigates `BeltDebrisShower` upkeep and trims Ceres/outer construction surcharges at `CeresOrbit`.
+    BeltBeacon = 8,
+    /// Expands Europa vision (`+1` hex) and boosts sub-ice ocean science at `JovianFlyby`.
+    ClipperProbe = 9,
+    /// Mitigates `RadiationStorm` upkeep and trims Europa construction surcharges at `JovianFlyby`.
+    JovianRelay = 10,
 }
 
 impl SatelliteKind {
     /// All kinds in code order.
-    pub const ALL: [SatelliteKind; 7] = [
+    pub const ALL: [SatelliteKind; 11] = [
         SatelliteKind::SolarShade,
         SatelliteKind::RelayPower,
         SatelliteKind::ShipyardModule,
@@ -124,6 +148,10 @@ impl SatelliteKind {
         SatelliteKind::MarsComms,
         SatelliteKind::RadarOrbiter,
         SatelliteKind::SaturnDepot,
+        SatelliteKind::DawnSurveyor,
+        SatelliteKind::BeltBeacon,
+        SatelliteKind::ClipperProbe,
+        SatelliteKind::JovianRelay,
     ];
 
     /// Stable snake_case key; locale keys are `satellite.<key>.name`.
@@ -136,6 +164,10 @@ impl SatelliteKind {
             SatelliteKind::MarsComms => "mars_comms",
             SatelliteKind::RadarOrbiter => "radar_orbiter",
             SatelliteKind::SaturnDepot => "saturn_depot",
+            SatelliteKind::DawnSurveyor => "dawn_surveyor",
+            SatelliteKind::BeltBeacon => "belt_beacon",
+            SatelliteKind::ClipperProbe => "clipper_probe",
+            SatelliteKind::JovianRelay => "jovian_relay",
         }
     }
 
@@ -154,11 +186,15 @@ impl SatelliteKind {
             4 => Some(SatelliteKind::MarsComms),
             5 => Some(SatelliteKind::RadarOrbiter),
             6 => Some(SatelliteKind::SaturnDepot),
+            7 => Some(SatelliteKind::DawnSurveyor),
+            8 => Some(SatelliteKind::BeltBeacon),
+            9 => Some(SatelliteKind::ClipperProbe),
+            10 => Some(SatelliteKind::JovianRelay),
             _ => None,
         }
     }
 
-    /// Manufacturing cost (needs a Factory on Moon, or launched directly by TitanSpaceport).
+    /// Manufacturing cost (needs a Factory on Moon, or launched directly by TitanSpaceport/BeltDrydock/JovianLaunchpad).
     pub const fn cost(self) -> Stock {
         match self {
             SatelliteKind::SolarShade => Stock::ZERO.with(R::Minerals, 70).with(R::Credits, 60),
@@ -171,6 +207,10 @@ impl SatelliteKind {
             SatelliteKind::MarsComms => Stock::ZERO.with(R::Minerals, 80).with(R::Credits, 70),
             SatelliteKind::RadarOrbiter => Stock::ZERO.with(R::Minerals, 75).with(R::Credits, 75),
             SatelliteKind::SaturnDepot => Stock::ZERO.with(R::Minerals, 95).with(R::Credits, 85),
+            SatelliteKind::DawnSurveyor => Stock::ZERO.with(R::Minerals, 70).with(R::Credits, 70),
+            SatelliteKind::BeltBeacon => Stock::ZERO.with(R::Minerals, 85).with(R::Credits, 80),
+            SatelliteKind::ClipperProbe => Stock::ZERO.with(R::Minerals, 80).with(R::Credits, 80),
+            SatelliteKind::JovianRelay => Stock::ZERO.with(R::Minerals, 90).with(R::Credits, 90),
         }
     }
 
@@ -184,6 +224,10 @@ impl SatelliteKind {
             SatelliteKind::MarsComms => Stock::ZERO.with(R::Energy, 1),
             SatelliteKind::RadarOrbiter => Stock::ZERO.with(R::Energy, 1),
             SatelliteKind::SaturnDepot => Stock::ZERO.with(R::Energy, 2),
+            SatelliteKind::DawnSurveyor => Stock::ZERO.with(R::Energy, 1),
+            SatelliteKind::BeltBeacon => Stock::ZERO.with(R::Energy, 1),
+            SatelliteKind::ClipperProbe => Stock::ZERO.with(R::Energy, 1),
+            SatelliteKind::JovianRelay => Stock::ZERO.with(R::Energy, 2),
         }
     }
 }
@@ -223,3 +267,21 @@ pub const SATURN_DEPOT_DISCOUNT_CAP_PM: i64 = 350;
 pub const SATURN_DEPOT_EXPORT_BONUS: i64 = 4;
 /// Cap on the `SaturnDepot` export bonus per turn.
 pub const SATURN_DEPOT_EXPORT_CAP: i64 = 8;
+/// Launches per turn per operational `BeltDrydock` on Ceres.
+pub const BELT_DRYDOCK_CAPACITY: u32 = 1;
+/// Launch cost from a Ceres `BeltDrydock` to `CeresOrbit` (before superpower scaling).
+pub const BELT_DRYDOCK_LAUNCH_COST: Stock =
+    Stock::ZERO.with(R::Propellant, 12).with(R::Credits, 15);
+/// Ceres construction surcharge reduction (permille) per active `BeltBeacon` at `CeresOrbit`.
+pub const BELT_BEACON_DISCOUNT_PM: i64 = 150;
+/// Cap on the `BeltBeacon` construction surcharge reduction (permille).
+pub const BELT_BEACON_DISCOUNT_CAP_PM: i64 = 300;
+/// Launches per turn per operational `JovianLaunchpad` on Europa.
+pub const JOVIAN_LAUNCHPAD_CAPACITY: u32 = 1;
+/// Launch cost from a Europa `JovianLaunchpad` to `JovianFlyby` (before superpower scaling).
+pub const JOVIAN_LAUNCHPAD_LAUNCH_COST: Stock =
+    Stock::ZERO.with(R::Propellant, 15).with(R::Credits, 20);
+/// Europa construction surcharge reduction (permille) per active `JovianRelay` at `JovianFlyby`.
+pub const JOVIAN_RELAY_DISCOUNT_PM: i64 = 150;
+/// Cap on the `JovianRelay` construction surcharge reduction (permille).
+pub const JOVIAN_RELAY_DISCOUNT_CAP_PM: i64 = 300;

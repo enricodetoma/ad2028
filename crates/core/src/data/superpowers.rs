@@ -255,4 +255,79 @@ impl Superpower {
             _ => Stock::ZERO,
         }
     }
+
+    /// Ceres expedition ship cost multiplier (permille).
+    pub const fn ceres_ship_cost_permille(self) -> i64 {
+        match self {
+            Superpower::Usa => 800,
+            _ => 1000,
+        }
+    }
+
+    /// Extra construction time reduction on Ceres (offsets Ceres's +1 turn surcharge for China).
+    pub const fn ceres_build_turns_bonus(self) -> u8 {
+        match self {
+            Superpower::China => 1,
+            _ => 0,
+        }
+    }
+
+    /// Multiplier (permille) on Ceres `BrineExtractor` / `OrganicClayLab` / `DawnSurveyor` science yield.
+    pub const fn ceres_science_permille(self) -> i64 {
+        match self {
+            Superpower::Eu => 1250,
+            Superpower::Usa => 1150,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `CERES_COST_PERMILLE` construction surcharge.
+    pub const fn ceres_cost_permille_bonus(self) -> i64 {
+        match self {
+            Superpower::India => 950,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `BeltDrydock` propellant export yield on Ceres.
+    pub const fn ceres_export_permille(self) -> i64 {
+        match self {
+            Superpower::PrivateConsortium => 1250,
+            Superpower::Usa => 1150,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on Europa `CryobotDock` / `AstroBioLab` / `ClipperProbe` science yield.
+    pub const fn europa_science_permille(self) -> i64 {
+        match self {
+            Superpower::Eu => 1250,
+            Superpower::Usa => 1150,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `IceVaultHabitat` construction cost on Europa.
+    pub const fn europa_ice_vault_permille(self) -> i64 {
+        match self {
+            Superpower::China => 750,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `EUROPA_COST_PERMILLE` construction surcharge.
+    pub const fn europa_cost_permille_bonus(self) -> i64 {
+        match self {
+            Superpower::India => 940,
+            _ => 1000,
+        }
+    }
+
+    /// Multiplier (permille) on `RadiolysisCollector` propellant/oxygen output on Europa.
+    pub const fn europa_radiolysis_permille(self) -> i64 {
+        match self {
+            Superpower::PrivateConsortium => 1250,
+            _ => 1000,
+        }
+    }
 }

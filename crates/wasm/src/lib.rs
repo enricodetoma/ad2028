@@ -116,6 +116,7 @@ pub fn code_table() -> Vec<u8> {
         Terrain::CraterRim,
         Terrain::Peak,
         Terrain::HydrocarbonSea,
+        Terrain::ChaosIce,
     ]
     .map(Terrain::code);
     let light = [
@@ -123,6 +124,8 @@ pub fn code_table() -> Vec<u8> {
         Light::EternalLight,
         Light::PermanentShadow,
         Light::DenseHaze,
+        Light::DimSolar,
+        Light::JovianDim,
     ]
     .map(Light::code);
     let deposit = [
@@ -133,6 +136,10 @@ pub fn code_table() -> Vec<u8> {
         DepositKind::HydrocarbonLake,
         DepositKind::TholinDunes,
         DepositKind::CryoVent,
+        DepositKind::BrineFacula,
+        DepositKind::OrganicClay,
+        DepositKind::LineaeCrack,
+        DepositKind::PlumeVent,
     ]
     .map(DepositKind::code);
     let mut out = vec![terrain.len() as u8, light.len() as u8, deposit.len() as u8];
@@ -176,7 +183,7 @@ mod tests {
     #[test]
     fn code_table_is_self_describing() {
         let t = code_table();
-        assert_eq!(&t[..3], &[6, 4, 7]);
-        assert_eq!(t.len(), 3 + 6 + 4 + 7);
+        assert_eq!(&t[..3], &[7, 6, 11]);
+        assert_eq!(t.len(), 3 + 7 + 6 + 11);
     }
 }

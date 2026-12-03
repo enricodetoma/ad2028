@@ -22,6 +22,8 @@ pub enum Terrain {
     Peak = 4,
     /// Liquid hydrocarbon sea or lake basin on Titan (non-buildable except harvesters).
     HydrocarbonSea = 5,
+    /// Disrupted icy chaos terrain on Europa (non-buildable except subsurface plume docks).
+    ChaosIce = 6,
 }
 
 impl Terrain {
@@ -48,6 +50,10 @@ pub enum Light {
     PermanentShadow = 2,
     /// Thick cryogenic photochemical haze (zero effective solar power on Titan).
     DenseHaze = 3,
+    /// Weak inner Main Belt sunlight (~13% of Earth flux on Ceres).
+    DimSolar = 4,
+    /// Faint Jovian sunlight (~3.7% of Earth flux on Europa; zero solar array yield).
+    JovianDim = 5,
 }
 
 impl Light {
@@ -75,11 +81,19 @@ pub enum DepositKind {
     TholinDunes = 5,
     /// Cryovolcanic fracture vent into Titan's subsurface water–ammonia ocean.
     CryoVent = 6,
+    /// Bright sodium-carbonate brine evaporite dome on Ceres (Occator / Cerealia Facula).
+    BrineFacula = 7,
+    /// Indigenous aliphatic organic-bearing ammoniated clay on Ceres (Ernutet Crater).
+    OrganicClay = 8,
+    /// Tidally flexed double-ridge tectonic crack on Europa (`TidalHarness` site).
+    LineaeCrack = 9,
+    /// Cryovolcanic brine plume vent through Europa's ice shell (`CryobotDock` site).
+    PlumeVent = 10,
 }
 
 impl DepositKind {
     /// All deposit kinds in code order.
-    pub const ALL: [DepositKind; 7] = [
+    pub const ALL: [DepositKind; 11] = [
         DepositKind::WaterIce,
         DepositKind::Helium3,
         DepositKind::Minerals,
@@ -87,6 +101,10 @@ impl DepositKind {
         DepositKind::HydrocarbonLake,
         DepositKind::TholinDunes,
         DepositKind::CryoVent,
+        DepositKind::BrineFacula,
+        DepositKind::OrganicClay,
+        DepositKind::LineaeCrack,
+        DepositKind::PlumeVent,
     ];
 
     /// Stable numeric code.
@@ -104,6 +122,10 @@ impl DepositKind {
             DepositKind::HydrocarbonLake => "hydrocarbon_lake",
             DepositKind::TholinDunes => "tholin_dunes",
             DepositKind::CryoVent => "cryo_vent",
+            DepositKind::BrineFacula => "brine_facula",
+            DepositKind::OrganicClay => "organic_clay",
+            DepositKind::LineaeCrack => "lineae_crack",
+            DepositKind::PlumeVent => "plume_vent",
         }
     }
 }

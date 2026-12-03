@@ -2,7 +2,7 @@
 
 use ad2028_sim::{drift, run_batch, summarize, Baseline, BatchConfig, Difficulty, SimMode};
 
-const USAGE: &str = "usage: sim [--games N] [--players P[,P...]] [--seed S] [--radius R] [--max-turns T]\n           [--difficulty easy,normal,hard] [--mode phase1|full|mars|grand|titan] [--jobs auto|N] [--format text|json|csv]\n       sim --check FILE [--jobs auto|N]            compare a run with a baseline (exit 1 on drift)\n       sim --write-baseline FILE [run options]     record the current run as the baseline";
+const USAGE: &str = "usage: sim [--games N] [--players P[,P...]] [--seed S] [--radius R] [--max-turns T]\n           [--difficulty easy,normal,hard] [--mode phase1|full|mars|grand|titan|ceres|europa] [--jobs auto|N] [--format text|json|csv]\n       sim --check FILE [--jobs auto|N]            compare a run with a baseline (exit 1 on drift)\n       sim --write-baseline FILE [run options]     record the current run as the baseline";
 
 fn parse<T: std::str::FromStr>(name: &str, v: Option<String>) -> Result<T, String> {
     v.ok_or_else(|| format!("missing value for {name}"))?

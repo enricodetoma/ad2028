@@ -1293,6 +1293,8 @@ fn building_kinds_have_consistent_tables() {
                 buildings::available_on(k, crate::LayerId::Moon)
                     || buildings::available_on(k, crate::LayerId::Mars)
                     || buildings::available_on(k, crate::LayerId::Titan)
+                    || buildings::available_on(k, crate::LayerId::Ceres)
+                    || buildings::available_on(k, crate::LayerId::Europa)
             );
             assert!(buildings::build_turns(k) >= 1);
         }
@@ -1305,6 +1307,12 @@ fn building_kinds_have_consistent_tables() {
     }
     for k in buildings::TITAN_BUILDABLE {
         assert!(buildings::available_on(k, crate::LayerId::Titan));
+    }
+    for k in buildings::CERES_BUILDABLE {
+        assert!(buildings::available_on(k, crate::LayerId::Ceres));
+    }
+    for k in buildings::EUROPA_BUILDABLE {
+        assert!(buildings::available_on(k, crate::LayerId::Europa));
     }
     for n in OrbitalNode::ALL {
         assert_eq!(OrbitalNode::from_code(n.code()), Some(n));
@@ -1372,7 +1380,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 13_770_232_214_394_259_746;
+const GOLDEN_SCRIPTED_GAME: u64 = 17_912_071_429_296_554_413;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -2905,4 +2913,611 @@ fn all_three_titan_goals_complete_and_award_titan_victory() {
         g.titan_pioneers().is_empty(),
         "TitanScenario skips SaturnianPioneer"
     );
+}
+
+#[test]
+fn biodata_resource_and_outer_surface_foundations() {
+    use crate::astrobiology::{AstrobiologyPillar, InterstellarTech};
+    use crate::layer::LayerId;
+    use crate::state::{PlayerSurfaceState, SurfaceMapState};
+    use crate::view::{visible_events, PlayerView};
+
+    assert_eq!(R::COUNT, 10);
+    assert_eq!(R::BioData.code(), 9);
+    assert_eq!(R::BioData.key(), "bio_data");
+
+    assert_eq!(LayerId::ALL.len(), 7);
+    for l in [LayerId::Ceres, LayerId::Europa, LayerId::Pluto] {
+        assert_eq!(LayerId::from_code(l.code()), Some(l));
+        assert!(l.is_surface());
+        assert!(l.is_outer_surface());
+    }
+    assert!(!LayerId::Moon.is_outer_surface());
+    assert!(!LayerId::Mars.is_outer_surface());
+    assert!(!LayerId::Titan.is_outer_surface());
+    assert!(!LayerId::Orbit.is_outer_surface());
+
+    let mut g = game(2);
+    let base_hash = g.state_hash();
+
+    // BioData negative balance is clamped to 0 during economy resolution.
+    g.players[0].stock = g.players[0].stock.with(R::BioData, -5);
+    run(&mut g, &[]);
+    assert_eq!(g.players()[0].stock.get(R::BioData), 0);
+
+    // Astrobiology unlock updates OwnView, RivalView, and visible_events publicly.
+    let turn = g.turn();
+    assert!(g.players[0]
+        .astrobiology
+        .unlock_pillar(AstrobiologyPillar::Ceres, turn));
+    assert_ne!(g.state_hash(), base_hash);
+    let v0 = PlayerView::of(&g, PlayerId(0)).expect("v0");
+    let v1 = PlayerView::of(&g, PlayerId(1)).expect("v1");
+    assert!(v0
+        .own
+        .astrobiology
+        .has_tech(InterstellarTech::BioRegenEcology));
+    assert_eq!(
+        v1.rivals[0].astrobiology_pillars_done[usize::from(AstrobiologyPillar::Ceres.code())],
+        Some(g.turn())
+    );
+    let ev = Event::AstrobiologyDiscovery {
+        player: PlayerId(0),
+        pillar: AstrobiologyPillar::Ceres,
+        tech: InterstellarTech::BioRegenEcology,
+    };
+    assert_eq!(visible_events(&g, PlayerId(1), &[ev]).len(), 1);
+
+    // Unified outer surface state participates in vision and hashing.
+    let ceres_map = crate::mapgen::generate(&crate::MapParams {
+        seed: 99,
+        radius: crate::data::mapgen::MIN_RADIUS,
+        players: 2,
+    })
+    .expect("map");
+    let c0 = ceres_map.starts()[0].coord;
+    let tiles_len = ceres_map.len();
+    let mut surf = SurfaceMapState::new(ceres_map);
+    surf.colonies.insert(PlayerId(0), c0);
+    g.outer_surfaces.insert(LayerId::Ceres, surf);
+    g.players[0].outer_surfaces.insert(
+        LayerId::Ceres,
+        PlayerSurfaceState {
+            arrival: Some(turn),
+            explored: vec![false; tiles_len],
+            ..Default::default()
+        },
+    );
+    g.update_vision();
+    assert!(g.players()[0]
+        .outer_surfaces
+        .get(&LayerId::Ceres)
+        .is_some_and(|ps| ps.explored.iter().any(|e| *e)));
+
+    // Unified outer-surface orders are accepted into canonical validation and cleanly reject in E0.
+    let events = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![
+                Order::BuildSurface {
+                    layer: LayerId::Ceres,
+                    kind: K::Outpost,
+                    coord: c0,
+                },
+                Order::DemolishSurface {
+                    layer: LayerId::Ceres,
+                    coord: c0,
+                },
+                Order::LaunchExpedition {
+                    target: LayerId::Ceres,
+                },
+                Order::SendSupply {
+                    target: LayerId::Ceres,
+                },
+                Order::LaunchInterstellarExpedition,
+            ],
+        )],
+    );
+    assert_eq!(rejects(&events).len(), 5);
+}
+
+fn ceres_site(state: &GameState, p: u8, kind: K, skip: &[HexCoord]) -> HexCoord {
+    let surf = state.outer_surface(crate::LayerId::Ceres).expect("ceres");
+    let colony = surf.colonies[&PlayerId(p)];
+    surf.map
+        .coords()
+        .into_iter()
+        .filter(|c| *c != colony && !skip.contains(c) && !surf.structures.contains_key(c))
+        .filter(|c| {
+            surf.map
+                .get(*c)
+                .is_some_and(|t| buildings::allowed_on(kind, t))
+        })
+        .filter(|c| {
+            c.distance(colony) <= rules::BUILD_MAX_RANGE
+                || surf.structures.values().any(|s| {
+                    s.owner == PlayerId(p) && s.coord.distance(*c) <= rules::BUILD_MAX_RANGE
+                })
+        })
+        .min_by_key(|c| (c.distance(colony), *c))
+        .expect("ceres site")
+}
+
+fn put_ceres(state: &mut GameState, p: u8, kind: K, coord: HexCoord) {
+    state
+        .outer_surface_mut(crate::LayerId::Ceres)
+        .expect("ceres")
+        .structures
+        .insert(
+            coord,
+            Structure {
+                kind,
+                owner: PlayerId(p),
+                coord,
+                build_left: 0,
+            },
+        );
+}
+
+#[test]
+fn ceres_layer_is_deterministic_and_has_fair_starts() {
+    use crate::map::{DepositKind, Light};
+    let a = crate::layer::generate_ceres(2028, 4).expect("ceres a");
+    let b = crate::layer::generate_ceres(2028, 4).expect("ceres b");
+    assert_eq!(a.state_hash(), b.state_hash());
+    for tile in a.tiles() {
+        assert_eq!(tile.light, Light::DimSolar);
+        assert!(tile.deposit.is_none_or(|d| d.kind != DepositKind::Helium3));
+    }
+    for s in a.starts() {
+        for dep in [
+            DepositKind::WaterIce,
+            DepositKind::Minerals,
+            DepositKind::BrineFacula,
+            DepositKind::OrganicClay,
+        ] {
+            let found = s.coord.spiral(rules::BUILD_MAX_RANGE).into_iter().any(|c| {
+                c != s.coord
+                    && a.get(c)
+                        .is_some_and(|t| t.deposit.is_some_and(|d| d.kind == dep))
+            });
+            assert!(found, "missing {dep:?} near Ceres start {:?}", s.coord);
+        }
+    }
+}
+
+#[test]
+fn ceres_dim_solar_hazards_and_supply_isolation_work() {
+    use crate::ceres_climate::CeresHazard;
+    use crate::layer::LayerId;
+
+    let mut g = GameState::new(&GameSetup::ceres_scenario(2028, 2)).expect("ceres");
+    let h_solar = ceres_site(&g, 0, K::SolarArray, &[]);
+    let h_conc = ceres_site(&g, 0, K::SolarConcentrator, &[h_solar]);
+    let h_brine = ceres_site(&g, 0, K::BrineExtractor, &[h_solar, h_conc]);
+    put_ceres(&mut g, 0, K::SolarArray, h_solar);
+    put_ceres(&mut g, 0, K::SolarConcentrator, h_conc);
+    put_ceres(&mut g, 0, K::BrineExtractor, h_brine);
+
+    run(&mut g, &[]);
+    let calm_e = g.players()[0].outer_surfaces[&LayerId::Ceres]
+        .last_net
+        .get(R::Energy);
+    let calm_w = g.players()[0].outer_surfaces[&LayerId::Ceres]
+        .last_net
+        .get(R::Water);
+
+    // BeltDebrisShower spikes Energy upkeep; BeltBeacon mitigates it.
+    g.outer_surface_mut(LayerId::Ceres).unwrap().hazard_level =
+        CeresHazard::BeltDebrisShower.code();
+    g.outer_surface_mut(LayerId::Ceres)
+        .unwrap()
+        .hazard_turns_left = 3;
+    run(&mut g, &[]);
+    let debris_e = g.players()[0].outer_surfaces[&LayerId::Ceres]
+        .last_net
+        .get(R::Energy);
+    assert!(debris_e < calm_e, "debris shower spikes energy upkeep");
+
+    g.satellites.insert(
+        999,
+        Satellite {
+            owner: PlayerId(0),
+            kind: SatelliteKind::BeltBeacon,
+            node: OrbitalNode::CeresOrbit,
+            arrival_turn: g.turn(),
+        },
+    );
+    run(&mut g, &[]);
+    let beacon_e = g.players()[0].outer_surfaces[&LayerId::Ceres]
+        .last_net
+        .get(R::Energy);
+    assert!(beacon_e > debris_e, "BeltBeacon mitigates debris upkeep");
+
+    // VaporOutgassing boosts BrineExtractor yield.
+    g.outer_surface_mut(LayerId::Ceres).unwrap().hazard_level = CeresHazard::VaporOutgassing.code();
+    g.outer_surface_mut(LayerId::Ceres)
+        .unwrap()
+        .hazard_turns_left = 3;
+    run(&mut g, &[]);
+    let gas_w = g.players()[0].outer_surfaces[&LayerId::Ceres]
+        .last_net
+        .get(R::Water);
+    assert!(gas_w > calm_w, "VaporOutgassing boosts brine water output");
+
+    // Ceres life support is isolated from lunar stock and resupplied by SendSupply(Ceres).
+    g.players[0]
+        .outer_surfaces
+        .get_mut(&LayerId::Ceres)
+        .unwrap()
+        .life_stock = Stock::ZERO;
+    g.players[0].stock = g.players[0]
+        .stock
+        .with(R::Oxygen, 5000)
+        .with(R::Water, 5000)
+        .with(R::Food, 5000)
+        .with(R::Energy, 5000);
+    let h_hab = ceres_site(&g, 0, K::Habitat, &[h_solar, h_conc, h_brine]);
+    put_ceres(&mut g, 0, K::Habitat, h_hab);
+    let ev = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::SendSupply {
+                target: LayerId::Ceres,
+            }],
+        )],
+    );
+    assert!(g.players()[0].outer_surfaces[&LayerId::Ceres].in_shortage);
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        Event::SurfaceLifeSupportShortage {
+            layer: LayerId::Ceres,
+            player,
+            ..
+        } if *player == PlayerId(0)
+    )));
+}
+
+#[test]
+fn all_three_ceres_goals_complete_unlock_pillar1_and_win() {
+    use crate::astrobiology::{AstrobiologyPillar, InterstellarTech};
+    use crate::layer::LayerId;
+
+    let mut g = GameState::new(&GameSetup::ceres_scenario(2028, 2)).expect("ceres");
+    let mut used = Vec::new();
+    for kind in [
+        K::Habitat,
+        K::IceMiner,
+        K::Electrolyzer,
+        K::Greenhouse,
+        K::SolarConcentrator,
+        K::RtgArray,
+        K::RtgArray,
+        K::BrineExtractor,
+        K::OrganicClayLab,
+        K::BeltDrydock,
+    ] {
+        let c = ceres_site(&g, 0, kind, &used);
+        used.push(c);
+        put_ceres(&mut g, 0, kind, c);
+    }
+
+    let mut won = false;
+    let mut discovered = false;
+    for _ in 0..20 {
+        g.players[0]
+            .outer_surfaces
+            .get_mut(&LayerId::Ceres)
+            .unwrap()
+            .life_stock = rules::CERES_LANDING_LIFE_SUPPORT;
+        let ev = run(&mut g, &[]);
+        if ev.iter().any(|e| {
+            matches!(
+                e,
+                Event::AstrobiologyDiscovery {
+                    player,
+                    pillar: AstrobiologyPillar::Ceres,
+                    tech: InterstellarTech::BioRegenEcology
+                } if *player == PlayerId(0)
+            )
+        }) {
+            discovered = true;
+        }
+        if ev.iter().any(|e| {
+            matches!(
+                e,
+                Event::OuterCampaignWon {
+                    layer: LayerId::Ceres,
+                    player
+                } if *player == PlayerId(0)
+            )
+        }) {
+            won = true;
+            break;
+        }
+    }
+    assert!(
+        discovered,
+        "Ceres astrobiology pillar 1 unlocks BioRegenEcology"
+    );
+    assert!(won, "player 0 wins standalone Ceres scenario");
+    assert!(g.players()[0]
+        .astrobiology
+        .has_tech(InterstellarTech::BioRegenEcology));
+    assert_eq!(g.outer_winners(LayerId::Ceres), &[PlayerId(0)]);
+}
+
+fn europa_site(state: &GameState, p: u8, kind: K, skip: &[HexCoord]) -> HexCoord {
+    let surf = state.outer_surface(crate::LayerId::Europa).expect("europa");
+    let colony = surf.colonies[&PlayerId(p)];
+    surf.map
+        .coords()
+        .into_iter()
+        .filter(|c| *c != colony && !skip.contains(c) && !surf.structures.contains_key(c))
+        .filter(|c| {
+            surf.map
+                .get(*c)
+                .is_some_and(|t| buildings::allowed_on(kind, t))
+        })
+        .filter(|c| {
+            c.distance(colony) <= rules::BUILD_MAX_RANGE
+                || surf.structures.values().any(|s| {
+                    s.owner == PlayerId(p) && s.coord.distance(*c) <= rules::BUILD_MAX_RANGE
+                })
+        })
+        .min_by_key(|c| (c.distance(colony), *c))
+        .expect("europa site")
+}
+
+fn put_europa(state: &mut GameState, p: u8, kind: K, coord: HexCoord) {
+    state
+        .outer_surface_mut(crate::LayerId::Europa)
+        .expect("europa")
+        .structures
+        .insert(
+            coord,
+            Structure {
+                kind,
+                owner: PlayerId(p),
+                coord,
+                build_left: 0,
+            },
+        );
+}
+
+#[test]
+fn europa_layer_is_deterministic_and_has_fair_starts() {
+    use crate::map::{DepositKind, Light};
+    let a = crate::layer::generate_europa(2028, 4).expect("europa a");
+    let b = crate::layer::generate_europa(2028, 4).expect("europa b");
+    assert_eq!(a.state_hash(), b.state_hash());
+    for tile in a.tiles() {
+        assert_eq!(tile.light, Light::JovianDim);
+        assert!(tile.deposit.is_none_or(|d| d.kind != DepositKind::Helium3));
+    }
+    for s in a.starts() {
+        for dep in [
+            DepositKind::WaterIce,
+            DepositKind::LineaeCrack,
+            DepositKind::PlumeVent,
+            DepositKind::Minerals,
+        ] {
+            let found = s.coord.spiral(rules::BUILD_MAX_RANGE).into_iter().any(|c| {
+                c != s.coord
+                    && a.get(c)
+                        .is_some_and(|t| t.deposit.is_some_and(|d| d.kind == dep))
+            });
+            assert!(found, "missing {dep:?} near Europa start {:?}", s.coord);
+        }
+    }
+}
+
+#[test]
+fn europa_radiation_storm_tidal_flex_ice_vault_and_radiolysis_work() {
+    use crate::astrobiology::{AstrobiologyPillar, InterstellarTech};
+    use crate::europa_climate::EuropaCycle;
+    use crate::layer::LayerId;
+
+    let mut g = GameState::new(&GameSetup::europa_scenario(2028, 2)).expect("europa");
+    let h_tidal = europa_site(&g, 0, K::TidalHarness, &[]);
+    let h_rad = europa_site(&g, 0, K::RadiolysisCollector, &[h_tidal]);
+    let h_lab = europa_site(&g, 0, K::AstroBioLab, &[h_tidal, h_rad]);
+    let h_vault = europa_site(&g, 0, K::IceVaultHabitat, &[h_tidal, h_rad, h_lab]);
+    let h_pad = europa_site(&g, 0, K::JovianLaunchpad, &[h_tidal, h_rad, h_lab, h_vault]);
+    put_europa(&mut g, 0, K::TidalHarness, h_tidal);
+    put_europa(&mut g, 0, K::RadiolysisCollector, h_rad);
+    put_europa(&mut g, 0, K::AstroBioLab, h_lab);
+    put_europa(&mut g, 0, K::IceVaultHabitat, h_vault);
+    put_europa(&mut g, 0, K::JovianLaunchpad, h_pad);
+
+    run(&mut g, &[]);
+    let quiet_e = g.players()[0].outer_surfaces[&LayerId::Europa]
+        .last_net
+        .get(R::Energy);
+    let quiet_o2 = g.players()[0].outer_surfaces[&LayerId::Europa]
+        .last_net
+        .get(R::Oxygen);
+
+    // TidalFlex boosts TidalHarness energy output.
+    g.outer_surface_mut(LayerId::Europa).unwrap().hazard_level = EuropaCycle::TidalFlex.code();
+    g.outer_surface_mut(LayerId::Europa)
+        .unwrap()
+        .hazard_turns_left = 3;
+    run(&mut g, &[]);
+    let tidal_e = g.players()[0].outer_surfaces[&LayerId::Europa]
+        .last_net
+        .get(R::Energy);
+    assert!(tidal_e > quiet_e, "TidalFlex boosts TidalHarness energy");
+
+    // RadiationStorm boosts RadiolysisCollector, spikes unshielded upkeep, and blocks JovianLaunchpad.
+    g.outer_surface_mut(LayerId::Europa).unwrap().hazard_level = EuropaCycle::RadiationStorm.code();
+    g.outer_surface_mut(LayerId::Europa)
+        .unwrap()
+        .hazard_turns_left = 4;
+    let ev = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::Launch {
+                kind: SatelliteKind::ClipperProbe,
+                to: OrbitalNode::JovianFlyby,
+            }],
+        )],
+    );
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        Event::OrderRejected {
+            player,
+            reason: RejectReason::RadiationBlocked,
+            ..
+        } if *player == PlayerId(0)
+    )));
+    let storm_o2 = g.players()[0].outer_surfaces[&LayerId::Europa]
+        .last_net
+        .get(R::Oxygen);
+    let storm_e = g.players()[0].outer_surfaces[&LayerId::Europa]
+        .last_net
+        .get(R::Energy);
+    assert!(
+        storm_o2 > quiet_o2,
+        "RadiationStorm boosts RadiolysisCollector"
+    );
+    assert!(storm_e < quiet_e, "RadiationStorm spikes unshielded upkeep");
+
+    // JovianRelay and RadiotrophicShielding mitigate storm upkeep and unblock launches.
+    g.satellites.insert(
+        998,
+        Satellite {
+            owner: PlayerId(0),
+            kind: SatelliteKind::JovianRelay,
+            node: OrbitalNode::JovianFlyby,
+            arrival_turn: g.turn(),
+        },
+    );
+    let turn_now = g.turn();
+    g.players[0]
+        .astrobiology
+        .unlock_pillar(AstrobiologyPillar::Europa, turn_now);
+    assert!(g.players()[0]
+        .astrobiology
+        .has_tech(InterstellarTech::RadiotrophicShielding));
+    let ev2 = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![Order::Launch {
+                kind: SatelliteKind::ClipperProbe,
+                to: OrbitalNode::JovianFlyby,
+            }],
+        )],
+    );
+    assert!(ev2.iter().any(|e| matches!(
+        e,
+        Event::SatelliteLaunched {
+            player,
+            kind: SatelliteKind::ClipperProbe,
+            node: OrbitalNode::JovianFlyby,
+            ..
+        } if *player == PlayerId(0)
+    )));
+    let shielded_e = g.players()[0].outer_surfaces[&LayerId::Europa]
+        .last_net
+        .get(R::Energy);
+    assert!(
+        shielded_e > storm_e,
+        "JovianRelay + RadiotrophicShielding reduce storm upkeep"
+    );
+}
+
+#[test]
+fn ceres_staging_discounts_europa_expedition_and_three_goals_unlock_pillar2() {
+    use crate::astrobiology::{AstrobiologyPillar, InterstellarTech};
+    use crate::layer::LayerId;
+
+    // Without Ceres BeltDrydock vs with Ceres BeltDrydock staging discount.
+    let g_base = GameState::new(&GameSetup::solar_odyssey(2028, 2)).expect("solar odyssey");
+    let sp = g_base.players()[0].superpower;
+    let base_ship = crate::turn::effective_europa_ship_cost(&g_base, PlayerId(0), sp);
+    let base_turns = crate::turn::effective_europa_transit_turns(&g_base, PlayerId(0));
+
+    let g_staged = GameState::new(&GameSetup::europa_scenario(2028, 2)).expect("europa");
+    let staged_ship = crate::turn::effective_europa_ship_cost(&g_staged, PlayerId(0), sp);
+    let staged_turns = crate::turn::effective_europa_transit_turns(&g_staged, PlayerId(0));
+    assert!(staged_ship.get(R::Propellant) < base_ship.get(R::Propellant));
+    assert!(staged_turns < base_turns);
+
+    // Complete all three Europa goals and unlock Astrobiology Pillar 2.
+    let mut g = g_staged;
+    let mut used = Vec::new();
+    for kind in [
+        K::IceVaultHabitat,
+        K::IceMiner,
+        K::RadiolysisCollector,
+        K::Greenhouse,
+        K::TidalHarness,
+        K::RtgArray,
+        K::RtgArray,
+        K::CryobotDock,
+        K::AstroBioLab,
+        K::JovianLaunchpad,
+    ] {
+        let c = europa_site(&g, 0, kind, &used);
+        used.push(c);
+        put_europa(&mut g, 0, kind, c);
+    }
+    g.satellites.insert(
+        997,
+        Satellite {
+            owner: PlayerId(0),
+            kind: SatelliteKind::ClipperProbe,
+            node: OrbitalNode::JovianFlyby,
+            arrival_turn: g.turn(),
+        },
+    );
+
+    let mut won = false;
+    let mut discovered = false;
+    for _ in 0..65 {
+        g.players[0]
+            .outer_surfaces
+            .get_mut(&LayerId::Europa)
+            .unwrap()
+            .life_stock = rules::EUROPA_LANDING_LIFE_SUPPORT;
+        let ev = run(&mut g, &[]);
+        if ev.iter().any(|e| {
+            matches!(
+                e,
+                Event::AstrobiologyDiscovery {
+                    player,
+                    pillar: AstrobiologyPillar::Europa,
+                    tech: InterstellarTech::RadiotrophicShielding
+                } if *player == PlayerId(0)
+            )
+        }) {
+            discovered = true;
+        }
+        if ev.iter().any(|e| {
+            matches!(
+                e,
+                Event::OuterCampaignWon {
+                    layer: LayerId::Europa,
+                    player
+                } if *player == PlayerId(0)
+            )
+        }) {
+            won = true;
+            break;
+        }
+    }
+    assert!(
+        discovered,
+        "Europa astrobiology pillar 2 unlocks RadiotrophicShielding"
+    );
+    assert!(won, "player 0 wins standalone Europa scenario");
+    assert!(g.players()[0]
+        .astrobiology
+        .has_tech(InterstellarTech::RadiotrophicShielding));
+    assert_eq!(g.outer_winners(LayerId::Europa), &[PlayerId(0)]);
 }

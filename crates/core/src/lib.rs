@@ -16,10 +16,13 @@
     )
 )]
 
+pub mod astrobiology;
+pub mod ceres_climate;
 pub mod climate;
 pub mod data;
 pub mod diplomacy;
 pub mod economy;
+pub mod europa_climate;
 pub mod fixed;
 pub mod goals;
 pub mod hash;
@@ -41,13 +44,17 @@ pub mod view;
 #[cfg(test)]
 mod tests;
 
+pub use astrobiology::{AstrobiologyPillar, AstrobiologyProgress, InterstellarTech};
+pub use ceres_climate::CeresHazard;
 pub use data::kits::{ScenarioKit, VictoryMode};
 pub use data::orbit::{OrbitalNode, SatelliteKind};
 pub use data::superpowers::Superpower;
 pub use diplomacy::{Proposal, Relation, TreatyKind};
+pub use europa_climate::EuropaCycle;
 pub use fixed::Permille;
 pub use goals::{
-    GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase, TitanGoalId, TitanGoalProgress,
+    CeresGoalId, EuropaGoalId, GoalId, GoalProgress, MarsGoalId, MarsGoalProgress, PlayerPhase,
+    TitanGoalId, TitanGoalProgress,
 };
 pub use hash::Fnv1a64;
 pub use hex::{HexCoord, HexDir};
@@ -61,8 +68,12 @@ pub use resources::{ResourceKind, Stock};
 pub use rng::Pcg32;
 pub use save::{Game, SaveError};
 pub use state::{
-    GameSetup, GameState, PlayerState, Satellite, SetupError, Structure, StructureKind,
+    GameSetup, GameState, PlayerState, PlayerSurfaceState, Satellite, SetupError, Structure,
+    StructureKind, SurfaceMapState,
 };
 pub use titan_climate::TitanWeather;
 pub use turn::{resolve_turn, Event, TurnError, TurnReport};
-pub use view::{visible_events, MarsView, OwnView, PlayerView, RivalView, TitanView, VisibleEvent};
+pub use view::{
+    visible_events, MarsView, OuterSurfaceView, OwnView, PlayerOuterView, PlayerView, RivalView,
+    TitanView, VisibleEvent,
+};

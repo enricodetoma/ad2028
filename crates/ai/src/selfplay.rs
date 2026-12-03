@@ -1,8 +1,9 @@
 //! Headless AI-vs-AI games with statistics. Used by tests and by the sim CLI.
 
 use ad2028_core::{
-    Event, Game, GameSetup, GoalId, MarsGoalId, PlayerId, PlayerPhase, PlayerView, ScenarioKit,
-    SetupError, Submission, Superpower, TitanGoalId, TitanWeather, VictoryMode,
+    CeresGoalId, CeresHazard, EuropaCycle, EuropaGoalId, Event, Game, GameSetup, GoalId, LayerId,
+    MarsGoalId, PlayerId, PlayerPhase, PlayerView, ScenarioKit, SetupError, Submission, Superpower,
+    TitanGoalId, TitanWeather, VictoryMode,
 };
 
 use crate::{decide, AiParams};
@@ -21,10 +22,14 @@ pub enum SimMode {
     Grand,
     /// Standalone Titan scenario starting directly on Titan (`VictoryMode::TitanScenario`).
     Titan,
+    /// Standalone Ceres scenario starting directly on Ceres (`VictoryMode::CeresScenario`).
+    Ceres,
+    /// Standalone Europa scenario starting directly on Europa (`VictoryMode::EuropaScenario`).
+    Europa,
 }
 
 impl SimMode {
-    /// Parses `phase1`, `full`, `mars`, `grand`, or `titan`.
+    /// Parses `phase1`, `full`, `mars`, `grand`, `titan`, `ceres`, or `europa`.
     pub fn parse(s: &str) -> Option<SimMode> {
         match s {
             "phase1" => Some(SimMode::Phase1),
@@ -32,6 +37,8 @@ impl SimMode {
             "mars" => Some(SimMode::Mars),
             "grand" => Some(SimMode::Grand),
             "titan" => Some(SimMode::Titan),
+            "ceres" => Some(SimMode::Ceres),
+            "europa" => Some(SimMode::Europa),
             _ => None,
         }
     }
@@ -44,6 +51,8 @@ impl SimMode {
             SimMode::Mars => "mars",
             SimMode::Grand => "grand",
             SimMode::Titan => "titan",
+            SimMode::Ceres => "ceres",
+            SimMode::Europa => "europa",
         }
     }
 }
@@ -71,6 +80,18 @@ pub struct PlayerOutcome {
     pub titan_goal_turns: [Option<u32>; TitanGoalId::COUNT],
     /// Turn all three Titan goals were completed.
     pub titan_finished: Option<u32>,
+    /// Turn the expedition arrived on Ceres.
+    pub ceres_arrival: Option<u32>,
+    /// Turn each Ceres goal was completed.
+    pub ceres_goal_turns: [Option<u32>; CeresGoalId::COUNT],
+    /// Turn all three Ceres goals were completed.
+    pub ceres_finished: Option<u32>,
+    /// Turn the expedition arrived on Europa.
+    pub europa_arrival: Option<u32>,
+    /// Turn each Europa goal was completed.
+    pub europa_goal_turns: [Option<u32>; EuropaGoalId::COUNT],
+    /// Turn all three Europa goals were completed.
+    pub europa_finished: Option<u32>,
     /// Orders submitted.
     pub orders: u32,
     /// Orders rejected.
@@ -92,6 +113,10 @@ pub struct GameOutcome {
     pub titan_pioneers: Vec<PlayerId>,
     /// Seats on the winning Titan / Grand campaign team.
     pub titan_winners: Vec<PlayerId>,
+    /// Seats on the winning Ceres scenario team.
+    pub ceres_winners: Vec<PlayerId>,
+    /// Seats on the winning Europa scenario team.
+    pub europa_winners: Vec<PlayerId>,
     /// Highest Earth anomaly seen.
     pub anomaly_peak: i64,
     /// Highest Earth disaster level seen.
@@ -110,6 +135,14 @@ pub struct GameOutcome {
     pub titan_shortages: u32,
     /// Titan cryogenic squalls triggered over the game.
     pub titan_squalls: u32,
+    /// Ceres-local life-support shortage events over the game.
+    pub ceres_shortages: u32,
+    /// Ceres hazards triggered over the game.
+    pub ceres_hazards: u32,
+    /// Europa-local life-support shortage events over the game.
+    pub europa_shortages: u32,
+    /// Europa cycles (`TidalFlex`/`RadiationStorm`) triggered over the game.
+    pub europa_cycles: u32,
     /// Final state hash (determinism checks).
     pub final_hash: u64,
 }
@@ -145,6 +178,16 @@ pub fn play_game_with_mode(
         if effective_setup.kit.is_none() {
             effective_setup.kit = Some(ScenarioKit::TitanStart);
         }
+    } else if mode == SimMode::Ceres {
+        effective_setup.victory_mode = VictoryMode::CeresScenario;
+        if effective_setup.kit.is_none() {
+            effective_setup.kit = Some(ScenarioKit::CeresStart);
+        }
+    } else if mode == SimMode::Europa {
+        effective_setup.victory_mode = VictoryMode::EuropaScenario;
+        if effective_setup.kit.is_none() {
+            effective_setup.kit = Some(ScenarioKit::EuropaStart);
+        }
     }
 
     let mut game = Game::new(effective_setup)?;
@@ -166,6 +209,18 @@ pub fn play_game_with_mode(
                 titan_arrival: p.titan_arrival,
                 titan_goal_turns: [None; TitanGoalId::COUNT],
                 titan_finished: None,
+                ceres_arrival: p
+                    .outer_surfaces
+                    .get(&LayerId::Ceres)
+                    .and_then(|ps| ps.arrival),
+                ceres_goal_turns: [None; CeresGoalId::COUNT],
+                ceres_finished: None,
+                europa_arrival: p
+                    .outer_surfaces
+                    .get(&LayerId::Europa)
+                    .and_then(|ps| ps.arrival),
+                europa_goal_turns: [None; EuropaGoalId::COUNT],
+                europa_finished: None,
                 orders: 0,
                 rejected: 0,
             })
@@ -174,6 +229,8 @@ pub fn play_game_with_mode(
         mars_winners: Vec::new(),
         titan_pioneers: Vec::new(),
         titan_winners: Vec::new(),
+        ceres_winners: Vec::new(),
+        europa_winners: Vec::new(),
         anomaly_peak: game.state().anomaly(),
         climate_level_max: 0,
         hex_contests: 0,
@@ -183,6 +240,10 @@ pub fn play_game_with_mode(
         dust_storms: 0,
         titan_shortages: 0,
         titan_squalls: 0,
+        ceres_shortages: 0,
+        ceres_hazards: 0,
+        europa_shortages: 0,
+        europa_cycles: 0,
         final_hash: 0,
     };
     while out.turns < max_turns {
@@ -216,7 +277,8 @@ pub fn play_game_with_mode(
                 }
                 Event::HexContested { .. }
                 | Event::MarsHexContested { .. }
-                | Event::TitanHexContested { .. } => out.hex_contests += 1,
+                | Event::TitanHexContested { .. }
+                | Event::SurfaceHexContested { .. } => out.hex_contests += 1,
                 Event::SlotContested { .. } => out.slot_contests += 1,
                 Event::LifeSupportShortage { .. } => out.shortages += 1,
                 Event::MarsLifeSupportShortage { .. } => out.mars_shortages += 1,
@@ -226,6 +288,24 @@ pub fn play_game_with_mode(
                     weather: TitanWeather::CryoSquall,
                     ..
                 } => out.titan_squalls += 1,
+                Event::SurfaceLifeSupportShortage {
+                    layer: LayerId::Ceres,
+                    ..
+                } => out.ceres_shortages += 1,
+                Event::SurfaceHazardChanged {
+                    layer: LayerId::Ceres,
+                    hazard,
+                    ..
+                } if *hazard != CeresHazard::Calm.code() => out.ceres_hazards += 1,
+                Event::SurfaceLifeSupportShortage {
+                    layer: LayerId::Europa,
+                    ..
+                } => out.europa_shortages += 1,
+                Event::SurfaceHazardChanged {
+                    layer: LayerId::Europa,
+                    hazard,
+                    ..
+                } if *hazard != EuropaCycle::QuietTide.code() => out.europa_cycles += 1,
                 _ => {}
             }
         }
@@ -255,6 +335,40 @@ pub fn play_game_with_mode(
             if p.phase == PlayerPhase::Phase3Complete && o.titan_finished.is_none() {
                 o.titan_finished = p.titan_goals.done.iter().flatten().max().copied();
             }
+            if st
+                .outer_surface(LayerId::Ceres)
+                .is_some_and(|s| s.colonies.contains_key(&p.id))
+                && o.ceres_arrival.is_none()
+            {
+                o.ceres_arrival = p
+                    .outer_surfaces
+                    .get(&LayerId::Ceres)
+                    .and_then(|ps| ps.arrival)
+                    .or(Some(out.turns));
+            }
+            if let Some(ps) = p.outer_surfaces.get(&LayerId::Ceres) {
+                o.ceres_goal_turns = ps.goal_done;
+                if ps.goal_done.iter().all(Option::is_some) && o.ceres_finished.is_none() {
+                    o.ceres_finished = ps.goal_done.iter().flatten().max().copied();
+                }
+            }
+            if st
+                .outer_surface(LayerId::Europa)
+                .is_some_and(|s| s.colonies.contains_key(&p.id))
+                && o.europa_arrival.is_none()
+            {
+                o.europa_arrival = p
+                    .outer_surfaces
+                    .get(&LayerId::Europa)
+                    .and_then(|ps| ps.arrival)
+                    .or(Some(out.turns));
+            }
+            if let Some(ps) = p.outer_surfaces.get(&LayerId::Europa) {
+                o.europa_goal_turns = ps.goal_done;
+                if ps.goal_done.iter().all(Option::is_some) && o.europa_finished.is_none() {
+                    o.europa_finished = ps.goal_done.iter().flatten().max().copied();
+                }
+            }
         }
         let done = match mode {
             SimMode::Phase1 => out.players.iter().all(|o| o.finished.is_some()),
@@ -262,6 +376,8 @@ pub fn play_game_with_mode(
             SimMode::Grand | SimMode::Titan => {
                 out.players.iter().all(|o| o.titan_finished.is_some())
             }
+            SimMode::Ceres => out.players.iter().all(|o| o.ceres_finished.is_some()),
+            SimMode::Europa => out.players.iter().all(|o| o.europa_finished.is_some()),
         };
         if done {
             break;
@@ -271,6 +387,8 @@ pub fn play_game_with_mode(
     out.mars_winners = game.state().mars_winners().to_vec();
     out.titan_pioneers = game.state().titan_pioneers().to_vec();
     out.titan_winners = game.state().titan_winners().to_vec();
+    out.ceres_winners = game.state().outer_winners(LayerId::Ceres).to_vec();
+    out.europa_winners = game.state().outer_winners(LayerId::Europa).to_vec();
     out.final_hash = game.state().state_hash();
     Ok(out)
 }
@@ -489,5 +607,89 @@ mod tests {
         );
         assert!(!o.titan_pioneers.is_empty());
         assert!(!o.titan_winners.is_empty());
+    }
+
+    #[test]
+    fn normal_ai_completes_standalone_ceres_scenario_for_every_seat() {
+        for seed in [2028u64, 7, 42] {
+            let setup = GameSetup::ceres_scenario(seed, 4);
+            let o = play_game_with_mode(&setup, &[AiParams::normal(seed)], 180, SimMode::Ceres)
+                .expect("ceres game");
+            assert!(
+                o.players.iter().all(|p| p.ceres_finished.is_some()),
+                "seed {seed}: {:?}",
+                o.players
+                    .iter()
+                    .map(|p| p.ceres_finished)
+                    .collect::<Vec<_>>()
+            );
+            assert!(!o.ceres_winners.is_empty());
+        }
+    }
+
+    #[test]
+    fn harder_levels_finish_ceres_earlier_on_average() {
+        let mean_ceres = |params: AiParams| -> u32 {
+            let mut total = 0;
+            let mut n = 0;
+            for seed in [3u64, 4, 5, 6] {
+                let setup = GameSetup::ceres_scenario(seed, 3);
+                let o = play_game_with_mode(&setup, &[params], 220, SimMode::Ceres).expect("game");
+                for p in &o.players {
+                    total += p.ceres_finished.unwrap_or(220);
+                    n += 1;
+                }
+            }
+            total / n
+        };
+        let (easy, normal, hard) = (
+            mean_ceres(AiParams::easy(1)),
+            mean_ceres(AiParams::normal(1)),
+            mean_ceres(AiParams::hard(1)),
+        );
+        assert!(hard <= normal, "ceres hard {hard} vs normal {normal}");
+        assert!(normal < easy, "ceres normal {normal} vs easy {easy}");
+    }
+
+    #[test]
+    fn normal_ai_completes_standalone_europa_scenario_for_every_seat() {
+        for seed in [2028u64, 7, 42] {
+            let setup = GameSetup::europa_scenario(seed, 4);
+            let o = play_game_with_mode(&setup, &[AiParams::normal(seed)], 180, SimMode::Europa)
+                .expect("europa game");
+            assert!(
+                o.players.iter().all(|p| p.europa_finished.is_some()),
+                "seed {seed}: {:?}",
+                o.players
+                    .iter()
+                    .map(|p| p.europa_finished)
+                    .collect::<Vec<_>>()
+            );
+            assert!(!o.europa_winners.is_empty());
+        }
+    }
+
+    #[test]
+    fn harder_levels_finish_europa_earlier_on_average() {
+        let mean_europa = |params: AiParams| -> u32 {
+            let mut total = 0;
+            let mut n = 0;
+            for seed in [3u64, 4, 5, 6] {
+                let setup = GameSetup::europa_scenario(seed, 3);
+                let o = play_game_with_mode(&setup, &[params], 220, SimMode::Europa).expect("game");
+                for p in &o.players {
+                    total += p.europa_finished.unwrap_or(220);
+                    n += 1;
+                }
+            }
+            total / n
+        };
+        let (easy, normal, hard) = (
+            mean_europa(AiParams::easy(1)),
+            mean_europa(AiParams::normal(1)),
+            mean_europa(AiParams::hard(1)),
+        );
+        assert!(hard <= normal, "europa hard {hard} vs normal {normal}");
+        assert!(normal < easy, "europa normal {normal} vs easy {easy}");
     }
 }

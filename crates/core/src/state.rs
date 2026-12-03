@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use crate::astrobiology::AstrobiologyProgress;
+use crate::ceres_climate::CeresHazard;
+use crate::data::ceres_climate as ceres_tables;
 use crate::data::climate;
 use crate::data::kits::{apply_kit, ScenarioKit, VictoryMode};
 use crate::data::mapgen as mk;
@@ -14,6 +17,7 @@ use crate::goals::{GoalProgress, MarsGoalProgress, PlayerPhase, TitanGoalProgres
 use crate::hash::Fnv1a64;
 use crate::hex::HexCoord;
 use crate::ids::{PlayerId, TeamId};
+use crate::layer::LayerId;
 use crate::map::LunarMap;
 use crate::mapgen::{generate, MapGenError, MapParams};
 use crate::mars_climate::DustLevel;
@@ -77,6 +81,26 @@ pub enum StructureKind {
     OceanDrill = 24,
     /// Refines/exports Titan hydrocarbon `Propellant` and launches `TitanOrbit` satellites.
     TitanSpaceport = 25,
+    /// Taps Occator-style subsurface brine domes on Ceres for `Water`, salt `Minerals`, and `BioData`.
+    BrineExtractor = 26,
+    /// Processes Ernutet-style organic-bearing clays on Ceres for `Food`, `Credits`, and `BioData`.
+    OrganicClayLab = 27,
+    /// Concentrates weak 2.77 AU Main Belt sunlight into steady `Energy` on Ceres.
+    SolarConcentrator = 28,
+    /// Low-gravity 0.029 g drydock on Ceres exporting outer-system `Propellant` and launching `CeresOrbit` probes.
+    BeltDrydock = 29,
+    /// Radiation-shielded sub-ice habitat on Europa (`-35%` RadiationStorm upkeep penalty).
+    IceVaultHabitat = 30,
+    /// Collects surface H₂O₂ / O₂ produced by Jovian radiolysis of Europa's water ice (`Oxygen`).
+    RadiolysisCollector = 31,
+    /// Anchored to tidally flexed `LineaeCrack` ridges on Europa (`Energy` surges during `TidalFlex`).
+    TidalHarness = 32,
+    /// Melts through `PlumeVent` fractures into Europa's subsurface ocean (`Water`, `BioData`, science).
+    CryobotDock = 33,
+    /// Sub-ice wet laboratory studying Europa's brines and hydrothermal chemistry (`BioData`, science).
+    AstroBioLab = 34,
+    /// Radiation-hardened launchpad on Europa exporting `Propellant`/`BioData` and launching `JovianFlyby` craft.
+    JovianLaunchpad = 35,
 }
 
 impl StructureKind {
@@ -114,6 +138,16 @@ impl StructureKind {
             StructureKind::AeroHub => "aero_hub",
             StructureKind::OceanDrill => "ocean_drill",
             StructureKind::TitanSpaceport => "titan_spaceport",
+            StructureKind::BrineExtractor => "brine_extractor",
+            StructureKind::OrganicClayLab => "organic_clay_lab",
+            StructureKind::SolarConcentrator => "solar_concentrator",
+            StructureKind::BeltDrydock => "belt_drydock",
+            StructureKind::IceVaultHabitat => "ice_vault_habitat",
+            StructureKind::RadiolysisCollector => "radiolysis_collector",
+            StructureKind::TidalHarness => "tidal_harness",
+            StructureKind::CryobotDock => "cryobot_dock",
+            StructureKind::AstroBioLab => "astro_bio_lab",
+            StructureKind::JovianLaunchpad => "jovian_launchpad",
         }
     }
 
@@ -157,6 +191,116 @@ pub struct Satellite {
     pub node: OrbitalNode,
     /// First turn on which it counts as arrived.
     pub arrival_turn: u32,
+}
+
+/// Authoritative per-planet state for unified outer-system surfaces (`Ceres`, `Europa`, `Pluto`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SurfaceMapState {
+    /// Hex surface map.
+    pub map: LunarMap,
+    /// Colony site of each player whose expedition has arrived.
+    pub colonies: BTreeMap<PlayerId, HexCoord>,
+    /// Structures standing on this surface, keyed by coordinate.
+    pub structures: BTreeMap<HexCoord, Structure>,
+    /// Current surface hazard/cycle code (0 = calm/baseline).
+    pub hazard_level: u8,
+    /// Remaining turns of the active hazard/cycle event.
+    pub hazard_turns_left: u8,
+    /// Minimum calm turns before the next hazard transition.
+    pub hazard_cooldown: u8,
+    /// Total turns this surface has been active for at least one player.
+    pub active_turns: u32,
+    /// Shared global science/progress meter for this body.
+    pub global_metric: i64,
+}
+
+impl SurfaceMapState {
+    /// Creates an empty surface map state with default hazard counters.
+    pub fn new(map: LunarMap) -> Self {
+        Self {
+            map,
+            colonies: BTreeMap::new(),
+            structures: BTreeMap::new(),
+            hazard_level: 0,
+            hazard_turns_left: 0,
+            hazard_cooldown: 0,
+            active_turns: 0,
+            global_metric: 0,
+        }
+    }
+
+    /// Mixes this surface's state into a deterministic hash.
+    pub fn hash_into(&self, h: &mut Fnv1a64) {
+        h.write_u64(self.map.state_hash());
+        for (p, c) in &self.colonies {
+            h.write_u8(p.0);
+            c.hash_into(h);
+        }
+        for s in self.structures.values() {
+            h.write_u8(s.kind.code());
+            h.write_u8(s.owner.0);
+            h.write_u8(s.build_left);
+            s.coord.hash_into(h);
+        }
+        h.write_u8(self.hazard_level);
+        h.write_u8(self.hazard_turns_left);
+        h.write_u8(self.hazard_cooldown);
+        h.write_u32(self.active_turns);
+        h.write_i64(self.global_metric);
+    }
+}
+
+/// Per-player state for one unified outer-system surface (`Ceres`, `Europa`, `Pluto`).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PlayerSurfaceState {
+    /// Turn on which the expedition reaches this surface, once launched.
+    pub arrival: Option<u32>,
+    /// Surface-local life-support buffer (`Oxygen`, `Water`, `Food`, `Energy`).
+    pub life_stock: Stock,
+    /// Net production minus upkeep of the last resolved turn.
+    pub last_net: Stock,
+    /// Whether life support ran dry on the last resolved turn.
+    pub in_shortage: bool,
+    /// Delivery turns of supply pods in flight, ascending.
+    pub supply_due: Vec<u32>,
+    /// Last turn a supply pod arrived.
+    pub last_supply_turn: Option<u32>,
+    /// Hexes ever seen on this surface, indexed like `map.tiles()`.
+    pub explored: Vec<bool>,
+    /// Turn each of the 3 surface goals was completed.
+    pub goal_done: [Option<u32>; 3],
+    /// Consecutive self-sufficient turns without supply pods.
+    pub foothold_streak: u8,
+    /// Cumulative surface logistics export or propulsion contribution.
+    pub export_total: i64,
+    /// Cumulative surface astrobiology/science contribution.
+    pub science_total: i64,
+    /// Whether the colony has survived the surface's signature hazard without shortage.
+    pub survived_hazard: bool,
+}
+
+impl PlayerSurfaceState {
+    /// Mixes per-player surface state into a deterministic hash.
+    pub fn hash_into(&self, h: &mut Fnv1a64) {
+        h.write_u32(self.arrival.unwrap_or(0));
+        self.life_stock.hash_into(h);
+        self.last_net.hash_into(h);
+        h.write_u8(u8::from(self.in_shortage));
+        for d in &self.supply_due {
+            h.write_u32(*d);
+        }
+        h.write_u32(self.last_supply_turn.unwrap_or(0));
+        for e in &self.explored {
+            h.write_u8(u8::from(*e));
+        }
+        for g in &self.goal_done {
+            h.write_u32(g.unwrap_or(0));
+        }
+        h.write_u8(self.foothold_streak);
+        h.write_i64(self.export_total);
+        h.write_i64(self.science_total);
+        h.write_u8(u8::from(self.survived_hazard));
+    }
 }
 
 /// Per-player state.
@@ -218,6 +362,10 @@ pub struct PlayerState {
     pub titan_goals: TitanGoalProgress,
     /// Hexes ever seen on Titan, indexed like `titan.tiles()`.
     pub titan_explored: Vec<bool>,
+    /// Astrobiology search progress and unlocked interstellar technologies.
+    pub astrobiology: AstrobiologyProgress,
+    /// Unified outer-system surface states (`Ceres`, `Europa`, `Pluto`).
+    pub outer_surfaces: BTreeMap<LayerId, PlayerSurfaceState>,
 }
 
 /// Parameters for a new game.
@@ -292,12 +440,53 @@ impl GameSetup {
         }
     }
 
-    /// Effective starting kit (`MarsScenario`/`TitanScenario` default to `MarsStart`/`TitanStart` if `kit` is `None`).
+    /// Full Solar Odyssey campaign (Moon -> Mars -> Ceres -> Europa -> Enceladus -> Titan -> Pluto).
+    pub const fn solar_odyssey(seed: u64, players: u8) -> GameSetup {
+        GameSetup {
+            seed,
+            radius: mk::DEFAULT_RADIUS,
+            players,
+            superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::SolarOdyssey,
+            kit: None,
+        }
+    }
+
+    /// Standalone Ceres scenario starting directly on Ceres with mature Moon and Mars bases.
+    pub const fn ceres_scenario(seed: u64, players: u8) -> GameSetup {
+        GameSetup {
+            seed,
+            radius: mk::DEFAULT_RADIUS,
+            players,
+            superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::CeresScenario,
+            kit: Some(ScenarioKit::CeresStart),
+        }
+    }
+
+    /// Standalone Europa scenario starting directly on Europa with mature inner/Ceres infrastructure.
+    pub const fn europa_scenario(seed: u64, players: u8) -> GameSetup {
+        GameSetup {
+            seed,
+            radius: mk::DEFAULT_RADIUS,
+            players,
+            superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::EuropaScenario,
+            kit: Some(ScenarioKit::EuropaStart),
+        }
+    }
+
+    /// Effective starting kit (`MarsScenario`/`TitanScenario`/`CeresScenario`/`EuropaScenario` default to their start kits if `kit` is `None`).
     pub const fn effective_kit(&self) -> Option<ScenarioKit> {
         match (self.kit, self.victory_mode) {
             (Some(k), _) => Some(k),
             (None, VictoryMode::MarsScenario) => Some(ScenarioKit::MarsStart),
             (None, VictoryMode::TitanScenario) => Some(ScenarioKit::TitanStart),
+            (None, VictoryMode::CeresScenario) => Some(ScenarioKit::CeresStart),
+            (None, VictoryMode::EuropaScenario) => Some(ScenarioKit::EuropaStart),
             (None, _) => None,
         }
     }
@@ -352,6 +541,10 @@ pub struct GameState {
     pub(crate) titan_weather_cooldown: u8,
     pub(crate) titan_active_turns: u32,
     pub(crate) titan_ocean_mapped: i64,
+    /// Unified outer-system surfaces (`Ceres`, `Europa`, `Pluto`), generated lazily or on setup.
+    pub(crate) outer_surfaces: BTreeMap<LayerId, SurfaceMapState>,
+    /// Winning team players per outer-system layer (`Ceres`, `Europa`, `Pluto`).
+    pub(crate) outer_winners: BTreeMap<LayerId, Vec<PlayerId>>,
     pub(crate) rng: Pcg32,
 }
 
@@ -417,6 +610,8 @@ impl GameState {
                     last_titan_supply_turn: None,
                     titan_goals: TitanGoalProgress::default(),
                     titan_explored: vec![false; titan_tiles],
+                    astrobiology: AstrobiologyProgress::default(),
+                    outer_surfaces: BTreeMap::new(),
                 }
             })
             .collect();
@@ -437,6 +632,27 @@ impl GameState {
             .collect();
 
         let effective_kit = setup.effective_kit();
+        let mut outer_surfaces = BTreeMap::new();
+        if matches!(
+            setup.victory_mode,
+            VictoryMode::CeresScenario | VictoryMode::EuropaScenario | VictoryMode::SolarOdyssey
+        ) || matches!(
+            effective_kit,
+            Some(ScenarioKit::CeresStart | ScenarioKit::EuropaStart)
+        ) {
+            if let Some(ceres_map) = crate::layer::generate_ceres(setup.seed, setup.players) {
+                outer_surfaces.insert(LayerId::Ceres, SurfaceMapState::new(ceres_map));
+            }
+        }
+        if matches!(
+            setup.victory_mode,
+            VictoryMode::EuropaScenario | VictoryMode::SolarOdyssey
+        ) || matches!(effective_kit, Some(ScenarioKit::EuropaStart))
+        {
+            if let Some(europa_map) = crate::layer::generate_europa(setup.seed, setup.players) {
+                outer_surfaces.insert(LayerId::Europa, SurfaceMapState::new(europa_map));
+            }
+        }
         let mut state = GameState {
             turn: 1,
             victory_mode: setup.victory_mode,
@@ -470,6 +686,8 @@ impl GameState {
             titan_weather_cooldown: 0,
             titan_active_turns: 0,
             titan_ocean_mapped: 0,
+            outer_surfaces,
+            outer_winners: BTreeMap::new(),
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
         };
@@ -495,6 +713,42 @@ impl GameState {
     pub(crate) fn titan_base_vision(&self, viewer: PlayerId) -> u32 {
         if self.titan_weather == TitanWeather::CryoSquall && !self.has_titan_radar(viewer) {
             rules::VISION_RADIUS.saturating_sub(titan_tables::TITAN_SQUALL_VISION_PENALTY)
+        } else {
+            rules::VISION_RADIUS
+        }
+    }
+
+    /// Whether `viewer` (or an allied/teammate seat) has an operational `DawnSurveyor` at `CeresOrbit`.
+    pub(crate) fn has_ceres_dawn_surveyor(&self, viewer: PlayerId) -> bool {
+        self.satellites.values().any(|s| {
+            s.kind == SatelliteKind::DawnSurveyor
+                && s.node == OrbitalNode::CeresOrbit
+                && s.arrival_turn <= self.turn
+                && (s.owner == viewer || self.shares_vision(viewer, s.owner))
+        })
+    }
+
+    /// Whether `viewer` (or an allied/teammate seat) has an operational `ClipperProbe` at `JovianFlyby`.
+    pub(crate) fn has_europa_clipper(&self, viewer: PlayerId) -> bool {
+        self.satellites.values().any(|s| {
+            s.kind == SatelliteKind::ClipperProbe
+                && s.node == OrbitalNode::JovianFlyby
+                && s.arrival_turn <= self.turn
+                && (s.owner == viewer || self.shares_vision(viewer, s.owner))
+        })
+    }
+
+    /// Vision radius for `viewer` on an outer surface (`Ceres` loses 1 hex during `VaporOutgassing` without `DawnSurveyor`; `Europa` gains 1 hex with `ClipperProbe`).
+    pub(crate) fn outer_vision_radius(&self, layer: LayerId, viewer: PlayerId) -> u32 {
+        if layer == LayerId::Ceres
+            && self
+                .outer_surface(LayerId::Ceres)
+                .is_some_and(|s| s.hazard_level == CeresHazard::VaporOutgassing.code())
+            && !self.has_ceres_dawn_surveyor(viewer)
+        {
+            rules::VISION_RADIUS.saturating_sub(ceres_tables::CERES_OUTGASSING_VISION_PENALTY)
+        } else if layer == LayerId::Europa && self.has_europa_clipper(viewer) {
+            rules::VISION_RADIUS.saturating_add(1)
         } else {
             rules::VISION_RADIUS
         }
@@ -560,6 +814,28 @@ impl GameState {
                         .collect()
                 })
                 .unwrap_or_default();
+            let outer_seen: Vec<(LayerId, Vec<usize>)> = self
+                .outer_surfaces
+                .iter()
+                .map(|(layer, surf)| {
+                    let r = self.outer_vision_radius(*layer, owner);
+                    let idxs = surf
+                        .colonies
+                        .iter()
+                        .filter(|(p, _)| **p == owner || self.shares_vision(owner, **p))
+                        .map(|(_, c)| *c)
+                        .chain(
+                            surf.structures
+                                .values()
+                                .filter(|s| s.owner == owner || self.shares_vision(owner, s.owner))
+                                .map(|s| s.coord),
+                        )
+                        .flat_map(|c| c.spiral(r))
+                        .filter_map(|c| surf.map.index_of(c))
+                        .collect();
+                    (*layer, idxs)
+                })
+                .collect();
             if let Some(p) = self.players.get_mut(pi) {
                 for i in seen {
                     if let Some(slot) = p.explored.get_mut(i) {
@@ -574,6 +850,15 @@ impl GameState {
                 for i in titan_seen {
                     if let Some(slot) = p.titan_explored.get_mut(i) {
                         *slot = true;
+                    }
+                }
+                for (layer, idxs) in outer_seen {
+                    if let Some(ps) = p.outer_surfaces.get_mut(&layer) {
+                        for i in idxs {
+                            if let Some(slot) = ps.explored.get_mut(i) {
+                                *slot = true;
+                            }
+                        }
                     }
                 }
             }
@@ -739,6 +1024,26 @@ impl GameState {
         self.titan_ocean_mapped
     }
 
+    /// Unified outer-system surface state for `layer` (`Ceres`, `Europa`, `Pluto`), if initialized.
+    pub fn outer_surface(&self, layer: LayerId) -> Option<&SurfaceMapState> {
+        self.outer_surfaces.get(&layer)
+    }
+
+    /// All initialized outer-system surfaces keyed by `LayerId`.
+    pub fn outer_surfaces(&self) -> &BTreeMap<LayerId, SurfaceMapState> {
+        &self.outer_surfaces
+    }
+
+    /// Mutable access to an outer-system surface state (`crates/core`-internal).
+    pub(crate) fn outer_surface_mut(&mut self, layer: LayerId) -> Option<&mut SurfaceMapState> {
+        self.outer_surfaces.get_mut(&layer)
+    }
+
+    /// Winning team players for an outer-system layer (`Ceres`, `Europa`, `Pluto`).
+    pub fn outer_winners(&self, layer: LayerId) -> &[PlayerId] {
+        self.outer_winners.get(&layer).map_or(&[], Vec::as_slice)
+    }
+
     /// Hash of the whole state, including rules version and PRNG position.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv1a64::new();
@@ -792,6 +1097,11 @@ impl GameState {
             p.titan_goals.hash_into(&mut h);
             for e in &p.titan_explored {
                 h.write_u8(u8::from(*e));
+            }
+            p.astrobiology.hash_into(&mut h);
+            for (layer, ps) in &p.outer_surfaces {
+                h.write_u8(layer.code());
+                ps.hash_into(&mut h);
             }
         }
         for s in self.structures.values() {
@@ -851,6 +1161,16 @@ impl GameState {
         h.write_u8(self.titan_weather_cooldown);
         h.write_u32(self.titan_active_turns);
         h.write_i64(self.titan_ocean_mapped);
+        for (layer, surf) in &self.outer_surfaces {
+            h.write_u8(layer.code());
+            surf.hash_into(&mut h);
+        }
+        for (layer, winners) in &self.outer_winners {
+            h.write_u8(layer.code());
+            for p in winners {
+                h.write_u8(p.0);
+            }
+        }
         for ((a, b), r) in &self.relations {
             h.write_u8(a.0);
             h.write_u8(b.0);

@@ -369,7 +369,10 @@ export class HostCoordinator {
     return this.view(0);
   }
 
-  async hostSites(kind: string, layer?: 'mars' | 'titan'): Promise<[number, number][]> {
+  async hostSites(
+    kind: string,
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+  ): Promise<[number, number][]> {
     return call(this.o.transport, {
       op: 'valid_sites',
       player: 0,

@@ -6,7 +6,7 @@
  * Stage 3 reuses this file for the relay and guests.
  */
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export const RESOURCE_KEYS = [
   'oxygen',
@@ -18,6 +18,7 @@ export const RESOURCE_KEYS = [
   'propellant',
   'helium3',
   'hydrocarbons',
+  'bio_data',
 ] as const;
 export type ResourceKey = (typeof RESOURCE_KEYS)[number];
 export type Stock = Record<ResourceKey, number>;
@@ -51,6 +52,16 @@ export const BUILDING_KEYS = [
   'aero_hub',
   'ocean_drill',
   'titan_spaceport',
+  'brine_extractor',
+  'organic_clay_lab',
+  'solar_concentrator',
+  'belt_drydock',
+  'ice_vault_habitat',
+  'radiolysis_collector',
+  'tidal_harness',
+  'cryobot_dock',
+  'astro_bio_lab',
+  'jovian_launchpad',
 ] as const;
 export type BuildingKey = (typeof BUILDING_KEYS)[number];
 
@@ -68,6 +79,20 @@ export type MarsGoalKey = (typeof MARS_GOAL_KEYS)[number];
 export const TITAN_GOAL_KEYS = ['cryo_foothold', 'hydrocarbon_hub', 'subsurface_ocean'] as const;
 export type TitanGoalKey = (typeof TITAN_GOAL_KEYS)[number];
 
+export const CERES_GOAL_KEYS = [
+  'ceres_foothold',
+  'belt_stepping_stone',
+  'ceres_prebiotic_survey',
+] as const;
+export type CeresGoalKey = (typeof CERES_GOAL_KEYS)[number];
+
+export const EUROPA_GOAL_KEYS = [
+  'shielded_sub_ice_colony',
+  'jovian_infrastructure',
+  'europa_ocean_life_search',
+] as const;
+export type EuropaGoalKey = (typeof EUROPA_GOAL_KEYS)[number];
+
 export const NODE_KEYS = [
   'lunar_orbit',
   'l1',
@@ -77,6 +102,8 @@ export const NODE_KEYS = [
   'l5',
   'mars_orbit',
   'titan_orbit',
+  'ceres_orbit',
+  'jovian_flyby',
 ] as const;
 export type NodeKey = (typeof NODE_KEYS)[number];
 
@@ -88,6 +115,10 @@ export const SATELLITE_KEYS = [
   'mars_comms',
   'radar_orbiter',
   'saturn_depot',
+  'dawn_surveyor',
+  'belt_beacon',
+  'clipper_probe',
+  'jovian_relay',
 ] as const;
 export type SatelliteKey = (typeof SATELLITE_KEYS)[number];
 
@@ -97,11 +128,40 @@ export type SuperpowerKey = (typeof SUPERPOWER_KEYS)[number];
 export type PhaseKey =
   'phase1' | 'phase1_complete' | 'phase2' | 'phase2_complete' | 'phase3' | 'phase3_complete';
 export type VictoryModeKey =
-  'full_campaign' | 'phase1_only' | 'mars_scenario' | 'grand_campaign' | 'titan_scenario';
-export type ScenarioKitKey = 'mars_start' | 'mars_lesson' | 'titan_start' | 'titan_lesson';
+  | 'full_campaign'
+  | 'phase1_only'
+  | 'mars_scenario'
+  | 'grand_campaign'
+  | 'titan_scenario'
+  | 'solar_odyssey'
+  | 'ceres_scenario'
+  | 'europa_scenario';
+export type ScenarioKitKey =
+  'mars_start' | 'mars_lesson' | 'titan_start' | 'titan_lesson' | 'ceres_start' | 'europa_start';
 export type DustLevelKey = 'clear' | 'regional' | 'global';
 export type TitanWeatherKey = 'haze' | 'methane_rain' | 'cryo_squall';
-export type SurfaceLayerKey = 'moon' | 'mars' | 'titan';
+export type CeresHazardKey = 'calm' | 'vapor_outgassing' | 'belt_debris_shower';
+export type EuropaCycleKey = 'quiet_tide' | 'tidal_flex' | 'radiation_storm';
+export type SurfaceLayerKey = 'moon' | 'mars' | 'titan' | 'ceres' | 'europa';
+export type OuterLayerKey = 'ceres' | 'europa' | 'pluto';
+
+export const ASTROBIOLOGY_PILLAR_KEYS = ['ceres', 'europa', 'enceladus', 'titan', 'pluto'] as const;
+export type AstrobiologyPillarKey = (typeof ASTROBIOLOGY_PILLAR_KEYS)[number];
+
+export const INTERSTELLAR_TECH_KEYS = [
+  'bio_regen_ecology',
+  'radiotrophic_shielding',
+  'cryo_catalytic_propulsion',
+  'cryo_metabolic_stasis',
+  'sgl_exoplanet_lock',
+] as const;
+export type InterstellarTechKey = (typeof INTERSTELLAR_TECH_KEYS)[number];
+
+export interface AstrobiologyProgressMsg {
+  pillar_progress: Record<AstrobiologyPillarKey, number>;
+  completed: Record<AstrobiologyPillarKey, number | null>;
+  unlocked_techs: InterstellarTechKey[];
+}
 
 export type RelationKey = 'peace' | 'war' | 'alliance';
 export type TreatyKey = 'peace' | 'alliance';
@@ -130,6 +190,7 @@ export const REJECT_KEYS = [
   'no_proposal',
   'not_ready',
   'squall_blocked',
+  'radiation_blocked',
 ] as const;
 export type RejectKey = (typeof REJECT_KEYS)[number];
 
@@ -165,6 +226,17 @@ export type Order =
   | { type: 'launch_titan_expedition' }
   | { type: 'build_mars'; kind: BuildingKey; q: number; r: number }
   | { type: 'build_titan'; kind: BuildingKey; q: number; r: number }
+  | {
+      type: 'build_surface';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      kind: BuildingKey;
+      q: number;
+      r: number;
+    }
+  | { type: 'demolish_surface'; layer: SurfaceLayerKey | OuterLayerKey; q: number; r: number }
+  | { type: 'launch_expedition'; target: SurfaceLayerKey | OuterLayerKey }
+  | { type: 'send_supply'; target: SurfaceLayerKey | OuterLayerKey }
+  | { type: 'launch_interstellar_expedition' }
   | { type: 'launch'; kind: SatelliteKey; to: NodeKey }
   | { type: 'propose_treaty'; to: number; kind: TreatyKey }
   | { type: 'accept_treaty'; from: number }
@@ -203,6 +275,38 @@ export interface SatelliteMsg {
   arrival_turn: number;
 }
 
+export interface PlayerOuterMsg {
+  arrival: number | null;
+  life_stock: Stock;
+  last_net: Stock;
+  in_shortage: boolean;
+  supply_due: number[];
+  last_supply_turn: number | null;
+  goal_done: Record<string, number | null>;
+  foothold_streak: number;
+  export_total: number;
+  science_total: number;
+  cost_permille: number;
+  ship_cost: Stock;
+  supply_cost: Stock;
+  supply_delay: number;
+  supply_via_mars: boolean;
+}
+
+export interface OuterSurfaceLayerMsg {
+  layer: OuterLayerKey;
+  radius: number;
+  tiles: number[];
+  visible: string;
+  colonies: { owner: number; q: number; r: number }[];
+  structures: StructureMsg[];
+  hazard_level: number;
+  hazard_key: string;
+  hazard_turns_left: number;
+  global_metric: number;
+  global_target: number;
+}
+
 export interface RivalMsg {
   id: number;
   team: number;
@@ -211,6 +315,8 @@ export interface RivalMsg {
   goals_done: Record<GoalKey, number | null>;
   mars_goals_done: Record<MarsGoalKey, number | null>;
   titan_goals_done: Record<TitanGoalKey, number | null>;
+  astrobiology_pillars_done: Record<AstrobiologyPillarKey, number | null>;
+  outer_goals_done?: Partial<Record<OuterLayerKey, Record<string, number | null>>>;
 }
 
 export interface PlayerViewMsg {
@@ -246,6 +352,8 @@ export interface PlayerViewMsg {
       titan_supply_cost: Stock;
       titan_supply_delay: number;
       titan_supply_via_mars: boolean;
+      ceres_build_turns_bonus?: number;
+      europa_ice_vault_permille?: number;
     };
     stock: Stock;
     phase: PhaseKey;
@@ -287,6 +395,8 @@ export interface PlayerViewMsg {
     titan_foothold: { streak: number; done: number | null };
     quota: number;
     share_permille: number;
+    astrobiology: AstrobiologyProgressMsg;
+    outer_surfaces?: Partial<Record<OuterLayerKey, PlayerOuterMsg>>;
   };
   structures: StructureMsg[];
   satellites: SatelliteMsg[];
@@ -296,12 +406,15 @@ export interface PlayerViewMsg {
   mars_winners: number[];
   titan_pioneers: number[];
   titan_winners: number[];
+  outer_winners?: Partial<Record<OuterLayerKey, number[]>>;
   relations: { a: number; b: number; relation: RelationKey }[];
   proposals: { from: number; to: number; kind: TreatyKey; turn: number }[];
   /** The Mars layer: present once this player's (or teammate's) colony ship has arrived. */
   mars: MarsLayerMsg | null;
   /** The Titan layer: present once this player's (or teammate's) expedition has arrived. */
   titan: TitanLayerMsg | null;
+  /** Unified outer-system surface layers (`ceres`, `europa`, `pluto`), keyed by layer id. */
+  outer_surfaces?: Partial<Record<OuterLayerKey, OuterSurfaceLayerMsg>>;
 }
 
 export interface MarsLayerMsg {
@@ -404,7 +517,79 @@ export type GameEvent =
   | { type: 'titan_campaign_won'; player: number }
   | { type: 'titan_transit_started'; player: number; arrival: number }
   | { type: 'titan_arrived'; player: number }
-  | { type: 'reactor_he3_starved'; player: number; layer: SurfaceLayerKey }
+  | { type: 'reactor_he3_starved'; player: number; layer: SurfaceLayerKey | OuterLayerKey }
+  | {
+      type: 'astrobiology_discovery';
+      player: number;
+      pillar: AstrobiologyPillarKey;
+      tech: InterstellarTechKey;
+    }
+  | {
+      type: 'surface_construction_started';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      player: number;
+      kind: BuildingKey;
+      q: number;
+      r: number;
+    }
+  | {
+      type: 'surface_construction_completed';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      player: number;
+      kind: BuildingKey;
+      q: number;
+      r: number;
+    }
+  | {
+      type: 'surface_structure_demolished';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      player: number;
+      kind: BuildingKey;
+      q: number;
+      r: number;
+    }
+  | {
+      type: 'surface_hex_contested';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      q: number;
+      r: number;
+      contenders: number[];
+    }
+  | {
+      type: 'surface_life_support_shortage';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      player: number;
+      resource: ResourceKey;
+    }
+  | {
+      type: 'surface_supply_requested';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      player: number;
+      due: number;
+    }
+  | { type: 'surface_supply_delivered'; layer: SurfaceLayerKey | OuterLayerKey; player: number }
+  | {
+      type: 'surface_hazard_changed';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      hazard: number;
+      hazard_key?: string;
+      duration: number;
+    }
+  | {
+      type: 'surface_goal_completed';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      player: number;
+      goal_index: number;
+      goal?: string;
+    }
+  | { type: 'outer_arrived'; layer: SurfaceLayerKey | OuterLayerKey; player: number }
+  | {
+      type: 'outer_transit_started';
+      layer: SurfaceLayerKey | OuterLayerKey;
+      player: number;
+      arrival: number;
+    }
+  | { type: 'outer_campaign_won'; layer: SurfaceLayerKey | OuterLayerKey; player: number }
   | { type: 'turn_advanced'; turn: number };
 
 export interface TurnResolvedMsg {
@@ -422,6 +607,8 @@ export interface BuildingRule {
   lunar: boolean;
   mars: boolean;
   titan: boolean;
+  ceres?: boolean;
+  europa?: boolean;
   cost: Stock;
   build_turns: number;
   output: Stock;
@@ -460,6 +647,34 @@ export interface RulesMsg {
   titan_supply_delay_moon: number;
   titan_ship_cost: Stock;
   titan_transit_turns: number;
+  ceres_buildable?: BuildingKey[];
+  ceres_cost_permille?: number;
+  ceres_foothold_turns?: number;
+  ceres_propellant_export_target?: number;
+  ceres_prebiotic_player_target?: number;
+  ceres_supply_cost_mars?: Stock;
+  ceres_supply_cost_moon?: Stock;
+  ceres_supply_content?: Stock;
+  ceres_supply_delay_mars?: number;
+  ceres_supply_delay_moon?: number;
+  ceres_ship_cost?: Stock;
+  ceres_transit_turns?: number;
+  belt_drydock_launch_cost?: Stock;
+  europa_buildable?: BuildingKey[];
+  europa_cost_permille?: number;
+  europa_foothold_turns?: number;
+  europa_propellant_export_target?: number;
+  europa_ocean_player_target?: number;
+  europa_supply_cost_ceres?: Stock;
+  europa_supply_cost_mars?: Stock;
+  europa_supply_cost_moon?: Stock;
+  europa_supply_content?: Stock;
+  europa_supply_delay_ceres?: number;
+  europa_supply_delay_mars?: number;
+  europa_supply_delay_moon?: number;
+  europa_ship_cost?: Stock;
+  europa_transit_turns?: number;
+  jovian_launchpad_launch_cost?: Stock;
   reactor_he3_upkeep: number;
   max_gift: number;
   proposal_ttl: number;
@@ -478,5 +693,7 @@ export interface RulesMsg {
   goals: GoalKey[];
   mars_goals: MarsGoalKey[];
   titan_goals: TitanGoalKey[];
+  ceres_goals?: CeresGoalKey[];
+  europa_goals?: EuropaGoalKey[];
   victory_modes: VictoryModeKey[];
 }

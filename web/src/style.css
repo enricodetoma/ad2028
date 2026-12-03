@@ -361,6 +361,26 @@ ul.goals li.goal {
   gap: 4px;
 }
 
+ul.goals li.goal.illustrated {
+  grid-template-columns: 1.4em auto minmax(0, 1fr);
+  column-gap: 6px;
+}
+
+.odyssey-icon {
+  display: inline-block;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 4px;
+  background: #101927 url('./assets/odyssey-icons.webp') no-repeat;
+  background-size: 400% 400%;
+}
+
+.build-btn .odyssey-icon {
+  width: 36px;
+  height: 36px;
+}
+
 ul.goals li.goal.done .mark {
   color: #69db7c;
 }
@@ -397,6 +417,14 @@ progress {
 
 .meter .fill.titan {
   background: repeating-linear-gradient(45deg, #56c2d6 0 6px, #1d4e63 6px 12px);
+}
+
+.meter .fill.ceres {
+  background: repeating-linear-gradient(45deg, #a8c7e0 0 6px, #41556b 6px 12px);
+}
+
+.meter .fill.europa {
+  background: repeating-linear-gradient(45deg, #7be0ff 0 6px, #2b547e 6px 12px);
 }
 
 .meter .tick {

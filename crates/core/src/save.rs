@@ -6,10 +6,10 @@
 //! No dependencies, no panics: malformed input yields a keyed [`SaveError`].
 //!
 //! ```text
-//! ad2028-save 12         <- format = RULES_VERSION
+//! ad2028-save 13         <- format = RULES_VERSION
 //! setup <seed> <radius> <players> <sp0> ... <sp7> <team0> ... <team7> <victory_mode> <kit>  (255 = auto / none)
 //! t                      <- starts a turn
-//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> X<kind>,<q>,<r> T<kind>,<q>,<r> D<q>,<r> Y<q>,<r> Z<q>,<r> C U N M V L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
+//! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> X<kind>,<q>,<r> T<kind>,<q>,<r> F<layer>,<kind>,<q>,<r> D<q>,<r> Y<q>,<r> Z<q>,<r> R<layer>,<q>,<r> C U N M V E<layer> K<layer> I L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>
 //! hash <u64>
 //! ```
 
@@ -20,6 +20,7 @@ use crate::data::superpowers::Superpower;
 use crate::diplomacy::TreatyKind;
 use crate::hex::HexCoord;
 use crate::ids::PlayerId;
+use crate::layer::LayerId;
 use crate::orders::{Order, Submission};
 use crate::state::{GameSetup, GameState, SetupError, StructureKind};
 use crate::turn::{resolve_turn, TurnError, TurnReport};
@@ -190,6 +191,15 @@ fn encode_order(o: &Order) -> String {
         Order::LaunchTitanExpedition => "V".to_string(),
         Order::BuildTitan { kind, coord } => format!("T{},{},{}", kind.code(), coord.q, coord.r),
         Order::DemolishTitan { coord } => format!("Z{},{}", coord.q, coord.r),
+        Order::BuildSurface { layer, kind, coord } => {
+            format!("F{},{},{},{}", layer.code(), kind.code(), coord.q, coord.r)
+        }
+        Order::DemolishSurface { layer, coord } => {
+            format!("R{},{},{}", layer.code(), coord.q, coord.r)
+        }
+        Order::LaunchExpedition { target } => format!("E{}", target.code()),
+        Order::SendSupply { target } => format!("K{}", target.code()),
+        Order::LaunchInterstellarExpedition => "I".to_string(),
         Order::Launch { kind, to } => format!("L{},{}", kind.code(), to.code()),
         Order::ProposeTreaty { to, kind } => format!("P{},{}", to.0, kind.code()),
         Order::AcceptTreaty { from } => format!("A{}", from.0),
@@ -236,6 +246,22 @@ fn parse_order(tok: &str) -> Option<Order> {
         ("Z", 2) => Some(Order::DemolishTitan {
             coord: HexCoord::new(i32::try_from(n(0)?).ok()?, i32::try_from(n(1)?).ok()?),
         }),
+        ("F", 4) => Some(Order::BuildSurface {
+            layer: LayerId::from_code(u8::try_from(n(0)?).ok()?)?,
+            kind: StructureKind::from_code(u8::try_from(n(1)?).ok()?)?,
+            coord: HexCoord::new(i32::try_from(n(2)?).ok()?, i32::try_from(n(3)?).ok()?),
+        }),
+        ("R", 3) => Some(Order::DemolishSurface {
+            layer: LayerId::from_code(u8::try_from(n(0)?).ok()?)?,
+            coord: HexCoord::new(i32::try_from(n(1)?).ok()?, i32::try_from(n(2)?).ok()?),
+        }),
+        ("E", 1) => Some(Order::LaunchExpedition {
+            target: LayerId::from_code(u8::try_from(n(0)?).ok()?)?,
+        }),
+        ("K", 1) => Some(Order::SendSupply {
+            target: LayerId::from_code(u8::try_from(n(0)?).ok()?)?,
+        }),
+        ("I", 0) => Some(Order::LaunchInterstellarExpedition),
         ("L", 2) => Some(Order::Launch {
             kind: SatelliteKind::from_code(u8::try_from(n(0)?).ok()?)?,
             to: OrbitalNode::from_code(u8::try_from(n(1)?).ok()?)?,
@@ -440,6 +466,53 @@ mod tests {
     }
 
     #[test]
+    fn ceres_scenario_round_trips_identically() {
+        let mut g = Game::new(GameSetup::ceres_scenario(2028, 2)).expect("ceres");
+        let site = g
+            .state()
+            .outer_surface(LayerId::Ceres)
+            .expect("ceres")
+            .colonies[&PlayerId(0)];
+        let hex = site
+            .spiral(2)
+            .into_iter()
+            .find(|c| {
+                *c != site
+                    && g.state()
+                        .outer_surface(LayerId::Ceres)
+                        .and_then(|s| s.map.get(*c))
+                        .is_some_and(|t| buildings::allowed_on(StructureKind::SolarConcentrator, t))
+            })
+            .expect("hex");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![
+                Order::BuildSurface {
+                    layer: LayerId::Ceres,
+                    kind: StructureKind::SolarConcentrator,
+                    coord: hex,
+                },
+                Order::SendSupply {
+                    target: LayerId::Ceres,
+                },
+            ],
+        }])
+        .expect("turn");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![Order::DemolishSurface {
+                layer: LayerId::Ceres,
+                coord: hex,
+            }],
+        }])
+        .expect("demolish");
+        let text = g.save();
+        let loaded = Game::load(&text).expect("load");
+        assert_eq!(loaded.state(), g.state());
+        assert_eq!(loaded.state().state_hash(), g.state().state_hash());
+    }
+
+    #[test]
     fn explicit_superpowers_survive_the_round_trip() {
         let mut setup = GameSetup::standard(5, 2);
         setup.superpowers[1] = Some(Superpower::Eu);
@@ -525,5 +598,86 @@ mod tests {
         };
         assert!(g.resolve(&[bad]).is_err());
         assert_eq!(g.save().matches("t\n").count(), 0);
+    }
+
+    #[test]
+    fn outer_surface_order_tokens_round_trip() {
+        let orders = [
+            Order::BuildSurface {
+                layer: LayerId::Ceres,
+                kind: StructureKind::Outpost,
+                coord: HexCoord::new(2, -1),
+            },
+            Order::DemolishSurface {
+                layer: LayerId::Europa,
+                coord: HexCoord::new(-3, 4),
+            },
+            Order::LaunchExpedition {
+                target: LayerId::Pluto,
+            },
+            Order::SendSupply {
+                target: LayerId::Ceres,
+            },
+            Order::LaunchInterstellarExpedition,
+        ];
+        for o in orders {
+            let tok = encode_order(&o);
+            assert_eq!(parse_order(&tok), Some(o), "token {tok}");
+        }
+        let mut g = Game::new(GameSetup::standard(9, 2)).expect("game");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: orders.to_vec(),
+        }])
+        .expect("turn");
+        let saved = g.save();
+        let loaded = Game::load(&saved).expect("load");
+        assert_eq!(loaded.state(), g.state());
+    }
+
+    #[test]
+    fn europa_scenario_round_trips_identically() {
+        let mut g = Game::new(GameSetup::europa_scenario(2028, 2)).expect("europa");
+        let hex = g
+            .state()
+            .outer_surface(LayerId::Europa)
+            .expect("europa")
+            .map
+            .starts()[0]
+            .coord
+            .neighbors()
+            .into_iter()
+            .find(|c| {
+                g.state()
+                    .outer_surface(LayerId::Europa)
+                    .and_then(|s| s.map.get(*c))
+                    .is_some_and(|t| crate::data::buildings::allowed_on(StructureKind::Outpost, t))
+            })
+            .expect("valid outpost hex");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![
+                Order::BuildSurface {
+                    layer: LayerId::Europa,
+                    kind: StructureKind::Outpost,
+                    coord: hex,
+                },
+                Order::SendSupply {
+                    target: LayerId::Europa,
+                },
+            ],
+        }])
+        .expect("turn 1");
+        g.resolve(&[Submission {
+            player: PlayerId(0),
+            orders: vec![Order::DemolishSurface {
+                layer: LayerId::Europa,
+                coord: hex,
+            }],
+        }])
+        .expect("turn 2");
+        let saved = g.save();
+        let loaded = Game::load(&saved).expect("load");
+        assert_eq!(loaded.state(), g.state());
     }
 }

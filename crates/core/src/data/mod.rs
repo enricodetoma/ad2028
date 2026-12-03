@@ -1,7 +1,11 @@
 //! Central rules tables (AGENTS.md §4.4). Plain `const`s and `match` functions, ids only, no text.
 
 pub mod buildings;
+pub mod ceres_climate;
+pub mod ceres_mapgen;
 pub mod climate;
+pub mod europa_climate;
+pub mod europa_mapgen;
 pub mod kits;
 pub mod mapgen;
 pub mod mars_climate;

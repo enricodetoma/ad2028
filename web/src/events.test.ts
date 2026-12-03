@@ -2,8 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { REJECT_TIPS, describeEvent, isLogged, severity, summarizeTurn } from './events';
 import { createTranslator } from './i18n';
 import {
+  ASTROBIOLOGY_PILLAR_KEYS,
   BUILDING_KEYS,
+  CERES_GOAL_KEYS,
+  EUROPA_GOAL_KEYS,
   GOAL_KEYS,
+  INTERSTELLAR_TECH_KEYS,
   MARS_GOAL_KEYS,
   NODE_KEYS,
   REJECT_KEYS,
@@ -42,6 +46,86 @@ describe('event descriptions', () => {
     { type: 'mars_goal_completed', player: 0, goal: 'foothold' },
     { type: 'phase2_completed', player: 0 },
     { type: 'mars_campaign_won', player: 0 },
+    {
+      type: 'astrobiology_discovery',
+      player: 0,
+      pillar: 'ceres',
+      tech: 'bio_regen_ecology',
+    },
+    {
+      type: 'surface_construction_started',
+      layer: 'ceres',
+      player: 0,
+      kind: 'brine_extractor',
+      q: 1,
+      r: 0,
+    },
+    {
+      type: 'surface_construction_completed',
+      layer: 'ceres',
+      player: 0,
+      kind: 'belt_drydock',
+      q: 0,
+      r: 1,
+    },
+    {
+      type: 'surface_structure_demolished',
+      layer: 'ceres',
+      player: 0,
+      kind: 'outpost',
+      q: -1,
+      r: 1,
+    },
+    { type: 'surface_hex_contested', layer: 'ceres', q: 2, r: 0, contenders: [0, 1] },
+    { type: 'surface_life_support_shortage', layer: 'ceres', player: 0, resource: 'water' },
+    { type: 'surface_supply_requested', layer: 'ceres', player: 0, due: 9 },
+    { type: 'surface_supply_delivered', layer: 'ceres', player: 0 },
+    {
+      type: 'surface_hazard_changed',
+      layer: 'ceres',
+      hazard: 1,
+      hazard_key: 'vapor_outgassing',
+      duration: 3,
+    },
+    { type: 'surface_hazard_changed', layer: 'ceres', hazard: 0, hazard_key: 'calm', duration: 0 },
+    {
+      type: 'surface_goal_completed',
+      layer: 'ceres',
+      player: 0,
+      goal_index: 0,
+      goal: 'ceres_foothold',
+    },
+    { type: 'outer_transit_started', layer: 'ceres', player: 0, arrival: 7 },
+    { type: 'outer_arrived', layer: 'ceres', player: 0 },
+    { type: 'outer_campaign_won', layer: 'ceres', player: 0 },
+    {
+      type: 'astrobiology_discovery',
+      player: 0,
+      pillar: 'europa',
+      tech: 'radiotrophic_shielding',
+    },
+    {
+      type: 'surface_hazard_changed',
+      layer: 'europa',
+      hazard: 2,
+      hazard_key: 'radiation_storm',
+      duration: 2,
+    },
+    {
+      type: 'surface_hazard_changed',
+      layer: 'europa',
+      hazard: 0,
+      hazard_key: 'quiet_tide',
+      duration: 0,
+    },
+    {
+      type: 'surface_goal_completed',
+      layer: 'europa',
+      player: 0,
+      goal_index: 0,
+      goal: 'shielded_sub_ice_colony',
+    },
+    { type: 'outer_campaign_won', layer: 'europa', player: 0 },
     { type: 'turn_advanced', turn: 5 },
   ];
 
@@ -74,11 +158,25 @@ describe('event descriptions', () => {
         expect(missing(`mars_goal.${k}.name`)).toBe(false);
         expect(missing(`mars_goal.${k}.desc`)).toBe(false);
       }
+      for (const k of CERES_GOAL_KEYS) {
+        expect(missing(`ceres_goal.${k}.name`)).toBe(false);
+        expect(missing(`ceres_goal.${k}.desc`)).toBe(false);
+      }
+      for (const k of EUROPA_GOAL_KEYS) {
+        expect(missing(`europa_goal.${k}.name`)).toBe(false);
+        expect(missing(`europa_goal.${k}.desc`)).toBe(false);
+      }
+      for (const k of ['quiet_tide', 'tidal_flex', 'radiation_storm'] as const) {
+        expect(missing(`europa_cycle.${k}`)).toBe(false);
+      }
       for (const k of NODE_KEYS) expect(missing(`orbit.${k}.name`)).toBe(false);
       for (const k of SATELLITE_KEYS) expect(missing(`satellite.${k}.name`)).toBe(false);
       for (const k of SUPERPOWER_KEYS) expect(missing(`superpower.${k}.name`)).toBe(false);
       for (const k of RESOURCE_KEYS) expect(missing(`resource.${k}`)).toBe(false);
       for (const k of REJECT_KEYS) expect(missing(`reject.${k}`)).toBe(false);
+      for (const k of ASTROBIOLOGY_PILLAR_KEYS)
+        expect(missing(`astrobiology.pillar.${k}`)).toBe(false);
+      for (const k of INTERSTELLAR_TECH_KEYS) expect(missing(`astrobiology.tech.${k}`)).toBe(false);
     }
   });
 

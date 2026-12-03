@@ -47,7 +47,7 @@ export type HostToGuest =
       type: 'sites';
       protocol_version: number;
       kind: string;
-      layer?: 'mars' | 'titan';
+      layer?: 'mars' | 'titan' | 'ceres' | 'europa';
       sites: [number, number][];
     }
   | {
@@ -63,7 +63,12 @@ export type HostToGuest =
 
 export type GuestToHost =
   | { type: 'submit_orders'; protocol_version: number; turn: number; orders: Order[] }
-  | { type: 'query_sites'; protocol_version: number; kind: string; layer?: 'mars' | 'titan' }
+  | {
+      type: 'query_sites';
+      protocol_version: number;
+      kind: string;
+      layer?: 'mars' | 'titan' | 'ceres' | 'europa';
+    }
   | { type: 'request_view'; protocol_version: number }
   | { type: 'ping_map'; protocol_version: number; q: number; r: number };
 

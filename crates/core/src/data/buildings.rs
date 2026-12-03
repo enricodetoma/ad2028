@@ -56,8 +56,42 @@ pub const TITAN_BUILDABLE: [K; 14] = [
     K::TitanSpaceport,
 ];
 
+/// Kinds a player can order on Ceres, in code order.
+pub const CERES_BUILDABLE: [K; 13] = [
+    K::Outpost,
+    K::Habitat,
+    K::SolarArray,
+    K::IceMiner,
+    K::Electrolyzer,
+    K::Greenhouse,
+    K::RegolithMine,
+    K::Reactor,
+    K::RtgArray,
+    K::BrineExtractor,
+    K::OrganicClayLab,
+    K::SolarConcentrator,
+    K::BeltDrydock,
+];
+
+/// Kinds a player can order on Europa, in code order (`SolarArray` is excluded under `JovianDim`).
+pub const EUROPA_BUILDABLE: [K; 13] = [
+    K::Outpost,
+    K::IceMiner,
+    K::Electrolyzer,
+    K::Greenhouse,
+    K::RegolithMine,
+    K::Reactor,
+    K::RtgArray,
+    K::IceVaultHabitat,
+    K::RadiolysisCollector,
+    K::TidalHarness,
+    K::CryobotDock,
+    K::AstroBioLab,
+    K::JovianLaunchpad,
+];
+
 /// All structure kinds that can stand on a surface map (the founding Base plus buildable kinds).
-pub const ALL: [K; 26] = [
+pub const ALL: [K; 36] = [
     K::Base,
     K::Outpost,
     K::Habitat,
@@ -84,6 +118,16 @@ pub const ALL: [K; 26] = [
     K::AeroHub,
     K::OceanDrill,
     K::TitanSpaceport,
+    K::BrineExtractor,
+    K::OrganicClayLab,
+    K::SolarConcentrator,
+    K::BeltDrydock,
+    K::IceVaultHabitat,
+    K::RadiolysisCollector,
+    K::TidalHarness,
+    K::CryobotDock,
+    K::AstroBioLab,
+    K::JovianLaunchpad,
 ];
 
 /// Whether a player may order this kind (the founding Base cannot be built).
@@ -141,7 +185,39 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::OceanDrill
                 | K::TitanSpaceport
         ),
-        LayerId::Orbit => false,
+        LayerId::Ceres => matches!(
+            kind,
+            K::Outpost
+                | K::Habitat
+                | K::SolarArray
+                | K::IceMiner
+                | K::Electrolyzer
+                | K::Greenhouse
+                | K::RegolithMine
+                | K::Reactor
+                | K::RtgArray
+                | K::BrineExtractor
+                | K::OrganicClayLab
+                | K::SolarConcentrator
+                | K::BeltDrydock
+        ),
+        LayerId::Europa => matches!(
+            kind,
+            K::Outpost
+                | K::IceMiner
+                | K::Electrolyzer
+                | K::Greenhouse
+                | K::RegolithMine
+                | K::Reactor
+                | K::RtgArray
+                | K::IceVaultHabitat
+                | K::RadiolysisCollector
+                | K::TidalHarness
+                | K::CryobotDock
+                | K::AstroBioLab
+                | K::JovianLaunchpad
+        ),
+        LayerId::Orbit | LayerId::Pluto => false,
     }
 }
 
@@ -174,6 +250,16 @@ pub const fn cost(kind: K) -> Stock {
         K::AeroHub => Stock::ZERO.with(R::Minerals, 70).with(R::Credits, 65),
         K::OceanDrill => Stock::ZERO.with(R::Minerals, 95).with(R::Credits, 90),
         K::TitanSpaceport => Stock::ZERO.with(R::Minerals, 105).with(R::Credits, 105),
+        K::BrineExtractor => Stock::ZERO.with(R::Minerals, 55).with(R::Credits, 45),
+        K::OrganicClayLab => Stock::ZERO.with(R::Minerals, 60).with(R::Credits, 55),
+        K::SolarConcentrator => Stock::ZERO.with(R::Minerals, 45).with(R::Credits, 40),
+        K::BeltDrydock => Stock::ZERO.with(R::Minerals, 110).with(R::Credits, 100),
+        K::IceVaultHabitat => Stock::ZERO.with(R::Minerals, 70).with(R::Credits, 50),
+        K::RadiolysisCollector => Stock::ZERO.with(R::Minerals, 50).with(R::Credits, 45),
+        K::TidalHarness => Stock::ZERO.with(R::Minerals, 60).with(R::Credits, 55),
+        K::CryobotDock => Stock::ZERO.with(R::Minerals, 85).with(R::Credits, 80),
+        K::AstroBioLab => Stock::ZERO.with(R::Minerals, 75).with(R::Credits, 75),
+        K::JovianLaunchpad => Stock::ZERO.with(R::Minerals, 115).with(R::Credits, 110),
     }
 }
 
@@ -181,7 +267,7 @@ pub const fn cost(kind: K) -> Stock {
 pub const fn build_turns(kind: K) -> u8 {
     match kind {
         K::Base => 0,
-        K::Outpost | K::SolarArray | K::RegolithMine | K::CryoTurbine => 1,
+        K::Outpost | K::SolarArray | K::RegolithMine | K::CryoTurbine | K::SolarConcentrator => 1,
         K::Habitat
         | K::IceMiner
         | K::Electrolyzer
@@ -191,7 +277,13 @@ pub const fn build_turns(kind: K) -> u8 {
         | K::MethaneHarvester
         | K::TholinRefinery
         | K::RtgArray
-        | K::AeroHub => 2,
+        | K::AeroHub
+        | K::BrineExtractor
+        | K::OrganicClayLab
+        | K::IceVaultHabitat
+        | K::RadiolysisCollector
+        | K::TidalHarness
+        | K::AstroBioLab => 2,
         K::He3Extractor
         | K::Factory
         | K::Launchpad
@@ -200,7 +292,10 @@ pub const fn build_turns(kind: K) -> u8 {
         | K::MarsLaunchpad
         | K::AtmoProcessor
         | K::OceanDrill
-        | K::TitanSpaceport => 3,
+        | K::TitanSpaceport
+        | K::BeltDrydock
+        | K::CryobotDock
+        | K::JovianLaunchpad => 3,
         K::Shipyard => 5,
         K::MassDriver => 6,
     }
@@ -232,13 +327,29 @@ pub const fn output(kind: K) -> Stock {
         K::RtgArray => Stock::ZERO.with(R::Energy, 12),
         K::AeroHub => Stock::ZERO.with(R::Credits, 8),
         K::OceanDrill => Stock::ZERO.with(R::Water, 6),
+        K::BrineExtractor => Stock::ZERO
+            .with(R::Water, 7)
+            .with(R::Minerals, 5)
+            .with(R::BioData, 3),
+        K::OrganicClayLab => Stock::ZERO
+            .with(R::Food, 7)
+            .with(R::Credits, 6)
+            .with(R::BioData, 4),
+        K::SolarConcentrator => Stock::ZERO.with(R::Energy, 11),
+        K::BeltDrydock => Stock::ZERO.with(R::Minerals, 4),
+        K::IceVaultHabitat => Stock::ZERO.with(R::Credits, 14),
+        K::RadiolysisCollector => Stock::ZERO.with(R::Oxygen, 6).with(R::Propellant, 3),
+        K::TidalHarness => Stock::ZERO.with(R::Energy, 15),
+        K::CryobotDock => Stock::ZERO.with(R::Water, 7).with(R::BioData, 3),
+        K::AstroBioLab => Stock::ZERO.with(R::BioData, 5).with(R::Credits, 4),
         K::Factory
         | K::Launchpad
         | K::MassDriver
         | K::Shipyard
         | K::MarsLaunchpad
         | K::AtmoProcessor
-        | K::TitanSpaceport => Stock::ZERO,
+        | K::TitanSpaceport
+        | K::JovianLaunchpad => Stock::ZERO,
     }
 }
 
@@ -249,7 +360,7 @@ pub const fn upkeep(kind: K) -> Stock {
             .with(R::Oxygen, 2)
             .with(R::Water, 2)
             .with(R::Food, 2),
-        K::Habitat => Stock::ZERO
+        K::Habitat | K::IceVaultHabitat => Stock::ZERO
             .with(R::Oxygen, 3)
             .with(R::Water, 2)
             .with(R::Food, 3)
@@ -276,9 +387,20 @@ pub const fn upkeep(kind: K) -> Stock {
         K::AeroHub => Stock::ZERO.with(R::Hydrocarbons, 2).with(R::Energy, 3),
         K::OceanDrill => Stock::ZERO.with(R::Hydrocarbons, 3).with(R::Energy, 5),
         K::TitanSpaceport => Stock::ZERO.with(R::Hydrocarbons, 4).with(R::Energy, 4),
-        K::Outpost | K::SolarArray | K::GeothermalPlant | K::CryoTurbine | K::RtgArray => {
-            Stock::ZERO
-        }
+        K::BrineExtractor => Stock::ZERO.with(R::Energy, 3),
+        K::OrganicClayLab => Stock::ZERO.with(R::Water, 2).with(R::Energy, 3),
+        K::BeltDrydock => Stock::ZERO.with(R::Minerals, 3).with(R::Energy, 4),
+        K::RadiolysisCollector => Stock::ZERO.with(R::Energy, 3),
+        K::CryobotDock => Stock::ZERO.with(R::Energy, 5),
+        K::AstroBioLab => Stock::ZERO.with(R::Water, 2).with(R::Energy, 4),
+        K::JovianLaunchpad => Stock::ZERO.with(R::Energy, 4),
+        K::Outpost
+        | K::SolarArray
+        | K::GeothermalPlant
+        | K::CryoTurbine
+        | K::RtgArray
+        | K::SolarConcentrator
+        | K::TidalHarness => Stock::ZERO,
     }
 }
 
@@ -293,22 +415,38 @@ pub fn allowed_on(kind: K, tile: &Tile) -> bool {
         }
         // Methane harvesters tap liquid hydrocarbon lakes and seas on Titan.
         K::MethaneHarvester => has(DepositKind::HydrocarbonLake) && tile.terrain != Terrain::Peak,
+        // Brine extractors tap Occator-style carbonate brine faculae across plains or crater floors/rims.
+        K::BrineExtractor => {
+            has(DepositKind::BrineFacula)
+                && !matches!(tile.terrain, Terrain::Peak | Terrain::HydrocarbonSea)
+        }
+        // Cryobots melt into plume vents on fractured chaos margins or plains/highlands.
+        K::CryobotDock => {
+            has(DepositKind::PlumeVent)
+                && !matches!(tile.terrain, Terrain::Peak | Terrain::HydrocarbonSea)
+        }
         _ if !tile.terrain.is_buildable() => false,
-        K::SolarArray => !matches!(tile.light, Light::PermanentShadow | Light::DenseHaze),
+        K::SolarArray => !matches!(
+            tile.light,
+            Light::PermanentShadow | Light::DenseHaze | Light::JovianDim
+        ),
         K::He3Extractor => has(DepositKind::Helium3),
         K::RegolithMine => has(DepositKind::Minerals),
         K::GeothermalPlant => has(DepositKind::Geothermal),
         K::TholinRefinery => has(DepositKind::TholinDunes),
         K::OceanDrill => has(DepositKind::CryoVent),
+        K::OrganicClayLab => has(DepositKind::OrganicClay),
+        K::TidalHarness => has(DepositKind::LineaeCrack),
         _ => true,
     }
 }
 
-/// Output multiplier (permille) of a solar array on this tile: eternal light doubles it, dense haze zeroes it.
+/// Output multiplier (permille) of a solar array on this tile: eternal light doubles it, dense haze/Jovian dim zeroes it.
 pub fn solar_permille(tile: &Tile) -> i64 {
     match tile.light {
         Light::EternalLight => 2000,
-        Light::DenseHaze => 0,
+        Light::DenseHaze | Light::JovianDim => 0,
+        Light::DimSolar => 200,
         Light::Variable | Light::PermanentShadow => 1000,
     }
 }

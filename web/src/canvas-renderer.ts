@@ -39,8 +39,17 @@ import {
   sideShade,
   slopeBrightness,
 } from './relief';
-import type { DustLevelKey, SurfaceLayerKey, TitanWeatherKey } from './protocol';
+import type {
+  CeresHazardKey,
+  DustLevelKey,
+  EuropaCycleKey,
+  SurfaceLayerKey,
+  TitanWeatherKey,
+} from './protocol';
 import type { MapRenderer, Scene, StructureMark, ViewState } from './renderer';
+// Optional raster atlas hooks for Ceres and Europa (left commented until the graphics agent supplies assets):
+// import ceresAtlasUrl from './assets/ceres-terrain.webp?no-inline';
+// import europaAtlasUrl from './assets/europa-terrain.webp?no-inline';
 
 const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.Plain]: [132, 134, 142],
@@ -49,6 +58,7 @@ const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [108, 104, 104],
   [Terrain.Peak]: [214, 210, 200],
   [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.ChaosIce]: [112, 134, 158],
 };
 
 const MARS_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
@@ -58,6 +68,7 @@ const MARS_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [134, 78, 58],
   [Terrain.Peak]: [216, 166, 128],
   [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.ChaosIce]: [112, 134, 158],
 };
 
 const TITAN_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
@@ -67,6 +78,27 @@ const TITAN_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [148, 102, 54],
   [Terrain.Peak]: [228, 188, 128],
   [Terrain.HydrocarbonSea]: [38, 64, 78],
+  [Terrain.ChaosIce]: [112, 134, 158],
+};
+
+const CERES_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
+  [Terrain.Plain]: [86, 88, 96],
+  [Terrain.Highland]: [116, 118, 126],
+  [Terrain.CraterFloor]: [44, 47, 56],
+  [Terrain.CraterRim]: [102, 106, 118],
+  [Terrain.Peak]: [198, 206, 218],
+  [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.ChaosIce]: [112, 134, 158],
+};
+
+const EUROPA_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
+  [Terrain.Plain]: [188, 206, 224],
+  [Terrain.Highland]: [206, 218, 232],
+  [Terrain.CraterFloor]: [118, 146, 174],
+  [Terrain.CraterRim]: [158, 178, 198],
+  [Terrain.Peak]: [232, 240, 248],
+  [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.ChaosIce]: [118, 136, 158],
 };
 
 /** Colour of each player's marker; the player number is always drawn next to it as well. */
@@ -84,9 +116,13 @@ export const PLAYER_COLORS = [
 const BACKGROUND = '#07090f';
 const MARS_BACKGROUND = '#140907';
 const TITAN_BACKGROUND = '#181007';
+const CERES_BACKGROUND = '#0a0b0e';
+const EUROPA_BACKGROUND = '#070c14';
 const UNKNOWN_FILL = '#0d1019';
 const MARS_UNKNOWN_FILL = '#1d0e0b';
 const TITAN_UNKNOWN_FILL = '#24170a';
+const CERES_UNKNOWN_FILL = '#12141a';
+const EUROPA_UNKNOWN_FILL = '#0b1420';
 const MIN_SCALE_FOR_DETAIL = 9;
 // The atlas has three cells across, in Terrain code order. Sample inside each cell so that
 // a coordinate-based offset can vary the crop without bleeding into the neighbouring material.
@@ -201,7 +237,15 @@ export class CanvasMapRenderer implements MapRenderer {
   private prepare(map: MapData, layer: SurfaceLayerKey = 'moon'): Prepared {
     if (this.prepared?.map === map && this.prepared.layer === layer) return this.prepared;
     const palette =
-      layer === 'mars' ? MARS_TERRAIN_FILL : layer === 'titan' ? TITAN_TERRAIN_FILL : TERRAIN_FILL;
+      layer === 'mars'
+        ? MARS_TERRAIN_FILL
+        : layer === 'titan'
+          ? TITAN_TERRAIN_FILL
+          : layer === 'ceres'
+            ? CERES_TERRAIN_FILL
+            : layer === 'europa'
+              ? EUROPA_TERRAIN_FILL
+              : TERRAIN_FILL;
     const n = map.tiles.length;
     const heights = new Float64Array(n);
     const base: Rgb[] = [];
@@ -320,12 +364,22 @@ export class CanvasMapRenderer implements MapRenderer {
     const layer: SurfaceLayerKey = scene.layer ?? 'moon';
     const isMars = layer === 'mars';
     const isTitan = layer === 'titan';
+    const isCeres = layer === 'ceres';
+    const isEuropa = layer === 'europa';
     const prep = this.prepare(map, layer);
     const order = this.orderFor(prep);
     const { scale, tilt } = this.view;
     const relief = reliefOf(tilt);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = isMars ? MARS_BACKGROUND : isTitan ? TITAN_BACKGROUND : BACKGROUND;
+    ctx.fillStyle = isMars
+      ? MARS_BACKGROUND
+      : isTitan
+        ? TITAN_BACKGROUND
+        : isCeres
+          ? CERES_BACKGROUND
+          : isEuropa
+            ? EUROPA_BACKGROUND
+            : BACKGROUND;
     ctx.fillRect(0, 0, this.width, this.height);
 
     const margin = scale * 1.2;
@@ -337,7 +391,9 @@ export class CanvasMapRenderer implements MapRenderer {
           ? (this.marsAtlas ??= this.loadAtlas(marsAtlasUrl))
           : isTitan
             ? (this.titanAtlas ??= this.loadAtlas(titanAtlasUrl))
-            : (this.terrainAtlas ??= this.loadAtlas(terrainAtlasUrl))
+            : isCeres || isEuropa
+              ? undefined
+              : (this.terrainAtlas ??= this.loadAtlas(terrainAtlasUrl))
         : undefined;
     const inset = this.grid ? Math.max(0, scale * 0.04) : 0;
     const size = scale - inset;
@@ -389,7 +445,11 @@ export class CanvasMapRenderer implements MapRenderer {
               ? '#140a08'
               : isTitan
                 ? '#160d06'
-                : '#090b13'
+                : isCeres
+                  ? '#0c0d12'
+                  : isEuropa
+                    ? '#08101a'
+                    : '#090b13'
             : rgb(rgbBase, delta, sideShade(e));
           ctx.fill();
         }
@@ -400,7 +460,11 @@ export class CanvasMapRenderer implements MapRenderer {
           ? MARS_UNKNOWN_FILL
           : isTitan
             ? TITAN_UNKNOWN_FILL
-            : UNKNOWN_FILL
+            : isCeres
+              ? CERES_UNKNOWN_FILL
+              : isEuropa
+                ? EUROPA_UNKNOWN_FILL
+                : UNKNOWN_FILL
         : rgb(rgbBase, delta);
       ctx.fill();
       if (!this.grid) {
@@ -417,6 +481,18 @@ export class CanvasMapRenderer implements MapRenderer {
           ctx.lineWidth = Math.max(1, scale * 0.08);
           ctx.stroke();
         }
+        if (tile.terrain === Terrain.ChaosIce && detail) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(162, 102, 74, 0.45)';
+          ctx.lineWidth = Math.max(1, scale * 0.07);
+          ctx.beginPath();
+          ctx.moveTo(sx - size * 0.48, sy - size * 0.16);
+          ctx.lineTo(sx + size * 0.32, sy + size * 0.22);
+          ctx.moveTo(sx - size * 0.18, sy + size * 0.36);
+          ctx.lineTo(sx + size * 0.44, sy - size * 0.22);
+          ctx.stroke();
+          ctx.restore();
+        }
         for (const { path, origin, opacity } of shadows?.get(i) ?? []) {
           const [x, y] = this.proj.toScreen(origin.x, origin.y, h);
           this.paintShadow(ctx, path, x, y, opacity * relief);
@@ -431,6 +507,15 @@ export class CanvasMapRenderer implements MapRenderer {
           ctx.strokeStyle = '#ffe066';
           ctx.lineWidth = Math.max(1, scale * 0.1);
           ctx.stroke();
+        }
+        if (tile.light === Light.DimSolar && detail) {
+          ctx.save();
+          this.hexPath(ctx, sx, sy, size * 0.72);
+          ctx.setLineDash([Math.max(2, scale * 0.14), Math.max(2, scale * 0.18)]);
+          ctx.strokeStyle = 'rgba(170, 185, 210, 0.36)';
+          ctx.lineWidth = Math.max(0.8, scale * 0.06);
+          ctx.stroke();
+          ctx.restore();
         }
         if (overlay && overlay.visible[i] === false) {
           // Explored but out of sight: veiled, so it reads as "remembered" without relying on colour only
@@ -485,6 +570,12 @@ export class CanvasMapRenderer implements MapRenderer {
     }
     if (isTitan) {
       this.drawTitanWeather(ctx, scene.titanWeather ?? 'haze');
+    }
+    if (isCeres && scene.ceresHazard && scene.ceresHazard !== 'calm') {
+      this.drawCeresHazard(ctx, scene.ceresHazard);
+    }
+    if (isEuropa && scene.europaCycle && scene.europaCycle !== 'quiet_tide') {
+      this.drawEuropaCycle(ctx, scene.europaCycle);
     }
 
     if (overlay) {
@@ -556,6 +647,53 @@ export class CanvasMapRenderer implements MapRenderer {
     for (let x = -this.height; x < this.width + this.height; x += step) {
       ctx.moveTo(x, 0);
       ctx.lineTo(x + (squall ? 140 : 75), this.height);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawEuropaCycle(
+    ctx: CanvasRenderingContext2D,
+    cycle: Exclude<EuropaCycleKey, 'quiet_tide'>,
+  ): void {
+    const storm = cycle === 'radiation_storm';
+    const veil = ctx.createLinearGradient(0, 0, this.width, this.height);
+    veil.addColorStop(0, storm ? 'rgba(130, 210, 255, 0.16)' : 'rgba(90, 195, 220, 0.10)');
+    veil.addColorStop(0.5, storm ? 'rgba(190, 110, 255, 0.10)' : 'rgba(120, 220, 235, 0.05)');
+    veil.addColorStop(1, storm ? 'rgba(90, 175, 245, 0.14)' : 'rgba(70, 165, 200, 0.09)');
+    ctx.fillStyle = veil;
+    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.save();
+    ctx.strokeStyle = storm ? 'rgba(170, 228, 255, 0.30)' : 'rgba(155, 235, 245, 0.18)';
+    ctx.lineWidth = storm ? 1.5 : 1;
+    const step = storm ? 60 : 96;
+    ctx.beginPath();
+    for (let x = -this.height; x < this.width + this.height; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + (storm ? 110 : 45), this.height);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawCeresHazard(
+    ctx: CanvasRenderingContext2D,
+    hazard: Exclude<CeresHazardKey, 'calm'>,
+  ): void {
+    const debris = hazard === 'belt_debris_shower';
+    const veil = ctx.createLinearGradient(0, 0, this.width, this.height);
+    veil.addColorStop(0, debris ? 'rgba(180, 195, 220, 0.14)' : 'rgba(195, 225, 240, 0.12)');
+    veil.addColorStop(1, debris ? 'rgba(95, 110, 138, 0.10)' : 'rgba(150, 190, 215, 0.08)');
+    ctx.fillStyle = veil;
+    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.save();
+    ctx.strokeStyle = debris ? 'rgba(235, 240, 255, 0.30)' : 'rgba(200, 232, 248, 0.22)';
+    ctx.lineWidth = debris ? 1.5 : 1;
+    const step = debris ? 68 : 92;
+    ctx.beginPath();
+    for (let x = -this.height; x < this.width + this.height; x += step) {
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + (debris ? 130 : 40), this.height);
     }
     ctx.stroke();
     ctx.restore();

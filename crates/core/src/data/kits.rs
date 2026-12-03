@@ -5,9 +5,10 @@ use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::goals::{GoalId, MarsGoalId, PlayerPhase};
 use crate::hex::HexCoord;
+use crate::layer::LayerId;
 use crate::map::LunarMap;
 use crate::resources::{ResourceKind as R, Stock};
-use crate::state::{GameState, Satellite, Structure, StructureKind};
+use crate::state::{GameState, PlayerSurfaceState, Satellite, Structure, StructureKind};
 
 /// Campaign victory mode chosen at game setup. Codes are stable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -24,16 +25,25 @@ pub enum VictoryMode {
     GrandCampaign = 3,
     /// Standalone Titan race starting directly at Titan arrival (`ScenarioKit::TitanStart`).
     TitanScenario = 4,
+    /// Full Solar Odyssey campaign: Moon -> Mars -> Ceres -> Europa -> Enceladus -> Titan -> Pluto.
+    SolarOdyssey = 5,
+    /// Standalone Ceres race starting directly at Ceres arrival (`ScenarioKit::CeresStart`).
+    CeresScenario = 6,
+    /// Standalone Europa race starting directly at Europa arrival (`ScenarioKit::EuropaStart`).
+    EuropaScenario = 7,
 }
 
 impl VictoryMode {
     /// All modes in code order.
-    pub const ALL: [VictoryMode; 5] = [
+    pub const ALL: [VictoryMode; 8] = [
         VictoryMode::FullCampaign,
         VictoryMode::Phase1Only,
         VictoryMode::MarsScenario,
         VictoryMode::GrandCampaign,
         VictoryMode::TitanScenario,
+        VictoryMode::SolarOdyssey,
+        VictoryMode::CeresScenario,
+        VictoryMode::EuropaScenario,
     ];
 
     /// Stable snake_case key; locale keys are `victory_mode.<key>`.
@@ -44,6 +54,9 @@ impl VictoryMode {
             VictoryMode::MarsScenario => "mars_scenario",
             VictoryMode::GrandCampaign => "grand_campaign",
             VictoryMode::TitanScenario => "titan_scenario",
+            VictoryMode::SolarOdyssey => "solar_odyssey",
+            VictoryMode::CeresScenario => "ceres_scenario",
+            VictoryMode::EuropaScenario => "europa_scenario",
         }
     }
 
@@ -60,6 +73,9 @@ impl VictoryMode {
             2 => Some(VictoryMode::MarsScenario),
             3 => Some(VictoryMode::GrandCampaign),
             4 => Some(VictoryMode::TitanScenario),
+            5 => Some(VictoryMode::SolarOdyssey),
+            6 => Some(VictoryMode::CeresScenario),
+            7 => Some(VictoryMode::EuropaScenario),
             _ => None,
         }
     }
@@ -77,15 +93,21 @@ pub enum ScenarioKit {
     TitanStart = 2,
     /// Titan tutorial starting kit: seat 0 starts ready to learn cryogenic power, hydrocarbons, and ocean drilling.
     TitanLesson = 3,
+    /// Standalone Ceres Scenario: mature Moon & Mars bases plus an arrived Ceres colony.
+    CeresStart = 4,
+    /// Standalone Europa Scenario: mature Moon, Mars, & Ceres bases plus an arrived Europa colony.
+    EuropaStart = 5,
 }
 
 impl ScenarioKit {
     /// All kits in code order.
-    pub const ALL: [ScenarioKit; 4] = [
+    pub const ALL: [ScenarioKit; 6] = [
         ScenarioKit::MarsStart,
         ScenarioKit::MarsLesson,
         ScenarioKit::TitanStart,
         ScenarioKit::TitanLesson,
+        ScenarioKit::CeresStart,
+        ScenarioKit::EuropaStart,
     ];
 
     /// Stable snake_case key.
@@ -95,6 +117,8 @@ impl ScenarioKit {
             ScenarioKit::MarsLesson => "mars_lesson",
             ScenarioKit::TitanStart => "titan_start",
             ScenarioKit::TitanLesson => "titan_lesson",
+            ScenarioKit::CeresStart => "ceres_start",
+            ScenarioKit::EuropaStart => "europa_start",
         }
     }
 
@@ -110,6 +134,8 @@ impl ScenarioKit {
             1 => Some(ScenarioKit::MarsLesson),
             2 => Some(ScenarioKit::TitanStart),
             3 => Some(ScenarioKit::TitanLesson),
+            4 => Some(ScenarioKit::CeresStart),
+            5 => Some(ScenarioKit::EuropaStart),
             _ => None,
         }
     }
@@ -234,7 +260,9 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
     }
 
     let is_titan = matches!(kit, ScenarioKit::TitanStart | ScenarioKit::TitanLesson);
-    if is_titan {
+    let is_ceres = matches!(kit, ScenarioKit::CeresStart);
+    let is_europa = matches!(kit, ScenarioKit::EuropaStart);
+    if is_titan || is_ceres || is_europa {
         if let Some(mars_map) = state.mars.as_ref() {
             let mars_kit = [
                 StructureKind::SolarArray,
@@ -263,13 +291,76 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
                 }
             }
         }
-        let titan_starts: Vec<_> = state
-            .titan
-            .as_ref()
-            .map(|m: &LunarMap| m.starts().iter().map(|s| (s.player, s.coord)).collect())
-            .unwrap_or_default();
-        for (player, titan_coord) in &titan_starts {
-            state.titan_colonies.insert(*player, *titan_coord);
+        if is_titan {
+            let titan_starts: Vec<_> = state
+                .titan
+                .as_ref()
+                .map(|m: &LunarMap| m.starts().iter().map(|s| (s.player, s.coord)).collect())
+                .unwrap_or_default();
+            for (player, titan_coord) in &titan_starts {
+                state.titan_colonies.insert(*player, *titan_coord);
+            }
+        }
+        if is_ceres || is_europa {
+            let ceres_starts: Vec<_> = state
+                .outer_surface(LayerId::Ceres)
+                .map(|surf| {
+                    surf.map
+                        .starts()
+                        .iter()
+                        .map(|s| (s.player, s.coord))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(surf) = state.outer_surface_mut(LayerId::Ceres) {
+                for (player, ceres_coord) in &ceres_starts {
+                    surf.colonies.insert(*player, *ceres_coord);
+                }
+                if is_europa {
+                    let ceres_kit = [
+                        StructureKind::SolarConcentrator,
+                        StructureKind::SolarConcentrator,
+                        StructureKind::IceMiner,
+                        StructureKind::Electrolyzer,
+                        StructureKind::Greenhouse,
+                        StructureKind::Habitat,
+                        StructureKind::RegolithMine,
+                        StructureKind::BrineExtractor,
+                        StructureKind::OrganicClayLab,
+                        StructureKind::BeltDrydock,
+                    ];
+                    let map_clone = surf.map.clone();
+                    for (player, ceres_coord) in &ceres_starts {
+                        for kind in ceres_kit {
+                            place_near_on(
+                                &map_clone,
+                                &mut surf.structures,
+                                Some(&surf.colonies),
+                                *player,
+                                *ceres_coord,
+                                kind,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if is_europa {
+            let europa_starts: Vec<_> = state
+                .outer_surface(LayerId::Europa)
+                .map(|surf| {
+                    surf.map
+                        .starts()
+                        .iter()
+                        .map(|s| (s.player, s.coord))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(surf) = state.outer_surface_mut(LayerId::Europa) {
+                for (player, europa_coord) in &europa_starts {
+                    surf.colonies.insert(*player, *europa_coord);
+                }
+            }
         }
     }
 
@@ -312,8 +403,32 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
             .with(R::Propellant, 260)
             .with(R::Helium3, 50)
             .with(R::Hydrocarbons, 60),
+        ScenarioKit::CeresStart => Stock::ZERO
+            .with(R::Oxygen, 140)
+            .with(R::Water, 140)
+            .with(R::Food, 140)
+            .with(R::Energy, 160)
+            .with(R::Credits, 820)
+            .with(R::Minerals, 420)
+            .with(R::Propellant, 210)
+            .with(R::Helium3, 35),
+        ScenarioKit::EuropaStart => Stock::ZERO
+            .with(R::Oxygen, 140)
+            .with(R::Water, 140)
+            .with(R::Food, 140)
+            .with(R::Energy, 160)
+            .with(R::Credits, 920)
+            .with(R::Minerals, 460)
+            .with(R::Propellant, 230)
+            .with(R::Helium3, 45),
     };
 
+    let ceres_tiles = state
+        .outer_surface(LayerId::Ceres)
+        .map_or(0, |s| s.map.len());
+    let europa_tiles = state
+        .outer_surface(LayerId::Europa)
+        .map_or(0, |s| s.map.len());
     for p in &mut state.players {
         p.stock = base_stock.saturating_add(&p.superpower.starting_bonus());
         for g in GoalId::ALL {
@@ -325,7 +440,10 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
         let landing =
             rules::MARS_LANDING_LIFE_SUPPORT.saturating_add(&p.superpower.mars_landing_bonus());
         p.mars_life_stock = match kit {
-            ScenarioKit::MarsStart | ScenarioKit::TitanStart => landing,
+            ScenarioKit::MarsStart
+            | ScenarioKit::TitanStart
+            | ScenarioKit::CeresStart
+            | ScenarioKit::EuropaStart => landing,
             ScenarioKit::MarsLesson | ScenarioKit::TitanLesson => landing.saturating_add(
                 &Stock::ZERO
                     .with(R::Oxygen, 40)
@@ -355,6 +473,55 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
                 ),
                 _ => titan_landing,
             };
+        } else if is_ceres {
+            p.phase = PlayerPhase::Phase2Complete;
+            for g in MarsGoalId::ALL {
+                p.mars_goals.complete(g, 1);
+            }
+            p.mars_goals.foothold_streak = rules::MARS_FOOTHOLD_TURNS;
+            p.mars_goals.propellant_exported = rules::MARS_PROPELLANT_EXPORT_TARGET;
+            p.mars_goals.atmo_contributed = crate::data::mars_climate::MARS_ATMO_PLAYER_TARGET;
+            p.outer_surfaces.insert(
+                LayerId::Ceres,
+                PlayerSurfaceState {
+                    arrival: Some(1),
+                    life_stock: rules::CERES_LANDING_LIFE_SUPPORT,
+                    explored: vec![false; ceres_tiles],
+                    ..Default::default()
+                },
+            );
+        } else if is_europa {
+            p.phase = PlayerPhase::Phase2Complete;
+            for g in MarsGoalId::ALL {
+                p.mars_goals.complete(g, 1);
+            }
+            p.mars_goals.foothold_streak = rules::MARS_FOOTHOLD_TURNS;
+            p.mars_goals.propellant_exported = rules::MARS_PROPELLANT_EXPORT_TARGET;
+            p.mars_goals.atmo_contributed = crate::data::mars_climate::MARS_ATMO_PLAYER_TARGET;
+            p.outer_surfaces.insert(
+                LayerId::Ceres,
+                PlayerSurfaceState {
+                    arrival: Some(1),
+                    life_stock: rules::CERES_LANDING_LIFE_SUPPORT,
+                    explored: vec![false; ceres_tiles],
+                    goal_done: [Some(1), Some(1), Some(1)],
+                    foothold_streak: rules::CERES_FOOTHOLD_TURNS,
+                    export_total: rules::CERES_EXPORT_TARGET,
+                    science_total: crate::data::ceres_climate::CERES_SCIENCE_PLAYER_TARGET,
+                    ..Default::default()
+                },
+            );
+            p.astrobiology
+                .unlock_pillar(crate::astrobiology::AstrobiologyPillar::Ceres, 1);
+            p.outer_surfaces.insert(
+                LayerId::Europa,
+                PlayerSurfaceState {
+                    arrival: Some(1),
+                    life_stock: rules::EUROPA_LANDING_LIFE_SUPPORT,
+                    explored: vec![false; europa_tiles],
+                    ..Default::default()
+                },
+            );
         } else {
             p.phase = PlayerPhase::Phase2;
         }

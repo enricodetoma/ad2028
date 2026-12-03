@@ -4,7 +4,14 @@
  * without touching the UI.
  */
 import type { MapData, Tile } from './core';
-import type { BuildingKey, DustLevelKey, SurfaceLayerKey, TitanWeatherKey } from './protocol';
+import type {
+  BuildingKey,
+  CeresHazardKey,
+  DustLevelKey,
+  EuropaCycleKey,
+  SurfaceLayerKey,
+  TitanWeatherKey,
+} from './protocol';
 import type { Camera } from './projection';
 
 /**
@@ -45,6 +52,8 @@ export interface Scene {
   layer?: SurfaceLayerKey;
   dustLevel?: DustLevelKey;
   titanWeather?: TitanWeatherKey;
+  ceresHazard?: CeresHazardKey;
+  europaCycle?: EuropaCycleKey;
 }
 
 export interface MapRenderer {

@@ -114,6 +114,8 @@ export function initOnline(ctx: OnlineContext): {
           'grand_campaign',
           'full_campaign',
           'mars_scenario',
+          'ceres_scenario',
+          'europa_scenario',
           'titan_scenario',
           'phase1_only',
         ] as const

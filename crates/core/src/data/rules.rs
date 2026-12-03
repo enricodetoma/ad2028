@@ -4,7 +4,7 @@
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 12;
+pub const RULES_VERSION: u32 = 13;
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;
@@ -32,6 +32,9 @@ pub const VISION_RADIUS: u32 = 4;
 // Order rejections must never reveal hexes the player cannot see, even during a Titan CryoSquall.
 const _: () = assert!(
     BUILD_MAX_RANGE <= VISION_RADIUS - crate::data::titan_climate::TITAN_SQUALL_VISION_PENALTY
+);
+const _: () = assert!(
+    BUILD_MAX_RANGE <= VISION_RADIUS - crate::data::ceres_climate::CERES_OUTGASSING_VISION_PENALTY
 );
 
 /// Orders beyond this many per player per turn are rejected.
@@ -237,3 +240,160 @@ pub const TITAN_SPACEPORT_EXPORT: i64 = 12;
 
 /// Cumulative hydrocarbon propellant export needed for `TitanGoalId::HydrocarbonHub`.
 pub const TITAN_PROPELLANT_EXPORT_TARGET: i64 = 56;
+
+/// Building on Ceres costs this many permille of base price (Main Belt logistics).
+pub const CERES_COST_PERMILLE: i64 = 1550;
+
+/// Minimum effective Ceres construction multiplier (permille) after perks and `BeltBeacon` satellites.
+pub const CERES_COST_FLOOR_PERMILLE: i64 = 1000;
+
+/// What launching an expedition to Ceres costs (before superpower and staging discounts).
+pub const CERES_SHIP_COST: Stock = Stock::ZERO
+    .with(ResourceKind::Propellant, 190)
+    .with(ResourceKind::Minerals, 170)
+    .with(ResourceKind::Helium3, 6);
+
+/// Turns of flight from Mars/cislunar staging to Ceres.
+pub const CERES_TRANSIT_TURNS: u32 = 6;
+
+/// Initial Ceres-local life-support buffer seeded when an expedition arrives.
+pub const CERES_LANDING_LIFE_SUPPORT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 38)
+    .with(ResourceKind::Water, 38)
+    .with(ResourceKind::Food, 38)
+    .with(ResourceKind::Energy, 40);
+
+/// Per-turn output of a founded Ceres colony centre.
+pub const CERES_COLONY_OUTPUT: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 15)
+    .with(ResourceKind::Minerals, 5)
+    .with(ResourceKind::Energy, 6);
+
+/// Per-turn life-support upkeep of a founded Ceres colony centre.
+pub const CERES_COLONY_UPKEEP: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 2)
+    .with(ResourceKind::Water, 2)
+    .with(ResourceKind::Food, 2)
+    .with(ResourceKind::Energy, 2);
+
+/// Cost of sending a Ceres supply pod from Mars `MarsLaunchpad` or lunar launcher.
+pub const CERES_SUPPLY_COST_MARS: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 85)
+    .with(ResourceKind::Propellant, 22);
+
+/// Cost of sending a Ceres supply pod from a lunar launcher when no `MarsLaunchpad` is available.
+pub const CERES_SUPPLY_COST_MOON: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 125)
+    .with(ResourceKind::Propellant, 38);
+
+/// Turns between ordering `SendSupply(Ceres)` from Mars and delivery.
+pub const CERES_SUPPLY_DELAY_MARS: u32 = 3;
+
+/// Turns between ordering `SendSupply(Ceres)` from the Moon and delivery.
+pub const CERES_SUPPLY_DELAY_MOON: u32 = 5;
+
+/// Life-support resources delivered to Ceres by one supply pod.
+pub const CERES_SUPPLY_CONTENT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 50)
+    .with(ResourceKind::Water, 50)
+    .with(ResourceKind::Food, 50)
+    .with(ResourceKind::Energy, 42);
+
+/// Maximum Ceres supply pods simultaneously in flight per player.
+pub const MAX_CERES_SUPPLY_PENDING: usize = 2;
+
+/// Turns a Ceres colony must stay self-sufficient for `CeresGoalId::CeresFoothold`.
+pub const CERES_FOOTHOLD_TURNS: u8 = 4;
+
+/// Propellant exported per operational `BeltDrydock` on Ceres.
+pub const CERES_DRYDOCK_EXPORT: i64 = 10;
+
+/// Cumulative propellant export needed for `CeresGoalId::BeltSteppingStone`.
+pub const CERES_EXPORT_TARGET: i64 = 50;
+
+/// Food and Water upkeep multiplier (permille) on outer worlds once `BioRegenEcology` is unlocked.
+pub const BIO_REGEN_UPKEEP_PERMILLE: i64 = 900;
+
+/// Building on Europa costs this many permille of base price (Jovian radiation shielding).
+pub const EUROPA_COST_PERMILLE: i64 = 1650;
+
+/// Minimum effective Europa construction multiplier (permille) after perks and `JovianRelay` satellites.
+pub const EUROPA_COST_FLOOR_PERMILLE: i64 = 1050;
+
+/// What launching an expedition to Europa costs (before Ceres staging and superpower discounts).
+pub const EUROPA_SHIP_COST: Stock = Stock::ZERO
+    .with(ResourceKind::Propellant, 210)
+    .with(ResourceKind::Minerals, 190)
+    .with(ResourceKind::Helium3, 8);
+
+/// Turns of flight to Europa before Ceres `BeltDrydock` staging discount.
+pub const EUROPA_TRANSIT_TURNS: u32 = 7;
+
+/// Propellant cost multiplier (permille) on `EUROPA_SHIP_COST` when staging through an active Ceres `BeltDrydock`.
+pub const CERES_STAGING_EUROPA_PROPELLANT_PM: i64 = 750;
+
+/// Transit time discount (turns) on Europa expeditions when an active Ceres `BeltDrydock` exists.
+pub const CERES_STAGING_EUROPA_TRANSIT_DISCOUNT: u32 = 1;
+
+/// Initial Europa-local life-support buffer seeded when an expedition arrives.
+pub const EUROPA_LANDING_LIFE_SUPPORT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 40)
+    .with(ResourceKind::Water, 40)
+    .with(ResourceKind::Food, 40)
+    .with(ResourceKind::Energy, 44);
+
+/// Per-turn output of a founded Europa sub-ice colony centre.
+pub const EUROPA_COLONY_OUTPUT: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 16)
+    .with(ResourceKind::Minerals, 4)
+    .with(ResourceKind::Energy, 8);
+
+/// Per-turn life-support upkeep of a founded Europa sub-ice colony centre.
+pub const EUROPA_COLONY_UPKEEP: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 2)
+    .with(ResourceKind::Water, 2)
+    .with(ResourceKind::Food, 2)
+    .with(ResourceKind::Energy, 2);
+
+/// Cost of sending a Europa supply pod staged from a Ceres `BeltDrydock`.
+pub const EUROPA_SUPPLY_COST_CERES: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 80)
+    .with(ResourceKind::Propellant, 20);
+
+/// Cost of sending a Europa supply pod staged from a Mars `MarsLaunchpad`.
+pub const EUROPA_SUPPLY_COST_MARS: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 100)
+    .with(ResourceKind::Propellant, 28);
+
+/// Cost of sending a Europa supply pod from a lunar launcher when no outer launcher is available.
+pub const EUROPA_SUPPLY_COST_MOON: Stock = Stock::ZERO
+    .with(ResourceKind::Credits, 140)
+    .with(ResourceKind::Propellant, 42);
+
+/// Turns between ordering `SendSupply(Europa)` from Ceres and delivery.
+pub const EUROPA_SUPPLY_DELAY_CERES: u32 = 2;
+
+/// Turns between ordering `SendSupply(Europa)` from Mars and delivery.
+pub const EUROPA_SUPPLY_DELAY_MARS: u32 = 4;
+
+/// Turns between ordering `SendSupply(Europa)` from the Moon and delivery.
+pub const EUROPA_SUPPLY_DELAY_MOON: u32 = 6;
+
+/// Life-support resources delivered to Europa by one supply pod.
+pub const EUROPA_SUPPLY_CONTENT: Stock = Stock::ZERO
+    .with(ResourceKind::Oxygen, 55)
+    .with(ResourceKind::Water, 55)
+    .with(ResourceKind::Food, 55)
+    .with(ResourceKind::Energy, 48);
+
+/// Maximum Europa supply pods simultaneously in flight per player.
+pub const MAX_EUROPA_SUPPLY_PENDING: usize = 2;
+
+/// Turns a Europa colony must stay self-sufficient for `EuropaGoalId::ShieldedSubIceColony`.
+pub const EUROPA_FOOTHOLD_TURNS: u8 = 8;
+
+/// Propellant exported per operational `JovianLaunchpad` on Europa (when unblocked by storm).
+pub const EUROPA_LAUNCHPAD_EXPORT: i64 = 8;
+
+/// Cumulative propellant export needed for `EuropaGoalId::JovianInfrastructure`.
+pub const EUROPA_EXPORT_TARGET: i64 = 240;

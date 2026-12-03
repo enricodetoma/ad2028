@@ -89,13 +89,19 @@ export class Engine {
     guard(() => this.handle.submit(player, JSON.stringify(orders)));
   }
 
-  validSites(player: number, kind: string, layer?: 'mars' | 'titan'): [number, number][] {
+  validSites(
+    player: number,
+    kind: string,
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+  ): [number, number][] {
     const flat = guard(() =>
-      layer === 'titan'
-        ? this.handle.valid_sites_titan(player, kind)
-        : layer === 'mars'
-          ? this.handle.valid_sites_mars(player, kind)
-          : this.handle.valid_sites(player, kind),
+      layer === 'ceres' || layer === 'europa'
+        ? this.handle.valid_sites_surface(layer, player, kind)
+        : layer === 'titan'
+          ? this.handle.valid_sites_titan(player, kind)
+          : layer === 'mars'
+            ? this.handle.valid_sites_mars(player, kind)
+            : this.handle.valid_sites(player, kind),
     );
     const out: [number, number][] = [];
     for (let i = 0; i + 1 < flat.length; i += 2) out.push([flat[i] ?? 0, flat[i + 1] ?? 0]);

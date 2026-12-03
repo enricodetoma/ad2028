@@ -14,6 +14,7 @@ export const Terrain = {
   CraterRim: 3,
   Peak: 4,
   HydrocarbonSea: 5,
+  ChaosIce: 6,
 } as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
@@ -23,6 +24,8 @@ export const Light = {
   EternalLight: 1,
   PermanentShadow: 2,
   DenseHaze: 3,
+  DimSolar: 4,
+  JovianDim: 5,
 } as const;
 export type Light = (typeof Light)[keyof typeof Light];
 
@@ -35,6 +38,10 @@ export const DepositKind = {
   HydrocarbonLake: 4,
   TholinDunes: 5,
   CryoVent: 6,
+  BrineFacula: 7,
+  OrganicClay: 8,
+  LineaeCrack: 9,
+  PlumeVent: 10,
 } as const;
 export type DepositKind = (typeof DepositKind)[keyof typeof DepositKind];
 
@@ -111,7 +118,7 @@ export function loadCore(module?: BufferSource): Promise<void> {
 function assertCodeTable(): void {
   const table = Array.from(code_table());
   const expected = [
-    ...[6, 4, 7],
+    ...[7, 6, 11],
     ...Object.values(Terrain),
     ...Object.values(Light),
     ...Object.values(DepositKind),

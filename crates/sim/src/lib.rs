@@ -19,7 +19,9 @@ use std::sync::Mutex;
 pub use ad2028_ai::selfplay::SimMode;
 use ad2028_ai::selfplay::{play_game_with_mode, GameOutcome};
 use ad2028_ai::AiParams;
-use ad2028_core::{GameSetup, GoalId, MarsGoalId, Superpower, TitanGoalId};
+use ad2028_core::{
+    CeresGoalId, EuropaGoalId, GameSetup, GoalId, MarsGoalId, Superpower, TitanGoalId,
+};
 
 /// AI strength mix for a batch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +78,7 @@ pub struct BatchConfig {
     pub max_turns: u32,
     /// AI strength.
     pub difficulty: Difficulty,
-    /// Simulation mode (`Phase1`, `Full`, `Mars`, `Grand`, or `Titan`).
+    /// Simulation mode (`Phase1`, `Full`, `Mars`, `Grand`, `Titan`, `Ceres`, or `Europa`).
     pub mode: SimMode,
     /// Worker threads (at least 1).
     pub jobs: usize,
@@ -182,6 +184,38 @@ pub struct Report {
     pub titan_finish_by_superpower: [(u64, usize); Superpower::ALL.len()],
     /// Games won by a Saturnian Pioneer vs total games with a Titan winner.
     pub pioneer_titan_wins: usize,
+    /// Seats that finished all 3 Ceres goals within the turn limit.
+    pub ceres_finished_seats: usize,
+    /// Sorted Ceres campaign finish turns.
+    pub ceres_finish_turns: Vec<u32>,
+    /// Games with at least one Ceres winner.
+    pub ceres_games_with_winner: usize,
+    /// Sorted turn of the first Ceres winner per game.
+    pub ceres_winner_turns: Vec<u32>,
+    /// Sorted Ceres arrival turns.
+    pub ceres_arrival_turns: Vec<u32>,
+    /// Per Ceres goal: sorted completion turns.
+    pub ceres_goal_turns: [Vec<u32>; CeresGoalId::COUNT],
+    /// Per superpower: (seats, Ceres scenario wins).
+    pub ceres_win_by_superpower: [(usize, usize); Superpower::ALL.len()],
+    /// Per superpower: (sum of Ceres finish turns, seats that finished Ceres).
+    pub ceres_finish_by_superpower: [(u64, usize); Superpower::ALL.len()],
+    /// Seats that finished all 3 Europa goals within the turn limit.
+    pub europa_finished_seats: usize,
+    /// Sorted Europa campaign finish turns.
+    pub europa_finish_turns: Vec<u32>,
+    /// Games with at least one Europa winner.
+    pub europa_games_with_winner: usize,
+    /// Sorted turn of the first Europa winner per game.
+    pub europa_winner_turns: Vec<u32>,
+    /// Sorted Europa arrival turns.
+    pub europa_arrival_turns: Vec<u32>,
+    /// Per Europa goal: sorted completion turns.
+    pub europa_goal_turns: [Vec<u32>; EuropaGoalId::COUNT],
+    /// Per superpower: (seats, Europa scenario wins).
+    pub europa_win_by_superpower: [(usize, usize); Superpower::ALL.len()],
+    /// Per superpower: (sum of Europa finish turns, seats that finished Europa).
+    pub europa_finish_by_superpower: [(u64, usize); Superpower::ALL.len()],
     /// Mean of the anomaly peak, in whole units.
     pub anomaly_peak_mean: i64,
     /// Games whose climate reached each disaster level 0..=3.
@@ -200,6 +234,14 @@ pub struct Report {
     pub titan_shortages: u64,
     /// Total Titan cryogenic squalls triggered.
     pub titan_squalls: u64,
+    /// Total Ceres life-support shortage events.
+    pub ceres_shortages: u64,
+    /// Total Ceres hazards triggered.
+    pub ceres_hazards: u64,
+    /// Total Europa life-support shortage events.
+    pub europa_shortages: u64,
+    /// Total Europa cycles (`TidalFlex`/`RadiationStorm`) triggered.
+    pub europa_cycles: u64,
     /// Total orders submitted.
     pub orders: u64,
     /// Total orders rejected.
@@ -240,6 +282,22 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         titan_win_by_superpower: [(0, 0); Superpower::ALL.len()],
         titan_finish_by_superpower: [(0, 0); Superpower::ALL.len()],
         pioneer_titan_wins: 0,
+        ceres_finished_seats: 0,
+        ceres_finish_turns: Vec::new(),
+        ceres_games_with_winner: 0,
+        ceres_winner_turns: Vec::new(),
+        ceres_arrival_turns: Vec::new(),
+        ceres_goal_turns: Default::default(),
+        ceres_win_by_superpower: [(0, 0); Superpower::ALL.len()],
+        ceres_finish_by_superpower: [(0, 0); Superpower::ALL.len()],
+        europa_finished_seats: 0,
+        europa_finish_turns: Vec::new(),
+        europa_games_with_winner: 0,
+        europa_winner_turns: Vec::new(),
+        europa_arrival_turns: Vec::new(),
+        europa_goal_turns: Default::default(),
+        europa_win_by_superpower: [(0, 0); Superpower::ALL.len()],
+        europa_finish_by_superpower: [(0, 0); Superpower::ALL.len()],
         anomaly_peak_mean: 0,
         climate_level_games: [0; 4],
         hex_contests: 0,
@@ -249,6 +307,10 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         dust_storms: 0,
         titan_shortages: 0,
         titan_squalls: 0,
+        ceres_shortages: 0,
+        ceres_hazards: 0,
+        europa_shortages: 0,
+        europa_cycles: 0,
         orders: 0,
         rejected: 0,
         fingerprint: 0,
@@ -270,6 +332,10 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         r.dust_storms += u64::from(o.dust_storms);
         r.titan_shortages += u64::from(o.titan_shortages);
         r.titan_squalls += u64::from(o.titan_squalls);
+        r.ceres_shortages += u64::from(o.ceres_shortages);
+        r.ceres_hazards += u64::from(o.ceres_hazards);
+        r.europa_shortages += u64::from(o.europa_shortages);
+        r.europa_cycles += u64::from(o.europa_cycles);
         r.fingerprint ^= o.final_hash.rotate_left((r.played % 63) as u32);
         let mut any = false;
         let mut first: Option<u32> = None;
@@ -277,6 +343,10 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         let mut first_mars: Option<u32> = None;
         let mut any_titan = false;
         let mut first_titan: Option<u32> = None;
+        let mut any_ceres = false;
+        let mut first_ceres: Option<u32> = None;
+        let mut any_europa = false;
+        let mut first_europa: Option<u32> = None;
         if !o.mars_winners.is_empty() && o.mars_winners.iter().any(|w| o.pioneers.contains(w)) {
             r.pioneer_mars_wins += 1;
         }
@@ -334,6 +404,38 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
             if let Some(ta) = p.titan_arrival {
                 r.titan_arrival_turns.push(ta);
             }
+            if let Some(ct) = p.ceres_finished {
+                r.ceres_finished_seats += 1;
+                r.ceres_finish_turns.push(ct);
+                any_ceres = true;
+                first_ceres = Some(first_ceres.map_or(ct, |f| f.min(ct)));
+                if let Some(slot) = r
+                    .ceres_finish_by_superpower
+                    .get_mut(usize::from(p.superpower.code()))
+                {
+                    slot.0 += u64::from(ct);
+                    slot.1 += 1;
+                }
+            }
+            if let Some(ca) = p.ceres_arrival {
+                r.ceres_arrival_turns.push(ca);
+            }
+            if let Some(et) = p.europa_finished {
+                r.europa_finished_seats += 1;
+                r.europa_finish_turns.push(et);
+                any_europa = true;
+                first_europa = Some(first_europa.map_or(et, |f| f.min(et)));
+                if let Some(slot) = r
+                    .europa_finish_by_superpower
+                    .get_mut(usize::from(p.superpower.code()))
+                {
+                    slot.0 += u64::from(et);
+                    slot.1 += 1;
+                }
+            }
+            if let Some(ea) = p.europa_arrival {
+                r.europa_arrival_turns.push(ea);
+            }
             for (g, t) in p.goal_turns.iter().enumerate() {
                 if let (Some(t), Some(v)) = (t, r.goal_turns.get_mut(g)) {
                     v.push(*t);
@@ -346,6 +448,16 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
             }
             for (g, t) in p.titan_goal_turns.iter().enumerate() {
                 if let (Some(t), Some(v)) = (t, r.titan_goal_turns.get_mut(g)) {
+                    v.push(*t);
+                }
+            }
+            for (g, t) in p.ceres_goal_turns.iter().enumerate() {
+                if let (Some(t), Some(v)) = (t, r.ceres_goal_turns.get_mut(g)) {
+                    v.push(*t);
+                }
+            }
+            for (g, t) in p.europa_goal_turns.iter().enumerate() {
+                if let (Some(t), Some(v)) = (t, r.europa_goal_turns.get_mut(g)) {
                     v.push(*t);
                 }
             }
@@ -376,6 +488,24 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
                     slot.1 += 1;
                 }
             }
+            if let Some(slot) = r
+                .ceres_win_by_superpower
+                .get_mut(usize::from(p.superpower.code()))
+            {
+                slot.0 += 1;
+                if o.ceres_winners.contains(&p.id) {
+                    slot.1 += 1;
+                }
+            }
+            if let Some(slot) = r
+                .europa_win_by_superpower
+                .get_mut(usize::from(p.superpower.code()))
+            {
+                slot.0 += 1;
+                if o.europa_winners.contains(&p.id) {
+                    slot.1 += 1;
+                }
+            }
         }
         if any {
             r.games_with_winner += 1;
@@ -395,6 +525,18 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         if let Some(f) = first_titan {
             r.titan_winner_turns.push(f);
         }
+        if any_ceres {
+            r.ceres_games_with_winner += 1;
+        }
+        if let Some(f) = first_ceres {
+            r.ceres_winner_turns.push(f);
+        }
+        if any_europa {
+            r.europa_games_with_winner += 1;
+        }
+        if let Some(f) = first_europa {
+            r.europa_winner_turns.push(f);
+        }
     }
     r.anomaly_peak_mean = peak_sum / i64::try_from(r.played.max(1)).unwrap_or(1);
     r.finish_turns.sort_unstable();
@@ -405,6 +547,12 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
     r.titan_finish_turns.sort_unstable();
     r.titan_winner_turns.sort_unstable();
     r.titan_arrival_turns.sort_unstable();
+    r.ceres_finish_turns.sort_unstable();
+    r.ceres_winner_turns.sort_unstable();
+    r.ceres_arrival_turns.sort_unstable();
+    r.europa_finish_turns.sort_unstable();
+    r.europa_winner_turns.sort_unstable();
+    r.europa_arrival_turns.sort_unstable();
     for v in &mut r.goal_turns {
         v.sort_unstable();
     }
@@ -412,6 +560,12 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         v.sort_unstable();
     }
     for v in &mut r.titan_goal_turns {
+        v.sort_unstable();
+    }
+    for v in &mut r.ceres_goal_turns {
+        v.sort_unstable();
+    }
+    for v in &mut r.europa_goal_turns {
         v.sort_unstable();
     }
     r
@@ -573,6 +727,99 @@ impl Report {
                 );
             }
         }
+        if self.mode == SimMode::Ceres {
+            put(
+                "ceres_finished_seats_permille",
+                permille(self.ceres_finished_seats, self.seats),
+            );
+            put(
+                "ceres_games_with_winner_permille",
+                permille(self.ceres_games_with_winner, self.played),
+            );
+            put(
+                "ceres_finish_p50",
+                percentile(&self.ceres_finish_turns, 50).map_or(-1, i64::from),
+            );
+            put(
+                "ceres_finish_p90",
+                percentile(&self.ceres_finish_turns, 90).map_or(-1, i64::from),
+            );
+            for (g, v) in CeresGoalId::ALL.iter().zip(&self.ceres_goal_turns) {
+                put(
+                    &format!("ceres_goal{}_p50", g.code()),
+                    percentile(v, 50).map_or(-1, i64::from),
+                );
+            }
+            put(
+                "ceres_shortages",
+                i64::try_from(self.ceres_shortages).unwrap_or(i64::MAX),
+            );
+            put(
+                "ceres_hazards",
+                i64::try_from(self.ceres_hazards).unwrap_or(i64::MAX),
+            );
+            put(
+                "rejected_permille",
+                permille(
+                    usize::try_from(self.rejected).unwrap_or(0),
+                    usize::try_from(self.orders).unwrap_or(0),
+                ),
+            );
+            for (sp, (sum, n)) in Superpower::ALL.iter().zip(&self.ceres_finish_by_superpower) {
+                put(
+                    &format!("superpower{}_ceres_finish_mean", sp.code()),
+                    i64::try_from(sum.checked_div(*n as u64).unwrap_or(0)).unwrap_or(0),
+                );
+            }
+        }
+        if self.mode == SimMode::Europa {
+            put(
+                "europa_finished_seats_permille",
+                permille(self.europa_finished_seats, self.seats),
+            );
+            put(
+                "europa_games_with_winner_permille",
+                permille(self.europa_games_with_winner, self.played),
+            );
+            put(
+                "europa_finish_p50",
+                percentile(&self.europa_finish_turns, 50).map_or(-1, i64::from),
+            );
+            put(
+                "europa_finish_p90",
+                percentile(&self.europa_finish_turns, 90).map_or(-1, i64::from),
+            );
+            for (g, v) in EuropaGoalId::ALL.iter().zip(&self.europa_goal_turns) {
+                put(
+                    &format!("europa_goal{}_p50", g.code()),
+                    percentile(v, 50).map_or(-1, i64::from),
+                );
+            }
+            put(
+                "europa_shortages",
+                i64::try_from(self.europa_shortages).unwrap_or(i64::MAX),
+            );
+            put(
+                "europa_cycles",
+                i64::try_from(self.europa_cycles).unwrap_or(i64::MAX),
+            );
+            put(
+                "rejected_permille",
+                permille(
+                    usize::try_from(self.rejected).unwrap_or(0),
+                    usize::try_from(self.orders).unwrap_or(0),
+                ),
+            );
+            for (sp, (sum, n)) in Superpower::ALL
+                .iter()
+                .zip(&self.europa_finish_by_superpower)
+            {
+                put(
+                    &format!("superpower{}_europa_finish_mean", sp.code()),
+                    i64::try_from(sum.checked_div(*n as u64).unwrap_or(0)).unwrap_or(0),
+                );
+            }
+        }
         m
     }
 
@@ -614,14 +861,40 @@ impl Report {
                 )
             })
             .collect();
+        let ceres_goals: Vec<String> = self
+            .ceres_goal_turns
+            .iter()
+            .map(|v| {
+                format!(
+                    "{{\"completed\":{},\"p50\":{},\"p90\":{}}}",
+                    v.len(),
+                    opt(percentile(v, 50)),
+                    opt(percentile(v, 90))
+                )
+            })
+            .collect();
+        let europa_goals: Vec<String> = self
+            .europa_goal_turns
+            .iter()
+            .map(|v| {
+                format!(
+                    "{{\"completed\":{},\"p50\":{},\"p90\":{}}}",
+                    v.len(),
+                    opt(percentile(v, 50)),
+                    opt(percentile(v, 90))
+                )
+            })
+            .collect();
         let sp: Vec<String> = Superpower::ALL
             .iter()
             .zip(self.pioneer_by_superpower.iter())
             .zip(self.mars_win_by_superpower.iter())
             .zip(self.titan_win_by_superpower.iter())
-            .map(|(((s, (seats, wins)), (_, mwins)), (_, twins))| {
+            .zip(self.ceres_win_by_superpower.iter())
+            .zip(self.europa_win_by_superpower.iter())
+            .map(|(((((s, (seats, wins)), (_, mwins)), (_, twins)), (_, cwins)), (_, ewins))| {
                 format!(
-                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins},\"titan_win\":{twins}}}",
+                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins},\"titan_win\":{twins},\"ceres_win\":{cwins},\"europa_win\":{ewins}}}",
                     s.code()
                 )
             })
@@ -630,9 +903,11 @@ impl Report {
             "{{\"mode\":\"{}\",\"games\":{},\"played\":{},\"seats\":{},\"finished_seats\":{},\"games_with_winner\":{},\
 \"finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"mars_finished_seats\":{},\"mars_games_with_winner\":{},\
 \"mars_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"titan_finished_seats\":{},\"titan_games_with_winner\":{},\
-\"titan_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"goals\":[{}],\"mars_goals\":[{}],\"titan_goals\":[{}],\"superpowers\":[{}],\
+\"titan_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"ceres_finished_seats\":{},\"ceres_games_with_winner\":{},\
+\"ceres_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"europa_finished_seats\":{},\"europa_games_with_winner\":{},\
+\"europa_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"goals\":[{}],\"mars_goals\":[{}],\"titan_goals\":[{}],\"ceres_goals\":[{}],\"europa_goals\":[{}],\"superpowers\":[{}],\
 \"anomaly_peak_mean\":{},\"climate_level_games\":{:?},\"hex_contests\":{},\"slot_contests\":{},\
-\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"titan_shortages\":{},\"titan_squalls\":{},\"orders\":{},\"rejected\":{},\"fingerprint\":{}}}",
+\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"titan_shortages\":{},\"titan_squalls\":{},\"ceres_shortages\":{},\"ceres_hazards\":{},\"europa_shortages\":{},\"europa_cycles\":{},\"orders\":{},\"rejected\":{},\"fingerprint\":{}}}",
             self.mode.key(),
             self.games,
             self.played,
@@ -655,9 +930,23 @@ impl Report {
             opt(percentile(&self.titan_finish_turns, 50)),
             opt(percentile(&self.titan_finish_turns, 90)),
             opt(self.titan_finish_turns.last().copied()),
+            self.ceres_finished_seats,
+            self.ceres_games_with_winner,
+            opt(self.ceres_finish_turns.first().copied()),
+            opt(percentile(&self.ceres_finish_turns, 50)),
+            opt(percentile(&self.ceres_finish_turns, 90)),
+            opt(self.ceres_finish_turns.last().copied()),
+            self.europa_finished_seats,
+            self.europa_games_with_winner,
+            opt(self.europa_finish_turns.first().copied()),
+            opt(percentile(&self.europa_finish_turns, 50)),
+            opt(percentile(&self.europa_finish_turns, 90)),
+            opt(self.europa_finish_turns.last().copied()),
             goals.join(","),
             mars_goals.join(","),
             titan_goals.join(","),
+            ceres_goals.join(","),
+            europa_goals.join(","),
             sp.join(","),
             self.anomaly_peak_mean,
             self.climate_level_games,
@@ -668,6 +957,10 @@ impl Report {
             self.dust_storms,
             self.titan_shortages,
             self.titan_squalls,
+            self.ceres_shortages,
+            self.ceres_hazards,
+            self.europa_shortages,
+            self.europa_cycles,
             self.orders,
             self.rejected,
             self.fingerprint
@@ -720,6 +1013,34 @@ impl Report {
                 opt(percentile(&self.titan_finish_turns, p)),
             );
         }
+        row(
+            "ceres_finished_seats",
+            self.ceres_finished_seats.to_string(),
+        );
+        row(
+            "ceres_games_with_winner",
+            self.ceres_games_with_winner.to_string(),
+        );
+        for (name, p) in [("min", 0), ("p50", 50), ("p90", 90), ("max", 100)] {
+            row(
+                &format!("ceres_finish_{name}"),
+                opt(percentile(&self.ceres_finish_turns, p)),
+            );
+        }
+        row(
+            "europa_finished_seats",
+            self.europa_finished_seats.to_string(),
+        );
+        row(
+            "europa_games_with_winner",
+            self.europa_games_with_winner.to_string(),
+        );
+        for (name, p) in [("min", 0), ("p50", 50), ("p90", 90), ("max", 100)] {
+            row(
+                &format!("europa_finish_{name}"),
+                opt(percentile(&self.europa_finish_turns, p)),
+            );
+        }
         for (g, v) in GoalId::ALL.iter().zip(&self.goal_turns) {
             row(&format!("goal{}_p50", g.code()), opt(percentile(v, 50)));
         }
@@ -732,6 +1053,18 @@ impl Report {
         for (g, v) in TitanGoalId::ALL.iter().zip(&self.titan_goal_turns) {
             row(
                 &format!("titan_goal{}_p50", g.code()),
+                opt(percentile(v, 50)),
+            );
+        }
+        for (g, v) in CeresGoalId::ALL.iter().zip(&self.ceres_goal_turns) {
+            row(
+                &format!("ceres_goal{}_p50", g.code()),
+                opt(percentile(v, 50)),
+            );
+        }
+        for (g, v) in EuropaGoalId::ALL.iter().zip(&self.europa_goal_turns) {
+            row(
+                &format!("europa_goal{}_p50", g.code()),
                 opt(percentile(v, 50)),
             );
         }
@@ -763,6 +1096,10 @@ impl Report {
         row("dust_storms", self.dust_storms.to_string());
         row("titan_shortages", self.titan_shortages.to_string());
         row("titan_squalls", self.titan_squalls.to_string());
+        row("ceres_shortages", self.ceres_shortages.to_string());
+        row("ceres_hazards", self.ceres_hazards.to_string());
+        row("europa_shortages", self.europa_shortages.to_string());
+        row("europa_cycles", self.europa_cycles.to_string());
         row("orders", self.orders.to_string());
         row("rejected", self.rejected.to_string());
         row("fingerprint", self.fingerprint.to_string());
@@ -935,8 +1272,92 @@ impl Report {
                 ));
             }
         }
+        if self.mode == SimMode::Ceres {
+            s.push_str(&format!(
+                "Ceres finished: {} seats ({}%), games with a Ceres winner {} ({}%)\n",
+                self.ceres_finished_seats,
+                pct(self.ceres_finished_seats, self.seats),
+                self.ceres_games_with_winner,
+                pct(self.ceres_games_with_winner, self.played),
+            ));
+            s.push_str(&format!(
+                "Ceres winner turn: min {} p50 {} p90 {} | all Ceres finish: p50 {} p90 {}\n",
+                opt(self.ceres_winner_turns.first().copied()),
+                opt(percentile(&self.ceres_winner_turns, 50)),
+                opt(percentile(&self.ceres_winner_turns, 90)),
+                opt(percentile(&self.ceres_finish_turns, 50)),
+                opt(percentile(&self.ceres_finish_turns, 90)),
+            ));
+            for (g, v) in CeresGoalId::ALL.iter().zip(&self.ceres_goal_turns) {
+                s.push_str(&format!(
+                    "Ceres goal {} ({}) completed {} p50 {} p90 {}\n",
+                    g.code(),
+                    g.key(),
+                    v.len(),
+                    opt(percentile(v, 50)),
+                    opt(percentile(v, 90))
+                ));
+            }
+            for (sp, (seats, wins)) in Superpower::ALL.iter().zip(&self.ceres_win_by_superpower) {
+                let (sum, n) = self
+                    .ceres_finish_by_superpower
+                    .get(usize::from(sp.code()))
+                    .copied()
+                    .unwrap_or((0, 0));
+                s.push_str(&format!(
+                    "Ceres superpower {} ({}): seats {seats}, wins {wins} ({}%), mean Ceres finish {}\n",
+                    sp.code(),
+                    sp.key(),
+                    pct(*wins, *seats),
+                    sum.checked_div(n as u64)
+                        .map_or_else(|| "-".to_string(), |m| m.to_string())
+                ));
+            }
+        }
+        if self.mode == SimMode::Europa {
+            s.push_str(&format!(
+                "Europa finished: {} seats ({}%), games with a Europa winner {} ({}%)\n",
+                self.europa_finished_seats,
+                pct(self.europa_finished_seats, self.seats),
+                self.europa_games_with_winner,
+                pct(self.europa_games_with_winner, self.played),
+            ));
+            s.push_str(&format!(
+                "Europa winner turn: min {} p50 {} p90 {} | all Europa finish: p50 {} p90 {}\n",
+                opt(self.europa_winner_turns.first().copied()),
+                opt(percentile(&self.europa_winner_turns, 50)),
+                opt(percentile(&self.europa_winner_turns, 90)),
+                opt(percentile(&self.europa_finish_turns, 50)),
+                opt(percentile(&self.europa_finish_turns, 90)),
+            ));
+            for (g, v) in EuropaGoalId::ALL.iter().zip(&self.europa_goal_turns) {
+                s.push_str(&format!(
+                    "Europa goal {} ({}) completed {} p50 {} p90 {}\n",
+                    g.code(),
+                    g.key(),
+                    v.len(),
+                    opt(percentile(v, 50)),
+                    opt(percentile(v, 90))
+                ));
+            }
+            for (sp, (seats, wins)) in Superpower::ALL.iter().zip(&self.europa_win_by_superpower) {
+                let (sum, n) = self
+                    .europa_finish_by_superpower
+                    .get(usize::from(sp.code()))
+                    .copied()
+                    .unwrap_or((0, 0));
+                s.push_str(&format!(
+                    "Europa superpower {} ({}): seats {seats}, wins {wins} ({}%), mean Europa finish {}\n",
+                    sp.code(),
+                    sp.key(),
+                    pct(*wins, *seats),
+                    sum.checked_div(n as u64)
+                        .map_or_else(|| "-".to_string(), |m| m.to_string())
+                ));
+            }
+        }
         s.push_str(&format!(
-            "anomaly peak mean {}, games reaching climate level 0/1/2/3: {:?}\ncontests: hex {} slot {}, shortages {}, mars shortages {}, dust storms {}, titan shortages {}, titan squalls {}, orders {} rejected {}\nfingerprint {}\n",
+            "anomaly peak mean {}, games reaching climate level 0/1/2/3: {:?}\ncontests: hex {} slot {}, shortages {}, mars shortages {}, dust storms {}, titan shortages {}, titan squalls {}, ceres shortages {}, ceres hazards {}, europa shortages {}, europa cycles {}, orders {} rejected {}\nfingerprint {}\n",
             self.anomaly_peak_mean,
             self.climate_level_games,
             self.hex_contests,
@@ -946,6 +1367,10 @@ impl Report {
             self.dust_storms,
             self.titan_shortages,
             self.titan_squalls,
+            self.ceres_shortages,
+            self.ceres_hazards,
+            self.europa_shortages,
+            self.europa_cycles,
             self.orders,
             self.rejected,
             self.fingerprint
@@ -1101,6 +1526,34 @@ mod tests {
         assert!(a.titan_finished_seats > 0);
         assert!(a.metrics().contains_key("titan_finish_p50"));
         assert!(a.to_text().contains("Titan finished"));
+    }
+
+    #[test]
+    fn ceres_mode_is_deterministic_and_reports_ceres_metrics() {
+        let mut c = cfg(1);
+        c.mode = SimMode::Ceres;
+        c.max_turns = 180;
+        let a = summarize(&c, &run_batch(&c));
+        c.jobs = 4;
+        let b = summarize(&c, &run_batch(&c));
+        assert_eq!(a, b);
+        assert!(a.ceres_finished_seats > 0);
+        assert!(a.metrics().contains_key("ceres_finish_p50"));
+        assert!(a.to_text().contains("Ceres finished"));
+    }
+
+    #[test]
+    fn europa_mode_is_deterministic_and_reports_europa_metrics() {
+        let mut c = cfg(1);
+        c.mode = SimMode::Europa;
+        c.max_turns = 180;
+        let a = summarize(&c, &run_batch(&c));
+        c.jobs = 4;
+        let b = summarize(&c, &run_batch(&c));
+        assert_eq!(a, b);
+        assert!(a.europa_finished_seats > 0);
+        assert!(a.metrics().contains_key("europa_finish_p50"));
+        assert!(a.to_text().contains("Europa finished"));
     }
 
     #[test]

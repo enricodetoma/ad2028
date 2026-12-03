@@ -18,6 +18,7 @@ const BUDGETS = {
   orbitGzipKiB: 160,
   marsTerrainGzipKiB: 25,
   titanTerrainGzipKiB: 25,
+  odysseyIconsGzipKiB: 36,
   // Any single initial JS chunk.
   jsChunkGzipKiB: 60,
 };
@@ -29,14 +30,16 @@ const isOrbit = (f) =>
   f.startsWith('orbit-view') || f.startsWith('mars-globe') || f.startsWith('titan-globe');
 const isMarsTerrain = (f) => f.startsWith('mars-terrain');
 const isTitanTerrain = (f) => f.startsWith('titan-terrain');
+const isOdysseyIcons = (f) => f.startsWith('odyssey-icons');
 const isOptIn = (f) =>
-  isOrbit(f) || f.startsWith('lunar-terrain') || isMarsTerrain(f) || isTitanTerrain(f);
+  isOrbit(f) || f.startsWith('lunar-terrain') || isMarsTerrain(f) || isTitanTerrain(f) || isOdysseyIcons(f);
 const initial = files.filter((f) => !isOptIn(f));
 const initialTotal = initial.reduce((n, f) => n + (sizes[f] ?? 0), 0) + gz(join(dist, 'index.html'));
 const wasm = files.filter((f) => f.endsWith('.wasm')).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const orbit = files.filter(isOrbit).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const marsTerrain = files.filter(isMarsTerrain).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const titanTerrain = files.filter(isTitanTerrain).reduce((n, f) => n + (sizes[f] ?? 0), 0);
+const odysseyIcons = files.filter(isOdysseyIcons).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const biggestJs = Math.max(0, ...initial.filter((f) => f.endsWith('.js')).map((f) => sizes[f] ?? 0));
 
 const rows = [
@@ -45,6 +48,7 @@ const rows = [
   ['orbit view (lazy)', orbit, BUDGETS.orbitGzipKiB],
   ['Mars terrain (lazy)', marsTerrain, BUDGETS.marsTerrainGzipKiB],
   ['Titan terrain (lazy)', titanTerrain, BUDGETS.titanTerrainGzipKiB],
+  ['Ceres and Europa illustrations (on demand)', odysseyIcons, BUDGETS.odysseyIconsGzipKiB],
   ['largest initial js chunk', biggestJs, BUDGETS.jsChunkGzipKiB],
 ];
 let failed = false;

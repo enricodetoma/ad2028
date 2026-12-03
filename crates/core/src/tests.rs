@@ -413,7 +413,7 @@ fn contested_hex_goes_to_the_closer_contender_and_the_loser_pays_nothing() {
     assert_eq!(stock(&g, 0, R::Minerals), m0 + 4, "the loser pays nothing");
     assert_eq!(
         stock(&g, 1, R::Minerals),
-        m1 - 41 + 4 + 3, // player 1 is China: 40 Minerals x 1.025
+        m1 - 41 + 4 + 3, // player 1 is China: 40 Minerals at 1025 permille
         "the winner pays and its outpost works"
     );
 }

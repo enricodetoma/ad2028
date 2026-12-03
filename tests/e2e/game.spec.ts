@@ -396,10 +396,17 @@ async function waitForMapImages(page: Page, urls: string[]): Promise<void> {
         await image.decode();
       }),
     );
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-    );
   }, urls);
+  await waitForMapFrame(page);
+}
+
+async function waitForMapFrame(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
 }
 
 test("the map view rotates with Q, E and the buttons, and the arrow keys follow the screen", async ({
@@ -418,6 +425,7 @@ test("the map view rotates with Q, E and the buttons, and the arrow keys follow 
   const start = await cursor(page);
   expect(a.q - start.q).toBe(1); // unrotated: right is +q
 
+  await waitForMapFrame(page);
   const before = await mapPixels(page);
   await page.keyboard.press("e");
   await expect.poll(() => mapPixels(page)).not.toBe(before);

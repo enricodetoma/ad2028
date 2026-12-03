@@ -1372,7 +1372,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 13_871_717_611_284_304_127;
+const GOLDEN_SCRIPTED_GAME: u64 = 13_770_232_214_394_259_746;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 

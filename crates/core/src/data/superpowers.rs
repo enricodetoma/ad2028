@@ -100,7 +100,7 @@ impl Superpower {
     pub const fn starting_bonus(self) -> Stock {
         match self {
             Superpower::PrivateConsortium => {
-                Stock::ZERO.with(R::Credits, 400).with(R::Minerals, 40)
+                Stock::ZERO.with(R::Credits, 250).with(R::Minerals, 20)
             }
             _ => Stock::ZERO,
         }

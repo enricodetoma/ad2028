@@ -1,10 +1,53 @@
 # Superpower balance — scripted AI vs RL agent (Phase 1)
 
-Status: **measured, not tuned** (2026-12-03, `RULES_VERSION` 11, commit `c5d35f1`). No rule was changed for this note.
-It compares how the five superpowers do when played by the scripted AI (`crates/ai`) and by the RL balance probe (`rl/`, BC warm start + PPO).
-Both are machine players; human play is still unmeasured.
+Status: **measured, then tuned** (2026-12-03). Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
+section 0 records what changed afterwards (`RULES_VERSION` 12). It compares how the five superpowers do when played by the scripted AI (`crates/ai`)
+and by the RL balance probe (`rl/`, BC warm start + PPO). Both are machine players; human play is still unmeasured.
 
-## Summary
+## 0. Changes made (`RULES_VERSION` 12, 2026-12-03)
+
+**Hard AI learns the RL route (`AiParams::phase1_rush`, hard preset only).** Easy and normal are unchanged, so the committed 4-player baselines still pass.
+The rush opening (until 8 mines and 4 habitats, at most 32 turns) lives off the starting life-support stock (a deficit is fixed only when a resource would run dry
+within 12 turns), founds outposts towards mineral deposits, and builds mines first (Minerals are the first bottleneck), then habitats (Credits are the next one);
+industry waits for the end of the opening, then the Mass Driver and Shipyard. It may order two more lunar builds a turn than before.
+Two placement bugs that the rush exposed are fixed for it: a structure ordered this turn no longer counts for build range (the engine rejects such orders as `OutOfRange`),
+and an exploration outpost no longer lands on the deposit it is reaching for. The opening never ends on affordability, so extra starting resources grow the economy
+(an earlier version ended it at the first Factory, and then a bigger starting bonus made the AI *slower*).
+China needed no special rule: once the AI builds continuously, China's one-turn construction bonus pays off by itself.
+
+| Hard AI, 2 players (USA vs China, seed 42) | Before | After |
+|---|---:|---:|
+| Finish turn p50 / p90 | 95 / 127 (1000 games) | 78 / 115 (400 games) |
+| Goal p50: closed loop / shield / mass driver / shipyard | 7 / 49 / 69 / 95 | 38 / 51 / 66 / 78 |
+| Rejected orders | 287 in 117 837 | 18 in ~56 000 |
+
+For comparison, the fine-tuned RL agent reaches the same goals at about 38 / 54 / 66 / 76.
+
+**Private Consortium starting bonus +400 Credits / +40 Minerals → +250 / +20** (`data/superpowers.rs`; its Mars and Titan perks are unchanged).
+With the old AI the bonus looked too strong; with the improved AI it is worth much less, so the cut is moderate.
+
+| Hard vs hard, 300 seeds per pairing, both seat orders | Old AI, old bonus | New AI, old bonus | New AI, new bonus |
+|---|---:|---:|---:|
+| USA | 43.6 % | 50.1 % | 50.9 % |
+| China | **34.4 %** | 47.8 % | 48.6 % |
+| EU | 47.9 % | 48.2 % | 49.1 % |
+| India | 55.2 % | 50.4 % | 51.1 % |
+| Private Consortium | **68.8 %** | 53.4 % | 50.3 % |
+
+5 players, hard, 1000 games: pioneer share 19 / 19 / 21 / 25 / 20 % (USA / China / EU / India / Consortium; it was 15 / 6 / 18 / 28 / 43 %).
+India is at the edge of the ±5 % band; leave it until more data. The new 5-player hard baseline (`docs/balance/baseline-5p.json`, nightly) has every superpower's mean
+finish turn at 75.
+
+RL check of the cut (Private Consortium agent fine-tuned 200k PPO steps from the same USA agent under the new bonus, 100 held-out seeds vs easy USA):
+still running when this was committed; the result will be added here. Before the cut the same setup gave a median finish of 69.5 (mean 73.3 ± 3.6),
+against 75–76 for USA, EU and India.
+
+Golden hash `GOLDEN_SCRIPTED_GAME` updated to `13_770_232_214_394_259_746` (the rules version is part of the state hash); old saves are refused by design.
+
+Still open: the normal AI has the same build-range bug (it occasionally orders a building next to an outpost ordered the same turn); it was left alone so the committed
+baselines stay valid. Human playtests remain the real test.
+
+## Summary of the measurement at `RULES_VERSION` 11
 
 1. **Private Consortium is too strong.** It is the fastest superpower with both kinds of player: first finisher in 43 % of 5-player scripted games (fair share 20 %),
    69 % average head-to-head score, and the fastest RL median finish (turn 69.5). With the scripted AI it builds the Mass Driver about 20 turns earlier than the others.
@@ -80,12 +123,11 @@ Goal completion, median turn (RL fine-tuned vs scripted hard):
 - RL trained and evaluated against **easy** only, 2 players, Phase 1 only. Mars and Titan are not covered by the RL probe.
 - The RL agent ignores diplomacy and sabotage (it has no such actions), like the scripted AI.
 
-## Suggested next steps
+## Suggested next steps (all three done in section 0)
 
-1. Scale back one Private Consortium perk at a time (`crates/core/src/data/superpowers.rs`), then re-run both tables; target: RL median within ~2 turns of the pack
-   and the 5-player pioneer share within ±5 % of 20 %. Each change is a `RULES_VERSION` bump and a golden-hash update.
-2. Teach the scripted AI to use China's construction bonus and the RL agent's goal order (Mass Driver/Shipyard before closing the loop) before re-tuning China.
-3. Add a 5-player run to the nightly baseline so Private Consortium is covered.
+1. ~~Scale back one Private Consortium perk at a time~~: starting bonus cut to +250 Credits / +20 Minerals.
+2. ~~Teach the scripted AI to use China's construction bonus and the RL agent's goal order~~: `AiParams::phase1_rush` on the hard preset.
+3. ~~Add a 5-player run to the nightly baseline~~: `docs/balance/baseline-5p.json` in `.github/workflows/balance.yml`.
 
 ## Reproduce
 

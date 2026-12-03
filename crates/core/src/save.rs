@@ -6,7 +6,7 @@
 //! No dependencies, no panics: malformed input yields a keyed [`SaveError`].
 //!
 //! ```text
-//! ad2028-save 11         <- format = RULES_VERSION
+//! ad2028-save 12         <- format = RULES_VERSION
 //! setup <seed> <radius> <players> <sp0> ... <sp7> <team0> ... <team7> <victory_mode> <kit>  (255 = auto / none)
 //! t                      <- starts a turn
 //! s <player> <order>...  <- one submission; orders: B<kind>,<q>,<r> X<kind>,<q>,<r> T<kind>,<q>,<r> D<q>,<r> Y<q>,<r> Z<q>,<r> C U N M V L<kind>,<node> P<to>,<kind> A<from> W<on> S<sat> G<to>,<amount>

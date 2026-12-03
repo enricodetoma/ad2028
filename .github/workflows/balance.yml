@@ -3,6 +3,8 @@ name: Balance regression
 # A fixed AI-vs-AI batch compared with docs/balance/baseline.json. Runs nightly (and on demand), not
 # on every push, because it plays 300 games. Updating the baseline is a deliberate commit:
 #   cargo run -p ad2028-sim --release -- --games 300 --players 4 --seed 7000 --jobs auto --write-baseline docs/balance/baseline.json
+# The 5-player hard baseline seats all five superpowers (4 players never seat Private Consortium):
+#   cargo run -p ad2028-sim --release -- --games 300 --players 5 --seed 7000 --difficulty hard --jobs auto --write-baseline docs/balance/baseline-5p.json
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -21,5 +23,6 @@ jobs:
       - name: Compare with the committed baselines
         run: |
           cargo run -p ad2028-sim --release -- --check docs/balance/baseline.json --jobs auto
+          cargo run -p ad2028-sim --release -- --check docs/balance/baseline-5p.json --jobs auto
           cargo run -p ad2028-sim --release -- --check docs/balance/mars-baseline.json --jobs auto
           cargo run -p ad2028-sim --release -- --check docs/balance/titan-baseline.json --jobs auto

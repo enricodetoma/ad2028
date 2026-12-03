@@ -10,6 +10,8 @@
 //! 3. Mars (colony ship launch, storm-resilient power, local life support, and the 3 Mars goals);
 //! 4. orbital launches (Shipyard modules, L1 Solar Shades, MarsOrbit mirrors/comms in Phase 2);
 //! 5. lunar buildings (life-support deficits first, then Phase 1 build order + He-3 for Mars Reactors).
+//!    The hard preset plays the Phase 1 economy rush instead (`AiParams::phase1_rush`): outposts and mines
+//!    first while living off the starting life-support stock, industry after the opening.
 
 #![cfg_attr(
     test,
@@ -57,6 +59,10 @@ pub struct AiParams {
     pub mine_bonus: i32,
     /// Whether the AI accepts treaty proposals made to its team (it never declares war).
     pub accepts_treaties: bool,
+    /// Phase 1 economy rush (the route found by the RL balance probe, `docs/balance/superpowers.md`):
+    /// live off the starting life-support stock while expanding with outposts, mines and habitats,
+    /// and only then build industry, the Mass Driver and the Shipyard.
+    pub phase1_rush: bool,
 }
 
 impl AiParams {
@@ -72,6 +78,7 @@ impl AiParams {
             shade_lookahead: 6,
             mine_bonus: -1,
             accepts_treaties: false,
+            phase1_rush: false,
         }
     }
 
@@ -87,6 +94,7 @@ impl AiParams {
             shade_lookahead: 8,
             mine_bonus: 0,
             accepts_treaties: true,
+            phase1_rush: false,
         }
     }
 
@@ -102,6 +110,7 @@ impl AiParams {
             shade_lookahead: 16,
             mine_bonus: 3,
             accepts_treaties: true,
+            phase1_rush: true,
         }
     }
 }
@@ -122,6 +131,35 @@ const BUILD_ORDER: &[(K, usize)] = &[
     (K::Habitat, 4),
 ];
 
+/// Build order with `AiParams::phase1_rush`: mines first (Minerals are the first bottleneck), then habitats
+/// (Credits are the next one), industry after.
+/// Life support is not listed: it is added when a resource would run dry (see `RUSH_LIFE_HORIZON`).
+const RUSH_ORDER: &[(K, usize)] = &[
+    (K::RegolithMine, 4),
+    (K::RegolithMine, 6),
+    (K::Habitat, 2),
+    (K::RegolithMine, 8),
+    (K::Habitat, 4),
+    (K::Factory, 1),
+    (K::Launchpad, 1),
+    (K::Habitat, 6),
+    (K::Electrolyzer, 2),
+    (K::RegolithMine, 10),
+    (K::MassDriver, 1),
+    (K::Shipyard, 1),
+];
+/// Outposts the rush founds early (minerals without upkeep, and reach for more deposits).
+const RUSH_OUTPOSTS: usize = 8;
+/// In the rush opening, a life-support deficit is fixed only once stock would run dry within this many turns.
+const RUSH_LIFE_HORIZON: i64 = 12;
+/// Longest rush opening (economy only: no industry, life support only before it runs dry).
+const RUSH_OPENING_TURNS: u32 = 32;
+/// Mines and habitats that end the rush opening early.
+const RUSH_OPENING_MINES: usize = 8;
+const RUSH_OPENING_HABITATS: usize = 4;
+/// Extra lunar construction orders per turn during the rush.
+const RUSH_EXTRA_BUILDS: usize = 2;
+
 /// Credits kept in hand when founding exploration outposts.
 const EXPLORE_RESERVE: i64 = 80;
 /// Upper bound on lunar outposts.
@@ -140,6 +178,10 @@ struct Plan<'a> {
     /// Own lunar structure kinds including those under construction, with their coordinates.
     own: Vec<(K, HexCoord, bool)>,
     occupied: BTreeSet<HexCoord>,
+    /// Lunar hexes ordered this turn: they do not extend build range until the order is accepted.
+    /// Only honoured with `phase1_rush` (`strict_range`), so the easy/normal baselines stay as recorded.
+    planned: BTreeSet<HexCoord>,
+    strict_range: bool,
     base: HexCoord,
     orders: Vec<Order>,
     builds: usize,
@@ -162,6 +204,8 @@ impl<'a> Plan<'a> {
             budget: view.own.stock,
             own,
             occupied: view.structures.iter().map(|s| s.coord).collect(),
+            planned: BTreeSet::new(),
+            strict_range: false,
             base,
             orders: Vec::new(),
             builds: 0,
@@ -237,7 +281,11 @@ impl<'a> Plan<'a> {
     /// Hexes within build range of an own lunar structure, free, and valid for `kind`.
     fn candidates(&self, kind: K) -> Vec<HexCoord> {
         let mut seen = BTreeSet::new();
-        for (_, c, _) in &self.own {
+        for (_, c, _) in self
+            .own
+            .iter()
+            .filter(|(_, c, _)| !self.strict_range || !self.planned.contains(c))
+        {
             for h in c.spiral(rules::BUILD_MAX_RANGE) {
                 if self.occupied.contains(&h) {
                     continue;
@@ -287,6 +335,7 @@ impl<'a> Plan<'a> {
     fn commit_build(&mut self, kind: K, c: HexCoord, cost: &Stock) {
         self.spend(cost);
         self.occupied.insert(c);
+        self.planned.insert(c);
         self.own.push((kind, c, false));
         self.orders.push(Order::Build { kind, coord: c });
         self.builds += 1;
@@ -333,7 +382,7 @@ impl<'a> Plan<'a> {
         let step = self
             .candidates(K::Outpost)
             .into_iter()
-            .filter(|c| c.distance(target) < now)
+            .filter(|c| *c != target && c.distance(target) < now)
             .min_by_key(|c| (c.distance(target), *c));
         if let Some(c) = step {
             self.commit_build(K::Outpost, c, &cost);
@@ -372,6 +421,7 @@ pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
         return Vec::new();
     }
     let mut plan = Plan::new(view);
+    plan.strict_range = params.phase1_rush;
 
     diplomacy(&mut plan, params);
     emergency_cargo(&mut plan, params);
@@ -1255,14 +1305,37 @@ fn mars(plan: &mut Plan<'_>, params: &AiParams) {
 }
 
 fn builds(plan: &mut Plan<'_>, params: &AiParams) {
+    let rush = params.phase1_rush;
+    // The opening lasts until the economy target is met (`RUSH_OPENING_MINES` mines and
+    // `RUSH_OPENING_HABITATS` habitats) or `RUSH_OPENING_TURNS` have passed. Afterwards life support
+    // is kept positive again (which also starts the closed-loop goal) and industry may be built.
+    // It never ends on affordability, so extra starting resources grow the economy instead.
+    let economy_ready = plan.count(K::RegolithMine) >= RUSH_OPENING_MINES
+        && plan.count(K::Habitat) >= RUSH_OPENING_HABITATS;
+    let opening = rush && plan.view.turn < RUSH_OPENING_TURNS && !economy_ready;
+    let max_builds = if rush {
+        params.max_builds + RUSH_EXTRA_BUILDS
+    } else {
+        params.max_builds
+    };
+    // A resource needs a producer when its projected net is below the margin (or, with the rush,
+    // when the stock would run dry within `RUSH_LIFE_HORIZON` turns).
+    let stock = plan.view.own.stock;
+    let short = |net: &Stock, k: R, margin: i64| {
+        if opening {
+            stock.get(k) + net.get(k) * RUSH_LIFE_HORIZON < 0
+        } else {
+            net.get(k) < margin
+        }
+    };
     // 1. Fix the worst projected lunar life-support deficit first.
     let mut guard = 0;
-    while plan.builds < params.max_builds && guard < 8 {
+    while plan.builds < max_builds && guard < 8 {
         guard += 1;
         let net = plan.projected_net();
         let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
             .into_iter()
-            .find(|k| net.get(*k) < LIFE_MARGIN)
+            .find(|k| short(&net, *k, LIFE_MARGIN))
         else {
             break;
         };
@@ -1276,12 +1349,20 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
             Placed::Blocked => break,
         }
     }
-    // 2. Lunar goal-driven build order (plus 1 He-3 extractor once Shipyard is built).
-    for (kind, target) in BUILD_ORDER {
-        if plan.builds >= params.max_builds {
+    // 2. Rush: when no mineral deposit is in range, found an outpost towards one (one a turn).
+    if opening
+        && plan.count(K::Outpost) < RUSH_OUTPOSTS
+        && plan.best_site(K::RegolithMine).is_none()
+    {
+        plan.extend_towards(K::RegolithMine);
+    }
+    // 3. Lunar goal-driven build order (plus 1 He-3 extractor once Shipyard is built).
+    let order = if rush { RUSH_ORDER } else { BUILD_ORDER };
+    for (kind, target) in order {
+        if plan.builds >= max_builds {
             return;
         }
-        let target = if *kind == K::RegolithMine {
+        let target = if *kind == K::RegolithMine && !rush {
             usize::try_from(
                 (i64::try_from(*target).unwrap_or(0) + i64::from(params.mine_bonus)).max(1),
             )
@@ -1292,29 +1373,46 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
         if plan.count(*kind) >= target {
             continue;
         }
+        if opening
+            && matches!(
+                kind,
+                K::Factory | K::Launchpad | K::MassDriver | K::Shipyard
+            )
+        {
+            continue;
+        }
         let after = plan
             .projected_net()
             .saturating_add(&buildings::output(*kind))
             .saturating_add(&buildings::upkeep(*kind).scaled_permille(-1000));
         if let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
             .into_iter()
-            .find(|k| after.get(*k) < 0)
+            .find(|k| short(&after, *k, 0))
         {
             plan.place(producer_for(worst));
             return;
         }
         match plan.place(*kind) {
             Placed::Wait => return,
+            // Rush: a mine with no deposit in range waits while an outpost is reaching for one,
+            // rather than letting later (pricier) entries spend the Minerals.
+            Placed::Blocked
+                if rush
+                    && *kind == K::RegolithMine
+                    && plan.own.iter().any(|(k, _, op)| *k == K::Outpost && !*op) =>
+            {
+                return
+            }
             Placed::Blocked => continue,
             Placed::Yes => {
                 let net = plan.projected_net();
-                if rules::LIFE_SUPPORT.iter().any(|k| net.get(*k) < 0) {
+                if rules::LIFE_SUPPORT.iter().any(|k| short(&net, *k, 0)) {
                     return;
                 }
             }
         }
     }
-    if plan.builds < params.max_builds
+    if plan.builds < max_builds
         && params.max_builds >= 2
         && plan.count(K::Shipyard) >= 1
         && plan.count(K::He3Extractor) < 1

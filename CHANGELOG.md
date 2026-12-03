@@ -23,6 +23,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow `docs/a
 
 ### Changed
 
+- Superpower balance (`RULES_VERSION` 12, `docs/balance/superpowers.md`): the hard AI now plays the economy rush the RL balance probe found (mines and outposts first, life support deferred, industry later), finishing 2-player Phase 1 in a median of 78 turns instead of 95; Private Consortium's starting bonus is +250 Credits / +20 Minerals instead of +400 / +40; a 5-player hard baseline covers all five superpowers in the nightly balance check. Old saves are refused; golden script hash updated.
 - The settings dialog's music switch now takes effect (it was never read).
 - Conflict rules: contested hexes and slots now have a winner instead of everyone bouncing (ADR 0002). `RULES_VERSION` 3.
 - Initial bundle budget raised to 310 KiB gzip in `scripts/check-bundle.mjs` for Phase 3 WASM + bilingual locales while keeping Three.js and terrain atlases lazy-loaded.

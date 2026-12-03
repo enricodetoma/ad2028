@@ -2,7 +2,7 @@
 
 ## Status (2026-12-03)
 
-**E3 and E4 are implemented (`RULES_VERSION` = 14, `PROTOCOL_VERSION` = 5).** Enceladus is accessible in the Europa and Pluto scenarios. The Pluto–Charon scenario tests the interstellar departure with the four earlier research pillars already complete. The [illustrations](art/style.md#enceladus-and-pluto-illustrations) cover its new buildings, spacecraft and objectives. See the [Pluto simulation baseline](balance/pluto-baseline.json). The campaign-wide balance, tutorials and acceptance work are tracked in E5. The superpowers are not yet balanced in the Ceres and Europa scenarios; see the [rules-14 check](balance/superpowers.md#check-at-rules_version-14-2026-12-03).
+**E3 and E4 are implemented (`RULES_VERSION` = 14, `PROTOCOL_VERSION` = 5).** Enceladus is accessible in the Europa and Pluto scenarios. The Pluto–Charon scenario tests the interstellar departure with the four earlier research pillars already complete. The [illustrations](art/style.md#enceladus-and-pluto-illustrations) cover its new buildings, spacecraft and objectives. See the [Pluto simulation baseline](balance/pluto-baseline.json). The campaign-wide balance, tutorials and acceptance work are tracked in E5. The superpowers were rebalanced for Mars, Titan, Ceres and Europa at `RULES_VERSION` 15 (machine players only); see the [rules-15 change](balance/superpowers.md#change-at-rules_version-15-2026-12-03).
 
 > [!IMPORTANT]
 > **Explicit Multi-Agent Scope Boundaries (Confirmed 2026-12-03):**

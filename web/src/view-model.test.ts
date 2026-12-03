@@ -59,7 +59,7 @@ describe('view model', () => {
     const s = await session(['india', 'usa', null]);
     const [v, rules] = [await s.view(), await s.rules()];
     const solar: Order = { type: 'build', kind: 'solar_array', q: 0, r: 0 };
-    expect(orderCost(v, rules, solar).minerals).toBe(39); // 40 x 0.975
+    expect(orderCost(v, rules, solar).minerals).toBe(39); // 40 x 0.985, rounded down
     const left = budgetAfter(v, rules, [solar, solar]);
     expect(left.minerals).toBe(v.own.stock.minerals - 78);
     expect(orderCost(v, rules, { type: 'demolish', q: 0, r: 0 })).toEqual(zeroStock());

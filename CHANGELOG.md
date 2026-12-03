@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow `docs/a
 
 ## [Unreleased]
 
+### Changed
+
+- Superpower balance, `RULES_VERSION` 15: China's buildings cost 2.5 % more, India's discount is 1.5 % (was 2.5 %), and every superpower has its own construction-cost multiplier on Mars, Titan, Ceres and Europa. Measured with the scripted AI and the RL probe in `docs/balance/superpowers.md`. Old saves are refused; golden script hash updated.
+
 ### Added
 
 - Deterministic Rust core: seeded lunar map, buildings with multi-turn construction, economy with life support and Earth cargo, orbital launches and slots,

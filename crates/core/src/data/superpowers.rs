@@ -80,10 +80,11 @@ impl Superpower {
         }
     }
 
-    /// Structure construction cost multiplier (permille); India pays 97.5 %.
+    /// Structure construction cost multiplier (permille); India pays 98.5 %, China 102.5 % (it builds a turn faster).
     pub const fn build_cost_permille(self) -> i64 {
         match self {
-            Superpower::India => 975,
+            Superpower::India => 985,
+            Superpower::China => 1025,
             _ => 1000,
         }
     }
@@ -143,8 +144,10 @@ impl Superpower {
     /// Multiplier (permille) on `MARS_COST_PERMILLE`.
     pub const fn mars_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::India => 975,
-            Superpower::PrivateConsortium => 985,
+            Superpower::Eu => 1040,
+            Superpower::China => 1010,
+            Superpower::India => 915,
+            Superpower::PrivateConsortium => 965,
             _ => 1000,
         }
     }
@@ -221,7 +224,10 @@ impl Superpower {
     /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge.
     pub const fn titan_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::India => 965,
+            Superpower::Usa => 970,
+            Superpower::Eu => 1010,
+            Superpower::India => 985,
+            Superpower::PrivateConsortium => 990,
             _ => 1000,
         }
     }
@@ -284,8 +290,11 @@ impl Superpower {
     /// Multiplier (permille) on `CERES_COST_PERMILLE` construction surcharge.
     pub const fn ceres_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::India => 950,
-            _ => 1000,
+            Superpower::Usa => 995,
+            Superpower::China => 1025,
+            Superpower::Eu => 1070,
+            Superpower::India => 945,
+            Superpower::PrivateConsortium => 950,
         }
     }
 
@@ -318,8 +327,11 @@ impl Superpower {
     /// Multiplier (permille) on `EUROPA_COST_PERMILLE` construction surcharge.
     pub const fn europa_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::India => 940,
-            _ => 1000,
+            Superpower::Usa => 930,
+            Superpower::China => 955,
+            Superpower::Eu => 945,
+            Superpower::India => 950,
+            Superpower::PrivateConsortium => 1010,
         }
     }
 

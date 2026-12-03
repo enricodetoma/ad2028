@@ -1,9 +1,67 @@
 # Superpower balance — scripted AI vs RL agent (Phase 1)
 
-Status: **Phase 1 tuned; the outer-world scenarios are measured, not tuned** (2026-12-03). Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
+Status: **Phase 1, Mars, Titan, Ceres and Europa tuned against the machine players at `RULES_VERSION` 15** (2026-12-03); see the next section. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
 section 0 records what changed afterwards (`RULES_VERSION` 12); the section "Check at `RULES_VERSION` 14" re-measures everything after the Ceres, Europa,
 Enceladus and Pluto work (commit `37b99ba`). It compares how the five superpowers do when played by the scripted AI (`crates/ai`)
 and by the RL balance probe (`rl/`, BC warm start + PPO). Both are machine players; human play is still unmeasured.
+
+## Change at `RULES_VERSION` 15 (2026-12-03)
+
+The owner asked to tune the superpowers without waiting for human playtests and to re-run the RL probe. Only perk tables in
+`crates/core/src/data/superpowers.rs` changed; no goal, cost or target constant moved.
+
+**Phase 1.** China's construction now costs 2.5 % more (`build_cost_permille` 1025; it still builds one turn faster), India's discount drops from 2.5 % to 1.5 % (985).
+Scripted AI, 5 players, hard, pioneer-race share (fair 20 %; USA / China / EU / India / Consortium):
+
+| Run | USA | China | EU | India | Consortium |
+|---|---|---|---|---|---|
+| rules 14, seed 42, 1000 games | 19.5 | 19.9 | 20.9 | 25.2 | 20.2 |
+| rules 15, seed 42, 1000 games | 20.5 | 17.9 | 22.8 | 24.1 | 21.3 |
+| rules 15, seed 7, 400 games (fair 21.5 with ties) | 21.0 | 17.2 | 24.0 | 23.8 | 21.5 |
+
+**RL probe (Phase 1, 2 players vs easy AI, 100 games, median finish turn).** China, India and the Consortium were fine-tuned again for 200k PPO steps from
+the same warm start under the new rules (`rl/logs/ft15/`); USA and EU are unchanged by the rule and keep their rules-14 numbers.
+
+| Superpower | rules 14 | rules 15 |
+|---|---|---|
+| China | 70.5 | 72 |
+| Private Consortium | 72 | 74.5 |
+| India | 73 | 76 |
+| USA | 76 | 76 |
+| EU | 77 | 77 |
+
+The spread between the fastest and the slowest superpower narrows from 6.5 to 5 turns. The 95 % interval of each median is about ±2 turns, so the
+India and Consortium shifts are mostly noise; China still finishes first, but by less.
+
+**Outer worlds.** The lever that moves outcomes smoothly is each world's per-superpower construction surcharge (`*_cost_permille_bonus`); the signature perks
+(science, export, radiolysis…) barely change what the AI does. Values above 1000 make that world dearer for that superpower:
+
+| World | USA | China | EU | India | Consortium |
+|---|---|---|---|---|---|
+| Mars (was India 975, Consortium 985) | 1000 | 1010 | 1040 | 915 | 965 |
+| Titan (was India 965) | 970 | 1000 | 1010 | 985 | 990 |
+| Ceres (was India 950) | 995 | 1025 | 1070 | 945 | 950 |
+| Europa (was India 940) | 930 | 955 | 945 | 950 | 1010 |
+
+They were found by coordinate descent over the sim (200 games per step, seed 42) and checked on seed 7 (400 games). Scenario win share,
+5 players, hard (wins count ties, so the fair share is the row total / 5):
+
+| Mode | rules 14 (seed 42) | rules 15, seed 42 | rules 15, seed 7 |
+|---|---|---|---|
+| Mars | 23.5 / 30 / 41 / 14 / 31.5 | 22.5 / 26 / 24 / 33 / 32.5 | 24 / 26 / 23 / 32 / 34 |
+| Titan | 15.5 / 32 / 36.5 / 44 / 33.5 | 26 / 28.5 / 29.5 / 35 / 32.5 | 31 / 32 / 30 / 27 / 36 |
+| Ceres | 18.5 / 30.5 / 33 / 19 / 13.5 | 21 / 24 / 21.5 / 26 / 23 | 20 / 26 / 19 / 27 / 21.5 |
+| Europa | 2.5 / 8 / 4 / 70.5 / 55.5 | 38.5 / 29 / 33.5 / 37 / 43.5 | 40 / 29 / 34 / 37 / 45.5 |
+
+The largest gap from the fair share falls from 14–42 points to 4–8 points.
+
+**Europa is a knife edge for the scripted AI.** The five AIs play the same plan, so most of them finish within a turn of each other, and the first to finish wins.
+A 1 % cost change could move one superpower's win share between 0 % and 87 %. Tuning win share directly did not converge, so Europa was tuned to make each
+superpower's *mean finish turn* equal (all within 40.4–40.7, against 39.8–42.2 before), and win share then came out close to fair. Humans, who do not
+all play the same plan, should feel this edge much less.
+
+**Not done:** Pluto still reports only departure turns, not results per superpower; the RL env covers Phase 1 only, so the outer worlds are measured with the
+scripted AI alone. The `ceres` and `europa` baselines were regenerated (goal timings moved); the other five baselines pass unchanged.
 
 ## Check at `RULES_VERSION` 14 (2026-12-03)
 

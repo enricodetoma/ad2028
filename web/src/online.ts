@@ -116,6 +116,7 @@ export function initOnline(ctx: OnlineContext): {
           'mars_scenario',
           'ceres_scenario',
           'europa_scenario',
+          'pluto_scenario',
           'titan_scenario',
           'phase1_only',
         ] as const

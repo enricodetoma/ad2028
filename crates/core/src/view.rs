@@ -111,6 +111,14 @@ pub struct OwnView {
     pub astrobiology: AstrobiologyProgress,
     /// Per-layer private outer-surface summaries (`Ceres`, `Europa`, `Pluto`).
     pub outer_own: BTreeMap<LayerId, PlayerOuterView>,
+    /// Effective cost of launching a Pluto expedition.
+    pub pluto_ship_cost: Stock,
+    /// Effective Pluto flight duration.
+    pub pluto_transit_turns: u32,
+    /// The player currently benefits from an active own or allied Enceladus depot.
+    pub enceladus_has_depot: bool,
+    /// Whether an interstellar launch meets its current rules prerequisites.
+    pub interstellar_ready: bool,
 }
 
 /// Private per-player summary for a unified outer-system surface.
@@ -671,6 +679,9 @@ impl PlayerView {
                 LayerId::Ceres => CeresHazard::from_code(surf.hazard_level)
                     .unwrap_or(CeresHazard::Calm)
                     .key(),
+                LayerId::Pluto => {
+                    crate::pluto_climate::PlutoCycle::from_code(surf.hazard_level).key()
+                }
                 LayerId::Europa => EuropaCycle::from_code(surf.hazard_level)
                     .unwrap_or(EuropaCycle::QuietTide)
                     .key(),
@@ -679,6 +690,7 @@ impl PlayerView {
             let global_target = match layer {
                 LayerId::Ceres => ceres_climate::ceres_science_global_target(n),
                 LayerId::Europa => europa_climate::europa_science_global_target(n),
+                LayerId::Pluto => crate::data::odyssey::PLUTO_SCIENCE_TARGET,
                 _ => 0,
             };
             outer_surfaces.insert(
@@ -748,6 +760,29 @@ impl PlayerView {
                         supply_via_mars: via.is_some(),
                     },
                 );
+            } else if *layer == LayerId::Pluto {
+                let (supply_cost, supply_delay, via) =
+                    crate::turn::effective_pluto_supply(state, viewer);
+                outer_own.insert(
+                    *layer,
+                    PlayerOuterView {
+                        arrival: ps.arrival,
+                        life_stock: ps.life_stock,
+                        last_net: ps.last_net,
+                        in_shortage: ps.in_shortage,
+                        supply_due: ps.supply_due.clone(),
+                        last_supply_turn: ps.last_supply_turn,
+                        goal_done: ps.goal_done,
+                        foothold_streak: ps.foothold_streak,
+                        export_total: ps.export_total,
+                        science_total: ps.science_total,
+                        cost_permille: crate::odyssey::pluto_cost_permille(state, viewer),
+                        ship_cost: crate::turn::effective_pluto_ship_cost(state, viewer),
+                        supply_cost,
+                        supply_delay,
+                        supply_via_mars: via == Some(LayerId::Mars),
+                    },
+                );
             }
         }
 
@@ -795,6 +830,10 @@ impl PlayerView {
                 share_permille: shadow_share_permille(state.turn, n, me.shade),
                 astrobiology: me.astrobiology,
                 outer_own,
+                pluto_ship_cost: crate::turn::effective_pluto_ship_cost(state, viewer),
+                pluto_transit_turns: crate::turn::effective_pluto_transit_turns(state, viewer),
+                enceladus_has_depot: crate::odyssey::has_depot(state, viewer),
+                interstellar_ready: crate::odyssey::interstellar_ready(state, viewer),
             },
             structures,
             satellites: state.satellites.iter().map(|(i, s)| (*i, *s)).collect(),
@@ -1023,6 +1062,7 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::OuterArrived { .. }
             | Event::OuterTransitStarted { .. }
             | Event::OuterCampaignWon { .. }
+            | Event::InterstellarLaunchWon { .. }
             | Event::TurnAdvanced { .. } => true,
         })
         .cloned()

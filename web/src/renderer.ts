@@ -54,6 +54,7 @@ export interface Scene {
   titanWeather?: TitanWeatherKey;
   ceresHazard?: CeresHazardKey;
   europaCycle?: EuropaCycleKey;
+  plutoFreeze?: boolean;
 }
 
 export interface MapRenderer {

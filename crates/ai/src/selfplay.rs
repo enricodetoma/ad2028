@@ -26,6 +26,8 @@ pub enum SimMode {
     Ceres,
     /// Standalone Europa scenario starting directly on Europa (`VictoryMode::EuropaScenario`).
     Europa,
+    /// Autonomous interstellar departure race from Pluto.
+    Pluto,
 }
 
 impl SimMode {
@@ -39,6 +41,7 @@ impl SimMode {
             "titan" => Some(SimMode::Titan),
             "ceres" => Some(SimMode::Ceres),
             "europa" => Some(SimMode::Europa),
+            "pluto" => Some(SimMode::Pluto),
             _ => None,
         }
     }
@@ -53,6 +56,7 @@ impl SimMode {
             SimMode::Titan => "titan",
             SimMode::Ceres => "ceres",
             SimMode::Europa => "europa",
+            SimMode::Pluto => "pluto",
         }
     }
 }
@@ -145,6 +149,8 @@ pub struct GameOutcome {
     pub europa_cycles: u32,
     /// Final state hash (determinism checks).
     pub final_hash: u64,
+    /// First interstellar departure turn.
+    pub pluto_launch_turn: Option<u32>,
 }
 
 /// Plays a Phase 1 AI-vs-AI game until everyone finished Phase 1 or `max_turns` passed.
@@ -190,6 +196,10 @@ pub fn play_game_with_mode(
         }
     }
 
+    if mode == SimMode::Pluto {
+        effective_setup.victory_mode = VictoryMode::PlutoScenario;
+        effective_setup.kit = Some(ScenarioKit::PlutoStart);
+    }
     let mut game = Game::new(effective_setup)?;
     let n = game.state().players().len();
     let mut out = GameOutcome {
@@ -245,6 +255,7 @@ pub fn play_game_with_mode(
         europa_shortages: 0,
         europa_cycles: 0,
         final_hash: 0,
+        pluto_launch_turn: None,
     };
     while out.turns < max_turns {
         let mut subs = Vec::with_capacity(n);
@@ -378,6 +389,7 @@ pub fn play_game_with_mode(
             }
             SimMode::Ceres => out.players.iter().all(|o| o.ceres_finished.is_some()),
             SimMode::Europa => out.players.iter().all(|o| o.europa_finished.is_some()),
+            SimMode::Pluto => !st.outer_winners(LayerId::Pluto).is_empty(),
         };
         if done {
             break;
@@ -389,6 +401,9 @@ pub fn play_game_with_mode(
     out.titan_winners = game.state().titan_winners().to_vec();
     out.ceres_winners = game.state().outer_winners(LayerId::Ceres).to_vec();
     out.europa_winners = game.state().outer_winners(LayerId::Europa).to_vec();
+    if !game.state().outer_winners(LayerId::Pluto).is_empty() {
+        out.pluto_launch_turn = Some(out.turns);
+    }
     out.final_hash = game.state().state_hash();
     Ok(out)
 }
@@ -396,6 +411,18 @@ pub fn play_game_with_mode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pluto_ai_launches_an_interstellar_expedition_inside_the_target_window() {
+        for seed in [42, 2028, 12345] {
+            let setup = GameSetup::standard(seed, 2);
+            let result = play_game_with_mode(&setup, &[AiParams::normal(seed)], 85, SimMode::Pluto)
+                .expect("Pluto self-play");
+            let turn = result.pluto_launch_turn.expect("an AI launches from Pluto");
+            assert!((45..=65).contains(&turn), "seed {seed} launched on {turn}");
+            assert!(result.players.iter().all(|p| p.rejected == 0));
+        }
+    }
 
     fn finished_turns(o: &GameOutcome) -> Vec<Option<u32>> {
         o.players.iter().map(|p| p.finished).collect()

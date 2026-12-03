@@ -376,6 +376,16 @@ ul.goals li.goal.illustrated {
   background-size: 400% 400%;
 }
 
+.interstellar-icon {
+  background-image: url('./assets/interstellar-icons.webp');
+  background-size: 400% 300%;
+}
+.launch-craft-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .build-btn .odyssey-icon {
   width: 36px;
   height: 36px;

@@ -5,6 +5,7 @@
 import { Light, indexOf, type DepositKind, type MapData, type Terrain, type Tile } from './core';
 import {
   RESOURCE_KEYS,
+  PLUTO_GOAL_KEYS,
   type BuildingKey,
   type CeresGoalKey,
   type EuropaGoalKey,
@@ -51,6 +52,11 @@ export function ceresMapFromView(v: PlayerViewMsg): MapData | undefined {
 export function europaMapFromView(v: PlayerViewMsg): MapData | undefined {
   const e = v.outer_surfaces?.europa;
   return e ? mapFromTiles(e.radius, e.tiles) : undefined;
+}
+
+export function plutoMapFromView(v: PlayerViewMsg): MapData | undefined {
+  const surface = v.outer_surfaces?.pluto;
+  return surface ? mapFromTiles(surface.radius, surface.tiles) : undefined;
 }
 
 /** Five numbers per tile (terrain, light, deposit kind + 1, deposit amount, elevation), row-major. */
@@ -119,6 +125,25 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
       return scale(rules.cargo_cost, perks.cargo_cost_permille);
     case 'launch': {
       const sat = rules.satellites.find((s) => s.kind === order.kind);
+      if (order.to === 'charon_l1') {
+        return add(
+          sat?.cost ?? zeroStock(),
+          scale(rules.pluto_orbit_launch_cost ?? zeroStock(), perks.launch_cost_permille),
+        );
+      }
+      if (order.to === 'enceladus_refuel') {
+        const operational = (structures: StructureMsg[] | undefined, kind: BuildingKey) =>
+          structures?.some((s) => s.kind === kind && s.owner === v.viewer && s.build_left === 0);
+        const base = operational(v.outer_surfaces?.europa?.structures, 'jovian_launchpad')
+          ? rules.jovian_launchpad_launch_cost
+          : operational(v.outer_surfaces?.ceres?.structures, 'belt_drydock')
+            ? rules.belt_drydock_launch_cost
+            : rules.launchpad_cost;
+        return add(
+          sat?.cost ?? zeroStock(),
+          scale(base ?? zeroStock(), perks.launch_cost_permille),
+        );
+      }
       if (order.to === 'titan_orbit') {
         const launch = scale(rules.titan_spaceport_launch_cost, perks.launch_cost_permille);
         return sat ? add(sat.cost, launch) : launch;
@@ -178,7 +203,9 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
           ? (v.own.outer_surfaces?.ceres?.cost_permille ?? rules.ceres_cost_permille ?? 1550)
           : order.layer === 'europa'
             ? (v.own.outer_surfaces?.europa?.cost_permille ?? rules.europa_cost_permille ?? 1650)
-            : 1000;
+            : order.layer === 'pluto'
+              ? (v.own.outer_surfaces?.pluto?.cost_permille ?? 1000)
+              : 1000;
       let priced = scale(scale(rule.cost, perks.build_cost_permille), mult);
       if (order.layer === 'europa' && order.kind === 'ice_vault_habitat') {
         priced = scale(priced, perks.europa_ice_vault_permille ?? 1000);
@@ -186,12 +213,14 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
       return priced;
     }
     case 'launch_expedition':
+      if (order.target === 'pluto') return v.own.pluto_ship_cost ?? zeroStock();
       return order.target === 'ceres'
         ? (v.own.outer_surfaces?.ceres?.ship_cost ?? rules.ceres_ship_cost ?? zeroStock())
         : order.target === 'europa'
           ? (v.own.outer_surfaces?.europa?.ship_cost ?? rules.europa_ship_cost ?? zeroStock())
           : zeroStock();
     case 'send_supply':
+      if (order.target === 'pluto') return v.own.outer_surfaces?.pluto?.supply_cost ?? zeroStock();
       return order.target === 'ceres'
         ? (v.own.outer_surfaces?.ceres?.supply_cost ?? rules.ceres_supply_cost_mars ?? zeroStock())
         : order.target === 'europa'
@@ -442,6 +471,23 @@ export function europaGoals(v: PlayerViewMsg, rules: RulesMsg): EuropaGoalStatus
       target: scienceTarget,
     },
   ];
+}
+
+export function plutoGoals(v: PlayerViewMsg, rules: RulesMsg) {
+  const own = v.own.outer_surfaces?.pluto;
+  if (!v.outer_surfaces?.pluto || !own) return [];
+  const targets = [rules.pluto_foothold_turns ?? 1, rules.pluto_science_target ?? 1, 1];
+  const progress = [own.foothold_streak, own.science_total, 0];
+  return PLUTO_GOAL_KEYS.map((key, index) => {
+    const target = targets[index] ?? 1;
+    const doneTurn = own.goal_done[key] ?? null;
+    return {
+      key,
+      doneTurn,
+      target,
+      current: doneTurn === null ? Math.min(target, progress[index] ?? 0) : target,
+    };
+  });
 }
 
 export function goalStatuses(v: PlayerViewMsg, rules: RulesMsg): GoalStatus[] {
@@ -697,6 +743,10 @@ export function ceresOverlayFromView(v: PlayerViewMsg, map: MapData, draft: Draf
 }
 
 /** Overlay for the Europa surface (colonies, Europa structures, fog of war, build ghosts). */
+export function plutoOverlayFromView(v: PlayerViewMsg, map: MapData, draft: DraftView): Overlay {
+  return outerOverlayFromView(v, 'pluto', map, draft);
+}
+
 export function europaOverlayFromView(v: PlayerViewMsg, map: MapData, draft: DraftView): Overlay {
   return outerOverlayFromView(v, 'europa', map, draft);
 }
@@ -998,5 +1048,15 @@ export function layerAlerts(
     }
   }
 
-  return { moon, mars, titan, ceres, europa };
+  const pluto: LayerAlertKey[] = [];
+  if (v.own.outer_surfaces?.pluto?.in_shortage) pluto.push('shortage');
+  if (v.outer_surfaces?.pluto?.hazard_key === 'atmo_freeze_out') pluto.push('storm');
+  if (
+    lastEvents.some(
+      (e) => e.type === 'surface_goal_completed' && e.layer === 'pluto' && e.player === v.viewer,
+    )
+  ) {
+    pluto.push('completed');
+  }
+  return { moon, mars, titan, ceres, europa, pluto };
 }

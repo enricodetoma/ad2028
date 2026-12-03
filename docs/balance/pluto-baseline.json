@@ -1,0 +1,8 @@
+{
+  "config": {"games": 60, "players": 4, "seed": 42, "radius": 24, "max_turns": 90, "difficulty": "normal", "mode": "pluto"},
+  "tolerance_permille": 60,
+  "metrics": {
+    "pluto_launch_p50": 49,
+    "pluto_launches": 58
+  }
+}

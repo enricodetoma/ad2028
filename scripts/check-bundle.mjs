@@ -19,6 +19,7 @@ const BUDGETS = {
   marsTerrainGzipKiB: 25,
   titanTerrainGzipKiB: 25,
   odysseyIconsGzipKiB: 36,
+  interstellarIconsGzipKiB: 32,
   // Any single initial JS chunk.
   jsChunkGzipKiB: 60,
 };
@@ -31,8 +32,14 @@ const isOrbit = (f) =>
 const isMarsTerrain = (f) => f.startsWith('mars-terrain');
 const isTitanTerrain = (f) => f.startsWith('titan-terrain');
 const isOdysseyIcons = (f) => f.startsWith('odyssey-icons');
+const isInterstellarIcons = (f) => f.startsWith('interstellar-icons');
 const isOptIn = (f) =>
-  isOrbit(f) || f.startsWith('lunar-terrain') || isMarsTerrain(f) || isTitanTerrain(f) || isOdysseyIcons(f);
+  isOrbit(f) ||
+  f.startsWith('lunar-terrain') ||
+  isMarsTerrain(f) ||
+  isTitanTerrain(f) ||
+  isOdysseyIcons(f) ||
+  isInterstellarIcons(f);
 const initial = files.filter((f) => !isOptIn(f));
 const initialTotal = initial.reduce((n, f) => n + (sizes[f] ?? 0), 0) + gz(join(dist, 'index.html'));
 const wasm = files.filter((f) => f.endsWith('.wasm')).reduce((n, f) => n + (sizes[f] ?? 0), 0);
@@ -40,6 +47,7 @@ const orbit = files.filter(isOrbit).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const marsTerrain = files.filter(isMarsTerrain).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const titanTerrain = files.filter(isTitanTerrain).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const odysseyIcons = files.filter(isOdysseyIcons).reduce((n, f) => n + (sizes[f] ?? 0), 0);
+const interstellarIcons = files.filter(isInterstellarIcons).reduce((n, f) => n + (sizes[f] ?? 0), 0);
 const biggestJs = Math.max(0, ...initial.filter((f) => f.endsWith('.js')).map((f) => sizes[f] ?? 0));
 
 const rows = [
@@ -49,6 +57,7 @@ const rows = [
   ['Mars terrain (lazy)', marsTerrain, BUDGETS.marsTerrainGzipKiB],
   ['Titan terrain (lazy)', titanTerrain, BUDGETS.titanTerrainGzipKiB],
   ['Ceres and Europa illustrations (on demand)', odysseyIcons, BUDGETS.odysseyIconsGzipKiB],
+  ['Enceladus and Pluto illustrations (on demand)', interstellarIcons, BUDGETS.interstellarIconsGzipKiB],
   ['largest initial js chunk', biggestJs, BUDGETS.jsChunkGzipKiB],
 ];
 let failed = false;

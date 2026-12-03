@@ -145,6 +145,7 @@ export class HostSession implements GameSession {
       ...(this.o.victoryMode === 'titan_scenario' ? { kit: 'titan_start' } : {}),
       ...(this.o.victoryMode === 'ceres_scenario' ? { kit: 'ceres_start' } : {}),
       ...(this.o.victoryMode === 'europa_scenario' ? { kit: 'europa_start' } : {}),
+      ...(this.o.victoryMode === 'pluto_scenario' ? { kit: 'pluto_start' } : {}),
       ...(this.o.teams ? { teams: this.o.teams } : this.teamsFromLobby()),
     };
     this.coordinator = new HostCoordinator({
@@ -269,7 +270,7 @@ export class HostSession implements GameSession {
 
   validSites(
     kind: string,
-    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa' | 'pluto',
   ): Promise<[number, number][]> {
     return this.started().hostSites(kind, layer);
   }
@@ -528,7 +529,7 @@ export class GuestSession implements GameSession {
 
   validSites(
     kind: string,
-    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa' | 'pluto',
   ): Promise<[number, number][]> {
     return new Promise((resolve) => {
       const key = layer ? `${layer}:${kind}` : kind;

@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 /// Wire protocol version carried by every message; peers must match.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Who controls a seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -478,6 +478,7 @@ fn event_to_json(e: &Event) -> Value {
                 LayerId::Europa => EuropaCycle::from_code(*hazard)
                     .unwrap_or(EuropaCycle::QuietTide)
                     .key(),
+                LayerId::Pluto => ad2028_core::PlutoCycle::from_code(*hazard).key(),
                 _ => "calm",
             };
             json!({"type":"surface_hazard_changed","layer":layer.key(),"hazard":hazard,"hazard_key":hazard_key,"duration":duration})
@@ -494,6 +495,9 @@ fn event_to_json(e: &Event) -> Value {
                 LayerId::Europa => EuropaGoalId::ALL
                     .get(usize::from(*goal_index))
                     .map(|g| g.key()),
+                LayerId::Pluto => ad2028_core::goals::PLUTO_GOAL_KEYS
+                    .get(usize::from(*goal_index))
+                    .copied(),
                 _ => None,
             };
             json!({"type":"surface_goal_completed","layer":layer.key(),"player":player.0,"goal_index":goal_index,"goal":goal})
@@ -508,6 +512,9 @@ fn event_to_json(e: &Event) -> Value {
         } => {
             json!({"type":"outer_transit_started","layer":layer.key(),"player":player.0,"arrival":arrival})
         }
+        Event::InterstellarLaunchWon { player } => {
+            json!({"type": "interstellar_launch_won", "player": player.0})
+        }
         Event::OuterCampaignWon { layer, player } => {
             json!({"type":"outer_campaign_won","layer":layer.key(),"player":player.0})
         }
@@ -518,6 +525,11 @@ fn event_to_json(e: &Event) -> Value {
 fn outer_goals_done_json(layer: LayerId, done: &[Option<u32>; 3]) -> Value {
     let mut m = serde_json::Map::new();
     match layer {
+        LayerId::Pluto => {
+            for (key, turn) in ad2028_core::goals::PLUTO_GOAL_KEYS.into_iter().zip(done) {
+                m.insert(key.to_string(), json!(turn));
+            }
+        }
         LayerId::Ceres => {
             for (g, d) in CeresGoalId::ALL.iter().zip(done.iter()) {
                 m.insert(g.key().to_string(), json!(d));
@@ -762,6 +774,10 @@ fn view_to_json(v: &PlayerView) -> Value {
             "quota": own.quota,
             "share_permille": own.share_permille,
             "astrobiology": astrobiology_json(&own.astrobiology),
+            "pluto_ship_cost": stock_json(&own.pluto_ship_cost),
+            "pluto_transit_turns": own.pluto_transit_turns,
+            "enceladus_has_depot": own.enceladus_has_depot,
+            "interstellar_ready": own.interstellar_ready,
             "outer_surfaces": outer_own_json,
         },
         "structures": v.structures.iter().map(|s| json!({
@@ -851,6 +867,7 @@ fn rules_json() -> Value {
                 "titan": buildings::available_on(*k, LayerId::Titan),
                 "ceres": buildings::available_on(*k, LayerId::Ceres),
                 "europa": buildings::available_on(*k, LayerId::Europa),
+                "pluto": buildings::available_on(*k, LayerId::Pluto),
                 "cost": stock_json(&buildings::cost(*k)),
                 "build_turns": buildings::build_turns(*k),
                 "output": stock_json(&buildings::output(*k)),
@@ -946,6 +963,11 @@ fn rules_json() -> Value {
         "titan_goals": TitanGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
         "ceres_goals": CeresGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
         "europa_goals": EuropaGoalId::ALL.iter().map(|g| g.key()).collect::<Vec<_>>(),
+        "pluto_goals": ad2028_core::goals::PLUTO_GOAL_KEYS,
+        "pluto_foothold_turns": ad2028_core::data::odyssey::PLUTO_FOOTHOLD_TURNS,
+        "pluto_science_target": ad2028_core::data::odyssey::PLUTO_SCIENCE_TARGET,
+        "enceladus_science_target": ad2028_core::data::odyssey::ENCELADUS_SCIENCE_TARGET,
+        "pluto_orbit_launch_cost": stock_json(&ad2028_core::data::odyssey::PLUTO_ORBIT_LAUNCH_COST),
         "victory_modes": VictoryMode::ALL.iter().map(|m| m.key()).collect::<Vec<_>>(),
     })
 }
@@ -1164,6 +1186,14 @@ impl GameHandle {
         if !buildings::is_orderable(kind) || !buildings::available_on(kind, layer) {
             return Ok(Vec::new());
         }
+        if kind == ad2028_core::StructureKind::InterstellarDrydock
+            && !view
+                .own
+                .astrobiology
+                .has_tech(InterstellarTech::SglExoplanetLock)
+        {
+            return Ok(Vec::new());
+        }
         fn collect<'a>(
             viewer: PlayerId,
             kind: ad2028_core::StructureKind,
@@ -1226,7 +1256,13 @@ impl GameHandle {
                         &s.structures,
                         &s.colonies,
                         s.coords(),
-                        |c| s.tile_at(c),
+                        |c| {
+                            if layer != LayerId::Pluto || s.is_visible(c) {
+                                s.tile_at(c)
+                            } else {
+                                None
+                            }
+                        },
                     )
                 })
             }

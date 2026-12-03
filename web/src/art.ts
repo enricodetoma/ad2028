@@ -13,6 +13,34 @@ import type {
   SuperpowerKey,
 } from './protocol';
 
+type DepartureGoalKey = import('./protocol').PlutoGoalKey;
+type OrbitalCraftKey = import('./protocol').SatelliteKey;
+const DEPARTURE_CELLS: Partial<Record<BuildingKey | OrbitalCraftKey, number>> &
+  Record<DepartureGoalKey, number> = {
+  plume_skimmer: 0,
+  enceladus_refuel_depot: 1,
+  plume_spectrometer: 2,
+  charon_optical_relay: 3,
+  sgl_precursor: 4,
+  glacier_extractor: 5,
+  cryo_caldera_tap: 6,
+  kuiper_beacon: 7,
+  interstellar_drydock: 8,
+  kuiper_outpost: 9,
+  astrobiology_synthesis: 10,
+  beyond_the_solar_system: 11,
+};
+
+export function interstellarIcon(
+  key: BuildingKey | OrbitalCraftKey | DepartureGoalKey,
+): HTMLSpanElement | undefined {
+  const cell = DEPARTURE_CELLS[key];
+  if (cell === undefined) return undefined;
+  const icon = h('span', { class: 'odyssey-icon interstellar-icon', 'aria-hidden': 'true' });
+  icon.style.backgroundPosition = `${((cell % 4) * 100) / 3}% ${Math.floor(cell / 4) * 50}%`;
+  return icon;
+}
+
 type OdysseyGoalKey = CeresGoalKey | EuropaGoalKey;
 
 // Cell indices in assets/odyssey-icons.webp, left to right and top to bottom.

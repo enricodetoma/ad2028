@@ -58,6 +58,7 @@ const TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [108, 104, 104],
   [Terrain.Peak]: [214, 210, 200],
   [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.NitrogenGlacier]: [224, 210, 183],
   [Terrain.ChaosIce]: [112, 134, 158],
 };
 
@@ -68,6 +69,7 @@ const MARS_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [134, 78, 58],
   [Terrain.Peak]: [216, 166, 128],
   [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.NitrogenGlacier]: [224, 210, 183],
   [Terrain.ChaosIce]: [112, 134, 158],
 };
 
@@ -78,6 +80,7 @@ const TITAN_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [148, 102, 54],
   [Terrain.Peak]: [228, 188, 128],
   [Terrain.HydrocarbonSea]: [38, 64, 78],
+  [Terrain.NitrogenGlacier]: [224, 210, 183],
   [Terrain.ChaosIce]: [112, 134, 158],
 };
 
@@ -88,6 +91,7 @@ const CERES_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [102, 106, 118],
   [Terrain.Peak]: [198, 206, 218],
   [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.NitrogenGlacier]: [224, 210, 183],
   [Terrain.ChaosIce]: [112, 134, 158],
 };
 
@@ -98,7 +102,19 @@ const EUROPA_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
   [Terrain.CraterRim]: [158, 178, 198],
   [Terrain.Peak]: [232, 240, 248],
   [Terrain.HydrocarbonSea]: [42, 68, 86],
+  [Terrain.NitrogenGlacier]: [224, 210, 183],
   [Terrain.ChaosIce]: [118, 136, 158],
+};
+
+const PLUTO_TERRAIN_FILL: Record<Terrain, [number, number, number]> = {
+  [Terrain.Plain]: [162, 108, 110],
+  [Terrain.Highland]: [192, 140, 123],
+  [Terrain.CraterFloor]: [102, 62, 79],
+  [Terrain.CraterRim]: [131, 79, 87],
+  [Terrain.Peak]: [226, 179, 150],
+  [Terrain.HydrocarbonSea]: [70, 67, 87],
+  [Terrain.ChaosIce]: [153, 114, 139],
+  [Terrain.NitrogenGlacier]: [227, 213, 192],
 };
 
 /** Colour of each player's marker; the player number is always drawn next to it as well. */
@@ -237,15 +253,17 @@ export class CanvasMapRenderer implements MapRenderer {
   private prepare(map: MapData, layer: SurfaceLayerKey = 'moon'): Prepared {
     if (this.prepared?.map === map && this.prepared.layer === layer) return this.prepared;
     const palette =
-      layer === 'mars'
-        ? MARS_TERRAIN_FILL
-        : layer === 'titan'
-          ? TITAN_TERRAIN_FILL
-          : layer === 'ceres'
-            ? CERES_TERRAIN_FILL
-            : layer === 'europa'
-              ? EUROPA_TERRAIN_FILL
-              : TERRAIN_FILL;
+      layer === 'pluto'
+        ? PLUTO_TERRAIN_FILL
+        : layer === 'mars'
+          ? MARS_TERRAIN_FILL
+          : layer === 'titan'
+            ? TITAN_TERRAIN_FILL
+            : layer === 'ceres'
+              ? CERES_TERRAIN_FILL
+              : layer === 'europa'
+                ? EUROPA_TERRAIN_FILL
+                : TERRAIN_FILL;
     const n = map.tiles.length;
     const heights = new Float64Array(n);
     const base: Rgb[] = [];
@@ -366,6 +384,7 @@ export class CanvasMapRenderer implements MapRenderer {
     const isTitan = layer === 'titan';
     const isCeres = layer === 'ceres';
     const isEuropa = layer === 'europa';
+    const isPluto = layer === 'pluto';
     const prep = this.prepare(map, layer);
     const order = this.orderFor(prep);
     const { scale, tilt } = this.view;
@@ -386,12 +405,12 @@ export class CanvasMapRenderer implements MapRenderer {
     const detail = scale >= MIN_SCALE_FOR_DETAIL;
     const textureStrength = Math.min(1, (scale - MIN_SCALE_FOR_DETAIL) / 9);
     const atlas =
-      scene.terrainTextures && textureStrength > 0
+      scene.terrainTextures && !isPluto && textureStrength > 0
         ? isMars
           ? (this.marsAtlas ??= this.loadAtlas(marsAtlasUrl))
           : isTitan
             ? (this.titanAtlas ??= this.loadAtlas(titanAtlasUrl))
-            : isCeres || isEuropa
+            : isCeres || isEuropa || isPluto
               ? undefined
               : (this.terrainAtlas ??= this.loadAtlas(terrainAtlasUrl))
         : undefined;
@@ -479,6 +498,16 @@ export class CanvasMapRenderer implements MapRenderer {
           this.hexPath(ctx, sx, sy, size * 0.65);
           ctx.strokeStyle = 'rgba(130, 198, 224, 0.35)';
           ctx.lineWidth = Math.max(1, scale * 0.08);
+          ctx.stroke();
+        }
+        if (tile.terrain === Terrain.NitrogenGlacier && detail) {
+          ctx.beginPath();
+          for (const offset of [-0.12, 0.06, 0.23]) {
+            ctx.moveTo(sx - size * 0.5, sy + size * offset);
+            ctx.lineTo(sx + size * 0.46, sy + size * (offset - 0.17));
+          }
+          ctx.strokeStyle = '#6e505995';
+          ctx.lineWidth = Math.max(1, scale * 0.06);
           ctx.stroke();
         }
         if (tile.terrain === Terrain.ChaosIce && detail) {
@@ -573,6 +602,10 @@ export class CanvasMapRenderer implements MapRenderer {
     }
     if (isCeres && scene.ceresHazard && scene.ceresHazard !== 'calm') {
       this.drawCeresHazard(ctx, scene.ceresHazard);
+    }
+    if (isPluto && scene.plutoFreeze) {
+      ctx.fillStyle = 'rgba(217, 198, 243, 0.13)';
+      ctx.fillRect(0, 0, this.width, this.height);
     }
     if (isEuropa && scene.europaCycle && scene.europaCycle !== 'quiet_tide') {
       this.drawEuropaCycle(ctx, scene.europaCycle);

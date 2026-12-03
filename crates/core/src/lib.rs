@@ -32,7 +32,9 @@ pub mod layer;
 pub mod map;
 pub mod mapgen;
 pub mod mars_climate;
+mod odyssey;
 pub mod orders;
+pub mod pluto_climate;
 pub mod resources;
 pub mod rng;
 pub mod save;
@@ -64,6 +66,7 @@ pub use map::{Crater, Deposit, DepositKind, Light, LunarMap, StartSite, Terrain,
 pub use mapgen::{generate, MapGenError, MapParams};
 pub use mars_climate::DustLevel;
 pub use orders::{Order, OrderPhase, RejectReason, Submission};
+pub use pluto_climate::PlutoCycle;
 pub use resources::{ResourceKind, Stock};
 pub use rng::Pcg32;
 pub use save::{Game, SaveError};

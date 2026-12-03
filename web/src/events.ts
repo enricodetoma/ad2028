@@ -252,10 +252,15 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
           : e.hazard === 0
             ? 'calm'
             : 'vapor_outgassing');
-      if (hKey === 'calm' || hKey === 'quiet_tide') {
+      if (hKey === 'calm' || hKey === 'quiet_tide' || hKey === 'quiescent_freeze') {
         return tr.t('event.surface_hazard_calm', { layer: tr.t(`layer.${e.layer}`) });
       }
-      const hazardPrefix = e.layer === 'europa' ? 'europa_cycle' : 'ceres_hazard';
+      const hazardPrefix =
+        e.layer === 'pluto'
+          ? 'pluto_cycle'
+          : e.layer === 'europa'
+            ? 'europa_cycle'
+            : 'ceres_hazard';
       return tr.t('event.surface_hazard_changed', {
         layer: tr.t(`layer.${e.layer}`),
         hazard: tr.t(`${hazardPrefix}.${hKey}` as MessageKey),
@@ -263,7 +268,8 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
       });
     }
     case 'surface_goal_completed': {
-      const goalPrefix = e.layer === 'europa' ? 'europa_goal' : 'ceres_goal';
+      const goalPrefix =
+        e.layer === 'pluto' ? 'pluto_goal' : e.layer === 'europa' ? 'europa_goal' : 'ceres_goal';
       const goalName = e.goal
         ? tr.t(`${goalPrefix}.${e.goal}.name` as MessageKey)
         : `#${e.goal_index + 1}`;
@@ -284,6 +290,8 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
         player: who(ctx, e.player),
         arrival: e.arrival,
       });
+    case 'interstellar_launch_won':
+      return tr.t('event.interstellar_launch_won', { player: who(ctx, e.player) });
     case 'outer_campaign_won':
       return tr.t('event.outer_campaign_won', {
         layer: tr.t(`layer.${e.layer}`),

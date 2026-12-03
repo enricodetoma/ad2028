@@ -6,7 +6,7 @@
  * Stage 3 reuses this file for the relay and guests.
  */
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 export const RESOURCE_KEYS = [
   'oxygen',
@@ -62,6 +62,10 @@ export const BUILDING_KEYS = [
   'cryobot_dock',
   'astro_bio_lab',
   'jovian_launchpad',
+  'glacier_extractor',
+  'cryo_caldera_tap',
+  'kuiper_beacon',
+  'interstellar_drydock',
 ] as const;
 export type BuildingKey = (typeof BUILDING_KEYS)[number];
 
@@ -93,6 +97,13 @@ export const EUROPA_GOAL_KEYS = [
 ] as const;
 export type EuropaGoalKey = (typeof EUROPA_GOAL_KEYS)[number];
 
+export const PLUTO_GOAL_KEYS = [
+  'kuiper_outpost',
+  'astrobiology_synthesis',
+  'beyond_the_solar_system',
+] as const;
+export type PlutoGoalKey = (typeof PLUTO_GOAL_KEYS)[number];
+
 export const NODE_KEYS = [
   'lunar_orbit',
   'l1',
@@ -104,6 +115,8 @@ export const NODE_KEYS = [
   'titan_orbit',
   'ceres_orbit',
   'jovian_flyby',
+  'enceladus_refuel',
+  'charon_l1',
 ] as const;
 export type NodeKey = (typeof NODE_KEYS)[number];
 
@@ -119,6 +132,11 @@ export const SATELLITE_KEYS = [
   'belt_beacon',
   'clipper_probe',
   'jovian_relay',
+  'plume_skimmer',
+  'enceladus_refuel_depot',
+  'plume_spectrometer',
+  'charon_optical_relay',
+  'sgl_precursor',
 ] as const;
 export type SatelliteKey = (typeof SATELLITE_KEYS)[number];
 
@@ -135,14 +153,21 @@ export type VictoryModeKey =
   | 'titan_scenario'
   | 'solar_odyssey'
   | 'ceres_scenario'
-  | 'europa_scenario';
+  | 'europa_scenario'
+  | 'pluto_scenario';
 export type ScenarioKitKey =
-  'mars_start' | 'mars_lesson' | 'titan_start' | 'titan_lesson' | 'ceres_start' | 'europa_start';
+  | 'mars_start'
+  | 'mars_lesson'
+  | 'titan_start'
+  | 'titan_lesson'
+  | 'ceres_start'
+  | 'europa_start'
+  | 'pluto_start';
 export type DustLevelKey = 'clear' | 'regional' | 'global';
 export type TitanWeatherKey = 'haze' | 'methane_rain' | 'cryo_squall';
 export type CeresHazardKey = 'calm' | 'vapor_outgassing' | 'belt_debris_shower';
 export type EuropaCycleKey = 'quiet_tide' | 'tidal_flex' | 'radiation_storm';
-export type SurfaceLayerKey = 'moon' | 'mars' | 'titan' | 'ceres' | 'europa';
+export type SurfaceLayerKey = 'moon' | 'mars' | 'titan' | OuterLayerKey;
 export type OuterLayerKey = 'ceres' | 'europa' | 'pluto';
 
 export const ASTROBIOLOGY_PILLAR_KEYS = ['ceres', 'europa', 'enceladus', 'titan', 'pluto'] as const;
@@ -397,6 +422,10 @@ export interface PlayerViewMsg {
     share_permille: number;
     astrobiology: AstrobiologyProgressMsg;
     outer_surfaces?: Partial<Record<OuterLayerKey, PlayerOuterMsg>>;
+    pluto_ship_cost?: Stock;
+    pluto_transit_turns?: number;
+    enceladus_has_depot?: boolean;
+    interstellar_ready?: boolean;
   };
   structures: StructureMsg[];
   satellites: SatelliteMsg[];
@@ -589,6 +618,7 @@ export type GameEvent =
       player: number;
       arrival: number;
     }
+  | { type: 'interstellar_launch_won'; player: number }
   | { type: 'outer_campaign_won'; layer: SurfaceLayerKey | OuterLayerKey; player: number }
   | { type: 'turn_advanced'; turn: number };
 
@@ -609,6 +639,7 @@ export interface BuildingRule {
   titan: boolean;
   ceres?: boolean;
   europa?: boolean;
+  pluto?: boolean;
   cost: Stock;
   build_turns: number;
   output: Stock;
@@ -695,5 +726,10 @@ export interface RulesMsg {
   titan_goals: TitanGoalKey[];
   ceres_goals?: CeresGoalKey[];
   europa_goals?: EuropaGoalKey[];
+  pluto_goals?: PlutoGoalKey[];
+  pluto_foothold_turns?: number;
+  pluto_science_target?: number;
+  enceladus_science_target?: number;
+  pluto_orbit_launch_cost?: Stock;
   victory_modes: VictoryModeKey[];
 }

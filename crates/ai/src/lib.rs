@@ -457,8 +457,14 @@ pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
     let mut plan = Plan::new(view);
     plan.strict_range = params.phase1_rush;
 
+    if view.victory_mode == VictoryMode::PlutoScenario {
+        pluto(&mut plan, params);
+        return plan.orders;
+    }
     diplomacy(&mut plan, params);
     emergency_cargo(&mut plan, params);
+    pluto(&mut plan, params);
+    enceladus(&mut plan);
     titan(&mut plan, params);
     europa(&mut plan, params);
     ceres(&mut plan, params);
@@ -611,7 +617,12 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
             | SatelliteKind::DawnSurveyor
             | SatelliteKind::BeltBeacon
             | SatelliteKind::ClipperProbe
-            | SatelliteKind::JovianRelay => {}
+            | SatelliteKind::JovianRelay
+            | SatelliteKind::PlumeSkimmer
+            | SatelliteKind::EnceladusRefuelDepot
+            | SatelliteKind::PlumeSpectrometer
+            | SatelliteKind::CharonOpticalRelay
+            | SatelliteKind::SglPrecursor => {}
         }
     }
 
@@ -927,6 +938,7 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
         && view.own.titan_arrival.is_none()
         && plan.operational(K::Shipyard) > 0
         && has_mars_pad
+        && (view.victory_mode != VictoryMode::SolarOdyssey || !wait_for_enceladus(plan))
         && plan.affordable(&view.own.titan_ship_cost)
     {
         plan.spend(&view.own.titan_ship_cost);
@@ -1248,6 +1260,254 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
 
 /// Upper bound on Europa outposts.
 const MAX_EUROPA_OUTPOSTS: usize = 3;
+
+/// Waiting costs fewer turns than bypassing an incoming depot.
+fn wait_for_enceladus(plan: &Plan<'_>) -> bool {
+    use ad2028_core::data::odyssey::ENCELADUS_BYPASS_TRANSIT_PENALTY;
+    if plan.view.own.enceladus_has_depot {
+        return false;
+    }
+    plan.view.satellites.iter().any(|(_, sat)| {
+        sat.owner == plan.view.viewer
+            && sat.kind == SatelliteKind::EnceladusRefuelDepot
+            && sat.arrival_turn.saturating_sub(plan.view.turn) <= ENCELADUS_BYPASS_TRANSIT_PENALTY
+    }) || plan.orders.iter().any(|order| {
+        matches!(
+            order,
+            Order::Launch {
+                kind: SatelliteKind::EnceladusRefuelDepot,
+                ..
+            }
+        )
+    })
+}
+
+fn enceladus(plan: &mut Plan<'_>) {
+    if plan.view.victory_mode != VictoryMode::SolarOdyssey || !plan.view.own.mars_goals.all_done() {
+        return;
+    }
+    let view = plan.view;
+    let has_mars_pad = view.mars.as_ref().is_some_and(|mars| {
+        mars.structures
+            .iter()
+            .any(|s| s.owner == view.viewer && s.operational() && s.kind == K::MarsLaunchpad)
+    });
+    if !has_mars_pad {
+        return;
+    }
+    let node = OrbitalNode::EnceladusRefuel;
+    let craft = [
+        SatelliteKind::EnceladusRefuelDepot,
+        SatelliteKind::PlumeSpectrometer,
+        SatelliteKind::PlumeSkimmer,
+    ];
+    for kind in craft {
+        if view
+            .satellites
+            .iter()
+            .any(|(_, s)| s.kind == kind && s.owner == view.viewer)
+        {
+            continue;
+        }
+        let cost = kind.cost().saturating_add(
+            &orbit::LAUNCHPAD_COST.scaled_permille(view.own.superpower.launch_cost_permille()),
+        );
+        if view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.node == node)
+            .count()
+            < node.slots() as usize
+            && plan.affordable(&cost)
+        {
+            plan.spend(&cost);
+            plan.orders.push(Order::Launch { kind, to: node });
+        }
+        break;
+    }
+}
+
+fn pluto(plan: &mut Plan<'_>, params: &AiParams) {
+    use ad2028_core::data::odyssey as data;
+    use ad2028_core::DepositKind;
+    let view = plan.view;
+    let id = view.viewer;
+    let layer = LayerId::Pluto;
+    let Some(surface) = view.outer_surfaces.get(&layer) else {
+        if view.victory_mode == VictoryMode::SolarOdyssey
+            && !wait_for_enceladus(plan)
+            && !view.own.outer_own.contains_key(&layer)
+            && view.titan.as_ref().is_some_and(|titan| {
+                titan
+                    .structures
+                    .iter()
+                    .any(|s| s.owner == id && s.kind == K::TitanSpaceport && s.operational())
+            })
+        {
+            let cost = view.own.pluto_ship_cost;
+            if plan.affordable(&cost) {
+                plan.spend(&cost);
+                plan.orders.push(Order::LaunchExpedition { target: layer });
+            }
+        }
+        return;
+    };
+    let Some(own) = view.own.outer_own.get(&layer) else {
+        return;
+    };
+    let Some((_, colony)) = surface.colonies.iter().find(|(owner, _)| *owner == id) else {
+        return;
+    };
+    if own.goal_done[2].is_some() {
+        return;
+    }
+    let operational = |kind| {
+        surface
+            .structures
+            .iter()
+            .any(|s| s.owner == id && s.kind == kind && s.operational())
+    };
+    let in_orbit = |kind| {
+        view.satellites
+            .iter()
+            .any(|(_, s)| s.owner == id && s.kind == kind)
+    };
+    let telescope_arrived = view.satellites.iter().any(|(_, s)| {
+        s.owner == id && s.kind == SatelliteKind::SglPrecursor && s.arrival_turn <= view.turn
+    });
+    if own.goal_done[..2].iter().all(Option::is_some)
+        && operational(K::InterstellarDrydock)
+        && telescope_arrived
+    {
+        plan.orders.push(Order::LaunchInterstellarExpedition);
+        return;
+    }
+    let mut occupied: BTreeSet<_> = surface
+        .structures
+        .iter()
+        .map(|s| s.coord)
+        .chain(surface.colonies.iter().map(|(_, coord)| *coord))
+        .collect();
+    let mut priorities = vec![
+        (K::CryoCalderaTap, 1),
+        (K::Electrolyzer, 1),
+        (K::Greenhouse, 1),
+        (K::RtgArray, 2),
+        (K::IceMiner, 1),
+        (K::GlacierExtractor, 1),
+        (K::TholinRefinery, 1),
+        (K::KuiperBeacon, 1),
+    ];
+    if own.goal_done[1].is_some() {
+        priorities.insert(0, (K::InterstellarDrydock, 1));
+    }
+    for (kind, target) in priorities {
+        if plan.builds >= params.max_builds {
+            break;
+        }
+        let structures = &surface.structures;
+        if structures
+            .iter()
+            .filter(|s| s.owner == id && s.kind == kind)
+            .count()
+            >= target
+        {
+            continue;
+        }
+        let cost = plan.cost_of(kind).scaled_permille(own.cost_permille);
+        if !plan.affordable(&cost) {
+            continue;
+        }
+        let reserve_deposits = matches!(
+            kind,
+            K::Electrolyzer
+                | K::Greenhouse
+                | K::RtgArray
+                | K::KuiperBeacon
+                | K::InterstellarDrydock
+        );
+        let anchors: Vec<_> = std::iter::once(*colony)
+            .chain(structures.iter().filter(|s| s.owner == id).map(|s| s.coord))
+            .collect();
+        let site = surface
+            .coords()
+            .into_iter()
+            .filter(|coord| !occupied.contains(coord) && surface.is_visible(*coord))
+            .filter(|coord| {
+                anchors
+                    .iter()
+                    .any(|anchor| anchor.distance(*coord) <= rules::BUILD_MAX_RANGE)
+            })
+            .filter_map(|coord| {
+                surface
+                    .tile_at(coord)
+                    .filter(|tile| buildings::allowed_on(kind, tile))
+                    .map(|tile| (coord, tile))
+            })
+            .min_by_key(|(coord, tile)| {
+                let critical = tile.deposit.is_some_and(|deposit| {
+                    matches!(
+                        deposit.kind,
+                        DepositKind::WaterIce
+                            | DepositKind::CryoCaldera
+                            | DepositKind::NitrogenIce
+                            | DepositKind::DeepTholin
+                    )
+                });
+                (
+                    reserve_deposits && critical,
+                    reserve_deposits && tile.deposit.is_some(),
+                    colony.distance(*coord),
+                    *coord,
+                )
+            })
+            .map(|(coord, _)| coord);
+        if let Some(coord) = site {
+            occupied.insert(coord);
+            plan.spend(&cost);
+            plan.builds += 1;
+            plan.orders.push(Order::BuildSurface { layer, kind, coord });
+        }
+    }
+    let craft = if own.goal_done[1].is_some() {
+        SatelliteKind::SglPrecursor
+    } else {
+        SatelliteKind::CharonOpticalRelay
+    };
+    if operational(K::KuiperBeacon) && !in_orbit(craft) {
+        let node = OrbitalNode::CharonL1;
+        let cost = craft.cost().saturating_add(
+            &data::PLUTO_ORBIT_LAUNCH_COST
+                .scaled_permille(view.own.superpower.launch_cost_permille()),
+        );
+        if view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.node == node)
+            .count()
+            < node.slots() as usize
+            && plan.affordable(&cost)
+        {
+            plan.spend(&cost);
+            plan.orders.push(Order::Launch {
+                kind: craft,
+                to: node,
+            });
+        }
+    }
+    let needs_supply = rules::LIFE_SUPPORT.into_iter().any(|k| {
+        own.last_net.get(k) < 0
+            && own.life_stock.get(k) + own.last_net.get(k) * i64::from(own.supply_delay + 2) < 0
+    });
+    if params.emergency_cargo
+        && needs_supply
+        && own.supply_due.is_empty()
+        && plan.affordable(&own.supply_cost)
+    {
+        plan.spend(&own.supply_cost);
+        plan.orders.push(Order::SendSupply { target: layer });
+    }
+}
 
 /// Europa strategy: stage from Ceres `BeltDrydock` in `SolarOdyssey`, shield life support against
 /// `RadiationStorm`, tap `LineaeCrack` & `PlumeVent` deposits, and unlock Astrobiology Pillar 2.

@@ -26,11 +26,15 @@ pub enum OrbitalNode {
     CeresOrbit = 8,
     /// Jovian / Europa flyby orbit (Europa Clipper probes and radiation-shielding relays).
     JovianFlyby = 9,
+    /// EnceladusRefuel orbital destination.
+    EnceladusRefuel = 10,
+    /// CharonL1 orbital destination.
+    CharonL1 = 11,
 }
 
 impl OrbitalNode {
     /// All nodes in code order.
-    pub const ALL: [OrbitalNode; 10] = [
+    pub const ALL: [OrbitalNode; 12] = [
         OrbitalNode::LunarOrbit,
         OrbitalNode::L1,
         OrbitalNode::L2,
@@ -41,6 +45,8 @@ impl OrbitalNode {
         OrbitalNode::TitanOrbit,
         OrbitalNode::CeresOrbit,
         OrbitalNode::JovianFlyby,
+        OrbitalNode::EnceladusRefuel,
+        OrbitalNode::CharonL1,
     ];
 
     /// Stable snake_case key; locale keys are `orbit.<key>.name`.
@@ -56,6 +62,8 @@ impl OrbitalNode {
             OrbitalNode::TitanOrbit => "titan_orbit",
             OrbitalNode::CeresOrbit => "ceres_orbit",
             OrbitalNode::JovianFlyby => "jovian_flyby",
+            OrbitalNode::EnceladusRefuel => "enceladus_refuel",
+            OrbitalNode::CharonL1 => "charon_l1",
         }
     }
 
@@ -77,6 +85,8 @@ impl OrbitalNode {
             7 => Some(OrbitalNode::TitanOrbit),
             8 => Some(OrbitalNode::CeresOrbit),
             9 => Some(OrbitalNode::JovianFlyby),
+            10 => Some(OrbitalNode::EnceladusRefuel),
+            11 => Some(OrbitalNode::CharonL1),
             _ => None,
         }
     }
@@ -92,6 +102,8 @@ impl OrbitalNode {
             OrbitalNode::TitanOrbit => 16,
             OrbitalNode::CeresOrbit => 14,
             OrbitalNode::JovianFlyby => 14,
+            OrbitalNode::EnceladusRefuel => 12,
+            OrbitalNode::CharonL1 => 12,
         }
     }
 
@@ -106,6 +118,8 @@ impl OrbitalNode {
             | OrbitalNode::JovianFlyby => 2,
             OrbitalNode::L4 | OrbitalNode::L5 => 3,
             OrbitalNode::L3 | OrbitalNode::MarsOrbit => 4,
+            OrbitalNode::EnceladusRefuel => 3,
+            OrbitalNode::CharonL1 => 2,
         }
     }
 }
@@ -136,11 +150,21 @@ pub enum SatelliteKind {
     ClipperProbe = 9,
     /// Mitigates `RadiationStorm` upkeep and trims Europa construction surcharges at `JovianFlyby`.
     JovianRelay = 10,
+    /// PlumeSkimmer orbital craft.
+    PlumeSkimmer = 11,
+    /// EnceladusRefuelDepot orbital craft.
+    EnceladusRefuelDepot = 12,
+    /// PlumeSpectrometer orbital craft.
+    PlumeSpectrometer = 13,
+    /// CharonOpticalRelay orbital craft.
+    CharonOpticalRelay = 14,
+    /// SglPrecursor orbital craft.
+    SglPrecursor = 15,
 }
 
 impl SatelliteKind {
     /// All kinds in code order.
-    pub const ALL: [SatelliteKind; 11] = [
+    pub const ALL: [SatelliteKind; 16] = [
         SatelliteKind::SolarShade,
         SatelliteKind::RelayPower,
         SatelliteKind::ShipyardModule,
@@ -152,6 +176,11 @@ impl SatelliteKind {
         SatelliteKind::BeltBeacon,
         SatelliteKind::ClipperProbe,
         SatelliteKind::JovianRelay,
+        SatelliteKind::PlumeSkimmer,
+        SatelliteKind::EnceladusRefuelDepot,
+        SatelliteKind::PlumeSpectrometer,
+        SatelliteKind::CharonOpticalRelay,
+        SatelliteKind::SglPrecursor,
     ];
 
     /// Stable snake_case key; locale keys are `satellite.<key>.name`.
@@ -168,6 +197,11 @@ impl SatelliteKind {
             SatelliteKind::BeltBeacon => "belt_beacon",
             SatelliteKind::ClipperProbe => "clipper_probe",
             SatelliteKind::JovianRelay => "jovian_relay",
+            SatelliteKind::PlumeSkimmer => "plume_skimmer",
+            SatelliteKind::EnceladusRefuelDepot => "enceladus_refuel_depot",
+            SatelliteKind::PlumeSpectrometer => "plume_spectrometer",
+            SatelliteKind::CharonOpticalRelay => "charon_optical_relay",
+            SatelliteKind::SglPrecursor => "sgl_precursor",
         }
     }
 
@@ -190,6 +224,11 @@ impl SatelliteKind {
             8 => Some(SatelliteKind::BeltBeacon),
             9 => Some(SatelliteKind::ClipperProbe),
             10 => Some(SatelliteKind::JovianRelay),
+            11 => Some(SatelliteKind::PlumeSkimmer),
+            12 => Some(SatelliteKind::EnceladusRefuelDepot),
+            13 => Some(SatelliteKind::PlumeSpectrometer),
+            14 => Some(SatelliteKind::CharonOpticalRelay),
+            15 => Some(SatelliteKind::SglPrecursor),
             _ => None,
         }
     }
@@ -211,6 +250,17 @@ impl SatelliteKind {
             SatelliteKind::BeltBeacon => Stock::ZERO.with(R::Minerals, 85).with(R::Credits, 80),
             SatelliteKind::ClipperProbe => Stock::ZERO.with(R::Minerals, 80).with(R::Credits, 80),
             SatelliteKind::JovianRelay => Stock::ZERO.with(R::Minerals, 90).with(R::Credits, 90),
+            SatelliteKind::PlumeSkimmer => Stock::ZERO.with(R::Minerals, 75).with(R::Credits, 65),
+            SatelliteKind::EnceladusRefuelDepot => {
+                Stock::ZERO.with(R::Minerals, 110).with(R::Credits, 95)
+            }
+            SatelliteKind::PlumeSpectrometer => {
+                Stock::ZERO.with(R::Minerals, 85).with(R::Credits, 75)
+            }
+            SatelliteKind::CharonOpticalRelay => {
+                Stock::ZERO.with(R::Minerals, 90).with(R::Credits, 85)
+            }
+            SatelliteKind::SglPrecursor => Stock::ZERO.with(R::Minerals, 140).with(R::Credits, 150),
         }
     }
 
@@ -228,6 +278,11 @@ impl SatelliteKind {
             SatelliteKind::BeltBeacon => Stock::ZERO.with(R::Energy, 1),
             SatelliteKind::ClipperProbe => Stock::ZERO.with(R::Energy, 1),
             SatelliteKind::JovianRelay => Stock::ZERO.with(R::Energy, 2),
+            SatelliteKind::PlumeSkimmer => Stock::ZERO.with(R::Energy, 2),
+            SatelliteKind::EnceladusRefuelDepot => Stock::ZERO.with(R::Energy, 2),
+            SatelliteKind::PlumeSpectrometer => Stock::ZERO.with(R::Energy, 2),
+            SatelliteKind::CharonOpticalRelay => Stock::ZERO.with(R::Energy, 2),
+            SatelliteKind::SglPrecursor => Stock::ZERO.with(R::Energy, 3),
         }
     }
 }

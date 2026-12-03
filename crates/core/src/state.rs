@@ -101,6 +101,14 @@ pub enum StructureKind {
     AstroBioLab = 34,
     /// Radiation-hardened launchpad on Europa exporting `Propellant`/`BioData` and launching `JovianFlyby` craft.
     JovianLaunchpad = 35,
+    /// Extracts volatile ice at a glacier margin.
+    GlacierExtractor = 36,
+    /// Produces water, power, and research at cryovolcanic calderas.
+    CryoCalderaTap = 37,
+    /// Reduces Pluto logistics costs and launches local orbital craft.
+    KuiperBeacon = 38,
+    /// Builds the interstellar expedition after astrobiology synthesis.
+    InterstellarDrydock = 39,
 }
 
 impl StructureKind {
@@ -148,6 +156,10 @@ impl StructureKind {
             StructureKind::CryobotDock => "cryobot_dock",
             StructureKind::AstroBioLab => "astro_bio_lab",
             StructureKind::JovianLaunchpad => "jovian_launchpad",
+            StructureKind::GlacierExtractor => "glacier_extractor",
+            StructureKind::CryoCalderaTap => "cryo_caldera_tap",
+            StructureKind::KuiperBeacon => "kuiper_beacon",
+            StructureKind::InterstellarDrydock => "interstellar_drydock",
         }
     }
 
@@ -487,6 +499,7 @@ impl GameSetup {
             (None, VictoryMode::TitanScenario) => Some(ScenarioKit::TitanStart),
             (None, VictoryMode::CeresScenario) => Some(ScenarioKit::CeresStart),
             (None, VictoryMode::EuropaScenario) => Some(ScenarioKit::EuropaStart),
+            (None, VictoryMode::PlutoScenario) => Some(ScenarioKit::PlutoStart),
             (None, _) => None,
         }
     }
@@ -635,10 +648,13 @@ impl GameState {
         let mut outer_surfaces = BTreeMap::new();
         if matches!(
             setup.victory_mode,
-            VictoryMode::CeresScenario | VictoryMode::EuropaScenario | VictoryMode::SolarOdyssey
+            VictoryMode::CeresScenario
+                | VictoryMode::EuropaScenario
+                | VictoryMode::SolarOdyssey
+                | VictoryMode::PlutoScenario
         ) || matches!(
             effective_kit,
-            Some(ScenarioKit::CeresStart | ScenarioKit::EuropaStart)
+            Some(ScenarioKit::CeresStart | ScenarioKit::EuropaStart | ScenarioKit::PlutoStart)
         ) {
             if let Some(ceres_map) = crate::layer::generate_ceres(setup.seed, setup.players) {
                 outer_surfaces.insert(LayerId::Ceres, SurfaceMapState::new(ceres_map));
@@ -646,12 +662,23 @@ impl GameState {
         }
         if matches!(
             setup.victory_mode,
-            VictoryMode::EuropaScenario | VictoryMode::SolarOdyssey
-        ) || matches!(effective_kit, Some(ScenarioKit::EuropaStart))
-        {
+            VictoryMode::EuropaScenario | VictoryMode::SolarOdyssey | VictoryMode::PlutoScenario
+        ) || matches!(
+            effective_kit,
+            Some(ScenarioKit::EuropaStart | ScenarioKit::PlutoStart)
+        ) {
             if let Some(europa_map) = crate::layer::generate_europa(setup.seed, setup.players) {
                 outer_surfaces.insert(LayerId::Europa, SurfaceMapState::new(europa_map));
             }
+        }
+        if matches!(
+            setup.victory_mode,
+            VictoryMode::PlutoScenario | VictoryMode::SolarOdyssey
+        ) || effective_kit == Some(ScenarioKit::PlutoStart)
+        {
+            let map = crate::layer::generate_pluto(setup.seed, setup.players)
+                .ok_or(SetupError::Map(MapGenError::NoValidStarts))?;
+            outer_surfaces.insert(LayerId::Pluto, SurfaceMapState::new(map));
         }
         let mut state = GameState {
             turn: 1,
@@ -747,6 +774,13 @@ impl GameState {
             && !self.has_ceres_dawn_surveyor(viewer)
         {
             rules::VISION_RADIUS.saturating_sub(ceres_tables::CERES_OUTGASSING_VISION_PENALTY)
+        } else if layer == LayerId::Pluto
+            && self.outer_surface(layer).is_some_and(|s| {
+                s.hazard_level == crate::pluto_climate::PlutoCycle::AtmoFreezeOut.code()
+            })
+            && !crate::odyssey::has_craft(self, viewer, SatelliteKind::CharonOpticalRelay, true)
+        {
+            rules::VISION_RADIUS.saturating_sub(crate::data::odyssey::PLUTO_FREEZE_VISION_PENALTY)
         } else if layer == LayerId::Europa && self.has_europa_clipper(viewer) {
             rules::VISION_RADIUS.saturating_add(1)
         } else {

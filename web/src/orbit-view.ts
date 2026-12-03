@@ -53,6 +53,8 @@ export const NODE_POSITIONS: Record<NodeKey, [number, number, number]> = {
   titan_orbit: [-2.4, 0.55, 9.6],
   ceres_orbit: [9.4, 0.2, 3.8],
   jovian_flyby: [5.4, 0.45, 7.9],
+  enceladus_refuel: [-3.6, 0.18, 8.15],
+  charon_l1: [1.1, 0.35, 11.6],
 };
 
 export function webglAvailable(): boolean {
@@ -271,8 +273,55 @@ export function createOrbitView(
     ),
   );
 
+  const outerScene = new Group();
+  scene.add(outerScene);
+  const enceladus = new Group();
+  const plutoSystem = new Group();
+  outerScene.add(enceladus, plutoSystem);
+  const body = (group: Group, radius: number, position: Vector3, color: number) => {
+    const mesh = new Mesh(
+      new SphereGeometry(radius, 24, 16),
+      new MeshStandardMaterial({ color, roughness: 0.92 }),
+    );
+    mesh.position.copy(position);
+    group.add(mesh);
+    return mesh;
+  };
+  const enceladusMoon = body(enceladus, 0.22, new Vector3(-3.9, 0.18, 8.12), 0xdef4ff);
+  for (const x of [-0.12, -0.035, 0.065, 0.13]) {
+    const jet = new Mesh(
+      new ConeGeometry(0.06, 0.34, 9, 1, true),
+      new MeshBasicMaterial({
+        color: 0xb9e8ff,
+        transparent: true,
+        opacity: 0.58,
+        side: DoubleSide,
+      }),
+    );
+    jet.rotation.z = Math.PI + x * 2;
+    jet.position.copy(enceladusMoon.position).add(new Vector3(x, -0.29, 0));
+    enceladus.add(jet);
+  }
+  const pluto = body(plutoSystem, 0.41, new Vector3(1.7, 0.28, 11.55), 0xc8927d);
+  body(plutoSystem, 0.2, new Vector3(0.6, 0.39, 11.67), 0x9c9da7);
+  const departure = new QuadraticBezierCurve3(
+    pluto.position.clone(),
+    new Vector3(4.2, 1.15, 11.6),
+    new Vector3(6.4, 1.2, 14.2),
+  );
+  plutoSystem.add(
+    new Line(
+      new BufferGeometry().setFromPoints(departure.getPoints(24)),
+      new LineBasicMaterial({ color: 0xbcd8ff }),
+    ),
+  );
+
+  const outerVisible = new Map<NodeKey, boolean>();
+  const showNode = (node: NodeKey) => outerVisible.get(node) ?? true;
+
   // Node markers.
   const nodeGroup = new Group();
+  const nodeMarkers = new Map<string, Mesh>();
   for (const [key, p] of Object.entries(NODE_POSITIONS)) {
     const marker = new Mesh(
       new SphereGeometry(0.1, 12, 8),
@@ -280,6 +329,7 @@ export function createOrbitView(
     );
     marker.position.set(...p);
     nodeGroup.add(marker);
+    nodeMarkers.set(key, marker);
   }
   scene.add(nodeGroup);
 
@@ -296,6 +346,21 @@ export function createOrbitView(
   scene.add(satellites);
 
   function update(view: PlayerViewMsg): void {
+    const showEnceladus = ['europa_scenario', 'pluto_scenario', 'solar_odyssey'].includes(
+      view.victory_mode,
+    );
+    const showPluto = Boolean(view.outer_surfaces?.pluto);
+    outerVisible.set('enceladus_refuel', showEnceladus);
+    outerVisible.set('charon_l1', showPluto);
+    enceladus.visible = showEnceladus;
+    plutoSystem.visible = showPluto;
+    for (const [node, marker] of nodeMarkers) marker.visible = showNode(node as NodeKey);
+    for (const child of satellites.children) {
+      if (child instanceof Mesh) {
+        child.geometry.dispose();
+        child.material.dispose();
+      }
+    }
     satellites.clear();
     const perNode = new Map<string, number>();
     for (const s of view.satellites) {
@@ -305,7 +370,13 @@ export function createOrbitView(
       const angle = i * 0.9;
       const radius = 0.22 + Math.floor(i / 7) * 0.12;
       const mesh = new Mesh(
-        new OctahedronGeometry(s.kind === 'shipyard_module' ? 0.11 : 0.08),
+        s.kind === 'enceladus_refuel_depot'
+          ? new SphereGeometry(0.15, 8, 6)
+          : s.kind === 'plume_skimmer' || s.kind === 'plume_spectrometer'
+            ? new ConeGeometry(0.07, 0.21, 5)
+            : s.kind === 'sgl_precursor' || s.kind === 'charon_optical_relay'
+              ? new RingGeometry(0.04, 0.12, 12)
+              : new OctahedronGeometry(s.kind === 'shipyard_module' ? 0.11 : 0.08),
         new MeshBasicMaterial({
           color: new Color(PLAYER_COLORS[s.owner % PLAYER_COLORS.length] ?? '#ffffff'),
           wireframe: s.arrival_turn > view.turn,
@@ -358,7 +429,7 @@ export function createOrbitView(
       tmp.set(...NODE_POSITIONS[key]).project(camera);
       el.style.left = `${((tmp.x + 1) / 2) * rect.width}px`;
       el.style.top = `${((1 - tmp.y) / 2) * rect.height - 14}px`;
-      el.style.display = tmp.z < 1 ? 'block' : 'none';
+      el.style.display = showNode(key) && tmp.z < 1 ? 'block' : 'none';
     }
   };
   update(initial);
@@ -405,6 +476,18 @@ export function createOrbitView(
       jovianFlybyOrbit.geometry.dispose();
       europaTransfer.material.dispose();
       europaTransfer.geometry.dispose();
+      outerScene.traverse((object) => {
+        if (object instanceof Mesh || object instanceof Line) {
+          object.geometry.dispose();
+          object.material.dispose();
+        }
+      });
+      for (const child of satellites.children) {
+        if (child instanceof Mesh) {
+          child.geometry.dispose();
+          child.material.dispose();
+        }
+      }
       renderer.dispose();
       renderer.domElement.remove();
       for (const el of labels.values()) el.remove();

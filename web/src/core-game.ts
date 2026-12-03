@@ -92,10 +92,10 @@ export class Engine {
   validSites(
     player: number,
     kind: string,
-    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa' | 'pluto',
   ): [number, number][] {
     const flat = guard(() =>
-      layer === 'ceres' || layer === 'europa'
+      layer === 'ceres' || layer === 'europa' || layer === 'pluto'
         ? this.handle.valid_sites_surface(layer, player, kind)
         : layer === 'titan'
           ? this.handle.valid_sites_titan(player, kind)

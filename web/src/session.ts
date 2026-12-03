@@ -26,7 +26,7 @@ export type Request =
       op: 'valid_sites';
       player: number;
       kind: string;
-      layer?: 'mars' | 'titan' | 'ceres' | 'europa';
+      layer?: 'mars' | 'titan' | 'ceres' | 'europa' | 'pluto';
     }
   | { op: 'submit'; player: number; orders: Order[] }
   | { op: 'resolve' }
@@ -144,7 +144,7 @@ export interface GameSession {
   view(): Promise<PlayerViewMsg>;
   validSites(
     kind: string,
-    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa' | 'pluto',
   ): Promise<[number, number][]>;
   /** Submits the drafted orders and resolves the turn. */
   endTurn(orders: readonly Order[]): Promise<TurnResolvedMsg>;
@@ -188,7 +188,7 @@ export class LocalSession implements GameSession {
 
   validSites(
     kind: string,
-    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa' | 'pluto',
   ): Promise<[number, number][]> {
     return call(this.transport, {
       op: 'valid_sites',

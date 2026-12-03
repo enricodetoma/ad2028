@@ -22,7 +22,7 @@ HTTP: `POST /api/rooms {seats}` → `201 {room, host_token}` (origin allow-list,
 Tokens are 128-bit random hex; the relay stores only SHA-256 hashes. Frame caps: guests 64 KiB, host 1 MiB. Rate limits: guests 30 msg/s
 (burst 60), host 300 msg/s (burst 600). A room without its host for 7 days is deleted.
 
-## 2. Game messages (`web/src/net-protocol.ts`, `PROTOCOL_VERSION = 4`)
+## 2. Game messages (`web/src/net-protocol.ts`, `PROTOCOL_VERSION = 5`)
 
 Carried as the `payload` string. Guests never run the core; they receive only their own filtered `PlayerView` and the events of that seat.
 
@@ -42,3 +42,7 @@ Rules of the game:
 - the host's turn timer (off, 2/5/15 minutes, 24 h) resolves the turn with the orders received so far.
 
 The view and event JSON are produced by `crates/wasm/src/game.rs` and typed in `web/src/protocol.ts`.
+
+### Enceladus and Pluto (game protocol 5)
+
+Enceladus uses the existing `launch` order with the `enceladus_refuel` node. Pluto uses `build_surface`, `demolish_surface`, `launch_expedition` and `send_supply` with `pluto`. Its local orbital node is `charon_l1`. The filtered view keeps Pluto in `outer_surfaces` after arrival. Own-view fields include the effective Pluto ship cost and transit time, depot availability and interstellar departure readiness. `launch_interstellar_expedition` emits `interstellar_launch_won` on successful departure, with the winning team recorded in `outer_winners.pluto`.

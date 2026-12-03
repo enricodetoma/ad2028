@@ -308,7 +308,10 @@ fn scatter_deposits(map: &mut LunarMap, coords: &[HexCoord], rng: &mut Pcg32) {
                 kind: DepositKind::Minerals,
                 amount: amount(rng, k::MINERALS_AMOUNT),
             }),
-            Terrain::Peak | Terrain::HydrocarbonSea | Terrain::ChaosIce => None,
+            Terrain::Peak
+            | Terrain::HydrocarbonSea
+            | Terrain::ChaosIce
+            | Terrain::NitrogenGlacier => None,
         };
         tile.deposit = deposit;
     }
@@ -483,7 +486,10 @@ mod tests {
                             | DepositKind::BrineFacula
                             | DepositKind::OrganicClay
                             | DepositKind::LineaeCrack
-                            | DepositKind::PlumeVent => {
+                            | DepositKind::PlumeVent
+                            | DepositKind::NitrogenIce
+                            | DepositKind::DeepTholin
+                            | DepositKind::CryoCaldera => {
                                 panic!("no Mars/Titan/outer deposit on Moon")
                             }
                         }

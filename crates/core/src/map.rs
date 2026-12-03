@@ -24,6 +24,8 @@ pub enum Terrain {
     HydrocarbonSea = 5,
     /// Disrupted icy chaos terrain on Europa (non-buildable except subsurface plume docks).
     ChaosIce = 6,
+    /// Nitrogen ice sheets on Pluto.
+    NitrogenGlacier = 7,
 }
 
 impl Terrain {
@@ -54,6 +56,8 @@ pub enum Light {
     DimSolar = 4,
     /// Faint Jovian sunlight (~3.7% of Earth flux on Europa; zero solar array yield).
     JovianDim = 5,
+    /// Negligible sunlight at Pluto.
+    DeepFreeze = 6,
 }
 
 impl Light {
@@ -89,11 +93,17 @@ pub enum DepositKind {
     LineaeCrack = 9,
     /// Cryovolcanic brine plume vent through Europa's ice shell (`CryobotDock` site).
     PlumeVent = 10,
+    /// Nitrogen, methane and carbon monoxide ices.
+    NitrogenIce = 11,
+    /// Pluto's dark organic-rich deposits.
+    DeepTholin = 12,
+    /// A cryovolcanic caldera.
+    CryoCaldera = 13,
 }
 
 impl DepositKind {
     /// All deposit kinds in code order.
-    pub const ALL: [DepositKind; 11] = [
+    pub const ALL: [DepositKind; 14] = [
         DepositKind::WaterIce,
         DepositKind::Helium3,
         DepositKind::Minerals,
@@ -105,6 +115,9 @@ impl DepositKind {
         DepositKind::OrganicClay,
         DepositKind::LineaeCrack,
         DepositKind::PlumeVent,
+        DepositKind::NitrogenIce,
+        DepositKind::DeepTholin,
+        DepositKind::CryoCaldera,
     ];
 
     /// Stable numeric code.
@@ -126,6 +139,9 @@ impl DepositKind {
             DepositKind::OrganicClay => "organic_clay",
             DepositKind::LineaeCrack => "lineae_crack",
             DepositKind::PlumeVent => "plume_vent",
+            DepositKind::NitrogenIce => "nitrogen_ice",
+            DepositKind::DeepTholin => "deep_tholin",
+            DepositKind::CryoCaldera => "cryo_caldera",
         }
     }
 }

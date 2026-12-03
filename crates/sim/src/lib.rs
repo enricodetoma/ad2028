@@ -242,6 +242,8 @@ pub struct Report {
     pub europa_shortages: u64,
     /// Total Europa cycles (`TidalFlex`/`RadiationStorm`) triggered.
     pub europa_cycles: u64,
+    /// Sorted interstellar departure turns, one per winning Pluto simulation.
+    pub pluto_launch_turns: Vec<u32>,
     /// Total orders submitted.
     pub orders: u64,
     /// Total orders rejected.
@@ -311,6 +313,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         ceres_hazards: 0,
         europa_shortages: 0,
         europa_cycles: 0,
+        pluto_launch_turns: Vec::new(),
         orders: 0,
         rejected: 0,
         fingerprint: 0,
@@ -336,6 +339,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         r.ceres_hazards += u64::from(o.ceres_hazards);
         r.europa_shortages += u64::from(o.europa_shortages);
         r.europa_cycles += u64::from(o.europa_cycles);
+        r.pluto_launch_turns.extend(o.pluto_launch_turn);
         r.fingerprint ^= o.final_hash.rotate_left((r.played % 63) as u32);
         let mut any = false;
         let mut first: Option<u32> = None;
@@ -550,6 +554,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
     r.ceres_finish_turns.sort_unstable();
     r.ceres_winner_turns.sort_unstable();
     r.ceres_arrival_turns.sort_unstable();
+    r.pluto_launch_turns.sort_unstable();
     r.europa_finish_turns.sort_unstable();
     r.europa_winner_turns.sort_unstable();
     r.europa_arrival_turns.sort_unstable();
@@ -772,6 +777,13 @@ impl Report {
                 );
             }
         }
+        if self.mode == SimMode::Pluto {
+            put("pluto_launches", self.pluto_launch_turns.len() as i64);
+            put(
+                "pluto_launch_p50",
+                percentile(&self.pluto_launch_turns, 50).map_or(-1, i64::from),
+            );
+        }
         if self.mode == SimMode::Europa {
             put(
                 "europa_finished_seats_permille",
@@ -907,7 +919,7 @@ impl Report {
 \"ceres_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"europa_finished_seats\":{},\"europa_games_with_winner\":{},\
 \"europa_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"goals\":[{}],\"mars_goals\":[{}],\"titan_goals\":[{}],\"ceres_goals\":[{}],\"europa_goals\":[{}],\"superpowers\":[{}],\
 \"anomaly_peak_mean\":{},\"climate_level_games\":{:?},\"hex_contests\":{},\"slot_contests\":{},\
-\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"titan_shortages\":{},\"titan_squalls\":{},\"ceres_shortages\":{},\"ceres_hazards\":{},\"europa_shortages\":{},\"europa_cycles\":{},\"orders\":{},\"rejected\":{},\"fingerprint\":{}}}",
+\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"titan_shortages\":{},\"titan_squalls\":{},\"ceres_shortages\":{},\"ceres_hazards\":{},\"europa_shortages\":{},\"europa_cycles\":{},\"orders\":{},\"rejected\":{},\"pluto_launch_turns\":{:?},\"fingerprint\":{}}}",
             self.mode.key(),
             self.games,
             self.played,
@@ -963,6 +975,7 @@ impl Report {
             self.europa_cycles,
             self.orders,
             self.rejected,
+            self.pluto_launch_turns,
             self.fingerprint
         )
     }
@@ -1100,6 +1113,11 @@ impl Report {
         row("ceres_hazards", self.ceres_hazards.to_string());
         row("europa_shortages", self.europa_shortages.to_string());
         row("europa_cycles", self.europa_cycles.to_string());
+        row("pluto_launches", self.pluto_launch_turns.len().to_string());
+        row(
+            "pluto_launch_p50",
+            opt(percentile(&self.pluto_launch_turns, 50)),
+        );
         row("orders", self.orders.to_string());
         row("rejected", self.rejected.to_string());
         row("fingerprint", self.fingerprint.to_string());
@@ -1313,6 +1331,14 @@ impl Report {
                         .map_or_else(|| "-".to_string(), |m| m.to_string())
                 ));
             }
+        }
+        if self.mode == SimMode::Pluto {
+            s.push_str(&format!(
+                "Pluto departures: {}/{} games, median turn {}\n",
+                self.pluto_launch_turns.len(),
+                self.played,
+                opt(percentile(&self.pluto_launch_turns, 50))
+            ));
         }
         if self.mode == SimMode::Europa {
             s.push_str(&format!(

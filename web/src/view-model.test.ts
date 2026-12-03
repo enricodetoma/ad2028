@@ -216,6 +216,7 @@ describe('view model', () => {
       titan: [],
       ceres: [],
       europa: [],
+      pluto: [],
     });
 
     const alertedView = {
@@ -254,6 +255,7 @@ describe('view model', () => {
       titan: ['shortage', 'storm', 'completed'],
       ceres: [],
       europa: [],
+      pluto: [],
     });
   });
 

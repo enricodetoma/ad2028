@@ -371,7 +371,7 @@ export class HostCoordinator {
 
   async hostSites(
     kind: string,
-    layer?: 'mars' | 'titan' | 'ceres' | 'europa',
+    layer?: 'mars' | 'titan' | 'ceres' | 'europa' | 'pluto',
   ): Promise<[number, number][]> {
     return call(this.o.transport, {
       op: 'valid_sites',

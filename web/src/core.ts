@@ -15,6 +15,7 @@ export const Terrain = {
   Peak: 4,
   HydrocarbonSea: 5,
   ChaosIce: 6,
+  NitrogenGlacier: 7,
 } as const;
 export type Terrain = (typeof Terrain)[keyof typeof Terrain];
 
@@ -26,6 +27,7 @@ export const Light = {
   DenseHaze: 3,
   DimSolar: 4,
   JovianDim: 5,
+  DeepFreeze: 6,
 } as const;
 export type Light = (typeof Light)[keyof typeof Light];
 
@@ -42,6 +44,9 @@ export const DepositKind = {
   OrganicClay: 8,
   LineaeCrack: 9,
   PlumeVent: 10,
+  NitrogenIce: 11,
+  DeepTholin: 12,
+  CryoCaldera: 13,
 } as const;
 export type DepositKind = (typeof DepositKind)[keyof typeof DepositKind];
 
@@ -117,12 +122,8 @@ export function loadCore(module?: BufferSource): Promise<void> {
 /** The TypeScript enums above must match the core's stable codes; fail loudly if they drift. */
 function assertCodeTable(): void {
   const table = Array.from(code_table());
-  const expected = [
-    ...[7, 6, 11],
-    ...Object.values(Terrain),
-    ...Object.values(Light),
-    ...Object.values(DepositKind),
-  ];
+  const sections = [Object.values(Terrain), Object.values(Light), Object.values(DepositKind)];
+  const expected = [...sections.map((codes) => codes.length), ...sections.flat()];
   if (table.join(',') !== expected.join(',')) {
     throw new Error(`core/client code table mismatch: ${table.join(',')} vs ${expected.join(',')}`);
   }

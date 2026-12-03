@@ -1295,6 +1295,7 @@ fn building_kinds_have_consistent_tables() {
                     || buildings::available_on(k, crate::LayerId::Titan)
                     || buildings::available_on(k, crate::LayerId::Ceres)
                     || buildings::available_on(k, crate::LayerId::Europa)
+                    || buildings::available_on(k, crate::LayerId::Pluto)
             );
             assert!(buildings::build_turns(k) >= 1);
         }
@@ -1380,7 +1381,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 17_912_071_429_296_554_413;
+const GOLDEN_SCRIPTED_GAME: u64 = 14_605_410_449_826_472_578;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -3520,4 +3521,167 @@ fn ceres_staging_discounts_europa_expedition_and_three_goals_unlock_pillar2() {
         .astrobiology
         .has_tech(InterstellarTech::RadiotrophicShielding));
     assert_eq!(g.outer_winners(LayerId::Europa), &[PlayerId(0)]);
+}
+
+#[test]
+fn enceladus_launches_are_node_specific_and_unlock_plume_research() {
+    use crate::{AstrobiologyPillar, InterstellarTech};
+    let mut state = GameState::new(&GameSetup::europa_scenario(2028, 2)).expect("scenario");
+    assert_eq!(OrbitalNode::EnceladusRefuel.slots(), 12);
+    let probe = SatelliteKind::PlumeSpectrometer;
+    let rejected = run(
+        &mut state,
+        &[sub(
+            0,
+            vec![Order::Launch {
+                kind: probe,
+                to: OrbitalNode::L1,
+            }],
+        )],
+    );
+    assert!(rejected.iter().any(|e| matches!(
+        e,
+        Event::OrderRejected {
+            reason: RejectReason::NotAllowedHere,
+            ..
+        }
+    )));
+    let accepted = run(
+        &mut state,
+        &[sub(
+            0,
+            vec![Order::Launch {
+                kind: probe,
+                to: OrbitalNode::EnceladusRefuel,
+            }],
+        )],
+    );
+    assert!(accepted.iter().any(|e| matches!(
+        e,
+        Event::SatelliteLaunched {
+            kind: SatelliteKind::PlumeSpectrometer,
+            ..
+        }
+    )));
+    let mut discoveries = 0;
+    for _ in 0..15 {
+        state.players[0].stock = state.players[0]
+            .stock
+            .with(R::Water, 150)
+            .with(R::Oxygen, 150)
+            .with(R::Food, 150)
+            .with(R::Energy, 150);
+        discoveries += run(&mut state, &[])
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::AstrobiologyDiscovery {
+                        player: PlayerId(0),
+                        pillar: AstrobiologyPillar::Enceladus,
+                        ..
+                    }
+                )
+            })
+            .count();
+    }
+    assert_eq!(discoveries, 1);
+    assert!(state.players[0]
+        .astrobiology
+        .has_tech(InterstellarTech::CryoCatalyticPropulsion));
+}
+
+#[test]
+fn enceladus_depot_removes_pluto_bypass_only_after_arrival() {
+    use crate::data::odyssey as outer;
+    use crate::turn::{
+        effective_pluto_ship_cost, effective_pluto_supply, effective_pluto_transit_turns,
+    };
+    let mut state = GameState::new(&GameSetup::solar_odyssey(2028, 2)).expect("campaign");
+    let player = PlayerId(0);
+    let bypass = effective_pluto_ship_cost(&state, player);
+    assert_eq!(
+        bypass.get(R::Propellant),
+        outer::PLUTO_TRAVEL_COST.get(R::Propellant) * 2
+    );
+    assert_eq!(
+        effective_pluto_transit_turns(&state, player),
+        outer::PLUTO_TRANSIT_TURNS + 4
+    );
+    let arrival_turn = state.turn + 2;
+    state.satellites.insert(
+        0,
+        Satellite {
+            owner: player,
+            kind: SatelliteKind::EnceladusRefuelDepot,
+            node: OrbitalNode::EnceladusRefuel,
+            arrival_turn,
+        },
+    );
+    assert_eq!(effective_pluto_ship_cost(&state, player), bypass);
+    run(&mut state, &[]);
+    run(&mut state, &[]);
+    assert_eq!(
+        effective_pluto_ship_cost(&state, player),
+        outer::PLUTO_TRAVEL_COST
+    );
+    assert_eq!(
+        effective_pluto_transit_turns(&state, player),
+        outer::PLUTO_TRANSIT_TURNS
+    );
+    assert_eq!(
+        effective_pluto_supply(&state, player).1,
+        outer::PLUTO_SUPPLY_DELAY - 2
+    );
+}
+
+#[test]
+fn pluto_surface_guarantees_the_four_local_deposits_and_starter_replays_match() {
+    use crate::{DepositKind, Game, LayerId, VictoryMode};
+    for seeds in [1, 2028, 32110] {
+        let map = crate::layer::generate_pluto(seeds, 5).expect("fair Pluto map");
+        assert_eq!(
+            map,
+            crate::layer::generate_pluto(seeds, 5).expect("same map")
+        );
+        for start in map.starts() {
+            for kind in [
+                DepositKind::WaterIce,
+                DepositKind::NitrogenIce,
+                DepositKind::CryoCaldera,
+                DepositKind::DeepTholin,
+            ] {
+                assert!(
+                    start
+                        .coord
+                        .spiral(rules::BUILD_MAX_RANGE)
+                        .into_iter()
+                        .any(|coord| {
+                            coord != start.coord
+                                && map.get(coord).is_some_and(|t| {
+                                    t.terrain.is_buildable()
+                                        && t.deposit.is_some_and(|d| d.kind == kind)
+                                })
+                        }),
+                    "missing {kind:?} for {start:?}"
+                );
+            }
+        }
+    }
+    let mut setup = GameSetup::standard(2028, 2);
+    setup.victory_mode = VictoryMode::PlutoScenario;
+    let mut game = Game::new(setup).expect("pluto scenario");
+    assert!(game.state().outer_surface(LayerId::Pluto).is_some());
+    let state = game.state().state_hash();
+    let replay = Game::load(&game.save()).expect("load");
+    assert_eq!(replay.state().state_hash(), state);
+    let submission = [sub(0, vec![Order::LaunchInterstellarExpedition])];
+    let report = game.resolve(&submission).expect("resolve");
+    assert!(report.events.iter().any(|e| matches!(
+        e,
+        Event::OrderRejected {
+            reason: RejectReason::NotReady,
+            ..
+        }
+    )));
 }

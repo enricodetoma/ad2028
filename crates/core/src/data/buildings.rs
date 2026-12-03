@@ -91,7 +91,7 @@ pub const EUROPA_BUILDABLE: [K; 13] = [
 ];
 
 /// All structure kinds that can stand on a surface map (the founding Base plus buildable kinds).
-pub const ALL: [K; 36] = [
+pub const ALL: [K; 40] = [
     K::Base,
     K::Outpost,
     K::Habitat,
@@ -128,6 +128,10 @@ pub const ALL: [K; 36] = [
     K::CryobotDock,
     K::AstroBioLab,
     K::JovianLaunchpad,
+    K::GlacierExtractor,
+    K::CryoCalderaTap,
+    K::KuiperBeacon,
+    K::InterstellarDrydock,
 ];
 
 /// Whether a player may order this kind (the founding Base cannot be built).
@@ -217,7 +221,22 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::AstroBioLab
                 | K::JovianLaunchpad
         ),
-        LayerId::Orbit | LayerId::Pluto => false,
+        LayerId::Pluto => matches!(
+            kind,
+            K::Outpost
+                | K::Habitat
+                | K::IceMiner
+                | K::Electrolyzer
+                | K::Greenhouse
+                | K::RtgArray
+                | K::Reactor
+                | K::TholinRefinery
+                | K::GlacierExtractor
+                | K::CryoCalderaTap
+                | K::KuiperBeacon
+                | K::InterstellarDrydock
+        ),
+        LayerId::Orbit => false,
     }
 }
 
@@ -260,6 +279,16 @@ pub const fn cost(kind: K) -> Stock {
         K::CryobotDock => Stock::ZERO.with(R::Minerals, 85).with(R::Credits, 80),
         K::AstroBioLab => Stock::ZERO.with(R::Minerals, 75).with(R::Credits, 75),
         K::JovianLaunchpad => Stock::ZERO.with(R::Minerals, 115).with(R::Credits, 110),
+        K::GlacierExtractor => Stock::ZERO.with(R::Minerals, 60).with(R::Credits, 60),
+        K::CryoCalderaTap => Stock::ZERO.with(R::Minerals, 85).with(R::Credits, 85),
+        K::KuiperBeacon => Stock::ZERO.with(R::Minerals, 95).with(R::Credits, 95),
+        K::InterstellarDrydock => Stock::ZERO
+            .with(R::Minerals, 320)
+            .with(R::Credits, 220)
+            .with(R::Helium3, 35)
+            .with(R::Hydrocarbons, 100)
+            .with(R::Propellant, 130)
+            .with(R::BioData, 80),
     }
 }
 
@@ -283,7 +312,8 @@ pub const fn build_turns(kind: K) -> u8 {
         | K::IceVaultHabitat
         | K::RadiolysisCollector
         | K::TidalHarness
-        | K::AstroBioLab => 2,
+        | K::AstroBioLab
+        | K::GlacierExtractor => 2,
         K::He3Extractor
         | K::Factory
         | K::Launchpad
@@ -295,7 +325,10 @@ pub const fn build_turns(kind: K) -> u8 {
         | K::TitanSpaceport
         | K::BeltDrydock
         | K::CryobotDock
-        | K::JovianLaunchpad => 3,
+        | K::JovianLaunchpad
+        | K::CryoCalderaTap
+        | K::KuiperBeacon => 3,
+        K::InterstellarDrydock => 8,
         K::Shipyard => 5,
         K::MassDriver => 6,
     }
@@ -342,6 +375,12 @@ pub const fn output(kind: K) -> Stock {
         K::TidalHarness => Stock::ZERO.with(R::Energy, 15),
         K::CryobotDock => Stock::ZERO.with(R::Water, 7).with(R::BioData, 3),
         K::AstroBioLab => Stock::ZERO.with(R::BioData, 5).with(R::Credits, 4),
+        K::GlacierExtractor => Stock::ZERO.with(R::Hydrocarbons, 8).with(R::Propellant, 5),
+        K::CryoCalderaTap => Stock::ZERO
+            .with(R::Water, 10)
+            .with(R::Energy, 16)
+            .with(R::BioData, 5),
+        K::KuiperBeacon | K::InterstellarDrydock => Stock::ZERO,
         K::Factory
         | K::Launchpad
         | K::MassDriver
@@ -394,6 +433,10 @@ pub const fn upkeep(kind: K) -> Stock {
         K::CryobotDock => Stock::ZERO.with(R::Energy, 5),
         K::AstroBioLab => Stock::ZERO.with(R::Water, 2).with(R::Energy, 4),
         K::JovianLaunchpad => Stock::ZERO.with(R::Energy, 4),
+        K::GlacierExtractor => Stock::ZERO.with(R::Energy, 4),
+        K::CryoCalderaTap => Stock::ZERO.with(R::Energy, 4),
+        K::KuiperBeacon => Stock::ZERO.with(R::Energy, 4),
+        K::InterstellarDrydock => Stock::ZERO.with(R::Energy, 8),
         K::Outpost
         | K::SolarArray
         | K::GeothermalPlant
@@ -425,15 +468,17 @@ pub fn allowed_on(kind: K, tile: &Tile) -> bool {
             has(DepositKind::PlumeVent)
                 && !matches!(tile.terrain, Terrain::Peak | Terrain::HydrocarbonSea)
         }
+        K::GlacierExtractor => has(DepositKind::NitrogenIce) && tile.terrain != Terrain::Peak,
+        K::CryoCalderaTap => has(DepositKind::CryoCaldera) && tile.terrain != Terrain::Peak,
         _ if !tile.terrain.is_buildable() => false,
         K::SolarArray => !matches!(
             tile.light,
-            Light::PermanentShadow | Light::DenseHaze | Light::JovianDim
+            Light::PermanentShadow | Light::DenseHaze | Light::JovianDim | Light::DeepFreeze
         ),
         K::He3Extractor => has(DepositKind::Helium3),
         K::RegolithMine => has(DepositKind::Minerals),
         K::GeothermalPlant => has(DepositKind::Geothermal),
-        K::TholinRefinery => has(DepositKind::TholinDunes),
+        K::TholinRefinery => has(DepositKind::TholinDunes) || has(DepositKind::DeepTholin),
         K::OceanDrill => has(DepositKind::CryoVent),
         K::OrganicClayLab => has(DepositKind::OrganicClay),
         K::TidalHarness => has(DepositKind::LineaeCrack),
@@ -445,7 +490,7 @@ pub fn allowed_on(kind: K, tile: &Tile) -> bool {
 pub fn solar_permille(tile: &Tile) -> i64 {
     match tile.light {
         Light::EternalLight => 2000,
-        Light::DenseHaze | Light::JovianDim => 0,
+        Light::DenseHaze | Light::JovianDim | Light::DeepFreeze => 0,
         Light::DimSolar => 200,
         Light::Variable | Light::PermanentShadow => 1000,
     }

@@ -12,6 +12,8 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 ## 0. Session handoff (read this first in a new session)
 
+**Solar Odyssey E3–E4:** Enceladus has a refueling orbit, three units and plume research. Pluto and Charon have a playable standalone scenario with four new surface buildings, two orbital craft and three interstellar goals. Rules 14 and game protocol 5. See the [expansion plan](docs/solar-odyssey-plan.md), [balance baseline](docs/balance/pluto-baseline.json) and [art notes](docs/art/style.md#enceladus-and-pluto-illustrations).
+
 **Solar Odyssey progress (2026-12-03):** Standalone Ceres and Europa scenarios are implemented (`RULES_VERSION` = 13, `PROTOCOL_VERSION` = 4), with local hazards, buildings, objectives, AI and simulator baselines. Their ten new buildings and six objectives use an illustration atlas in the build menu and objectives panel. See [the expansion plan](docs/solar-odyssey-plan.md) and [art notes](docs/art/style.md#ceres-and-europa-illustrations).
 
 **Where we are (2026-11-29):** Stages 1–3 are implemented and Stages 4–5 partly (see §7 and the *Status* block at the top of each `docs/stage-N-plan.md` for exactly what
@@ -233,6 +235,7 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
 /web/src/assets/titan-terrain.webp  ✅ [P3.12] Titan terrain texture atlas
 /web/src/assets/titan-globe.webp    ✅ [P3.13] Titan globe texture for the orbital view
 /web/src/assets/odyssey-icons.webp  ✅ Ceres and Europa building and objective illustrations
+/web/src/assets/interstellar-icons.webp ✅ Enceladus and Pluto building, spacecraft and goal illustrations
 /server/                           ✅ [Stage 3] Cloudflare Worker + Durable Objects relay (wrangler), pure `RoomCore` + adapters + tests
 /rl/                               ✅ [RL] CPU-only RL balance probe (`crates/ad2028-rl-env` excluded from workspace, spatial-head masked PPO, eval & sweeps; optional `.github/workflows/rl.yml`)
 /tests/e2e/                        ✅ [2.13] Playwright specs against the production build

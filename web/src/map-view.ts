@@ -66,6 +66,7 @@ export class MapViewController {
   private dustLevel: DustLevelKey = 'clear';
   private titanWeather: TitanWeatherKey = 'haze';
   private ceresHazard: CeresHazardKey = 'calm';
+  private plutoFreeze = false;
   private europaCycle: EuropaCycleKey = 'quiet_tide';
 
   constructor(
@@ -107,12 +108,14 @@ export class MapViewController {
     titanWeather: TitanWeatherKey = 'haze',
     ceresHazard: CeresHazardKey = 'calm',
     europaCycle: EuropaCycleKey = 'quiet_tide',
+    plutoFreeze = false,
   ): void {
     this.layer = layer;
     this.dustLevel = dustLevel;
     this.titanWeather = titanWeather;
     this.ceresHazard = ceresHazard;
     this.europaCycle = europaCycle;
+    this.plutoFreeze = plutoFreeze;
     this.schedule();
   }
 
@@ -274,6 +277,7 @@ export class MapViewController {
         titanWeather: this.titanWeather,
         ceresHazard: this.ceresHazard,
         europaCycle: this.europaCycle,
+        plutoFreeze: this.plutoFreeze,
         ...(this.overlay ? { overlay: this.overlay } : {}),
       });
       if (animating) this.schedule();

@@ -86,14 +86,17 @@ pub fn write_map_obs(view: &PlayerView, plan: &TurnPlan, coords: &[HexCoord], ou
                 Terrain::CraterFloor => 6,
                 Terrain::CraterRim => 7,
                 Terrain::Peak => 8,
-                Terrain::HydrocarbonSea | Terrain::ChaosIce => 6,
+                Terrain::HydrocarbonSea | Terrain::ChaosIce | Terrain::NitrogenGlacier => 6,
             };
             out[t_ch * plane + cell] = 1.0;
             // 9..12: light one-hot
             let l_ch = match tile.light {
                 Light::Variable | Light::DimSolar => 9,
                 Light::EternalLight => 10,
-                Light::PermanentShadow | Light::DenseHaze | Light::JovianDim => 11,
+                Light::PermanentShadow
+                | Light::DenseHaze
+                | Light::JovianDim
+                | Light::DeepFreeze => 11,
             };
             out[l_ch * plane + cell] = 1.0;
             // 12..15: lunar deposit one-hot
@@ -109,7 +112,10 @@ pub fn write_map_obs(view: &PlayerView, plan: &TurnPlan, coords: &[HexCoord], ou
                     | DepositKind::BrineFacula
                     | DepositKind::OrganicClay
                     | DepositKind::LineaeCrack
-                    | DepositKind::PlumeVent => None,
+                    | DepositKind::PlumeVent
+                    | DepositKind::NitrogenIce
+                    | DepositKind::DeepTholin
+                    | DepositKind::CryoCaldera => None,
                 };
                 if let Some(ch) = d_ch {
                     out[ch * plane + cell] = 1.0;
@@ -173,7 +179,8 @@ pub fn write_scalar_obs(view: &PlayerView, plan: &TurnPlan, max_turns: u32, out:
     out[31] = (view.own.shade as f32) / 60.0;
     out[32] = (view.own.quota as f32) / 60.0;
     out[33] = ((view.own.share_permille as f32) / 1000.0).min(2.0);
-    out[34] = (view.own.goals.closed_loop_streak as f32) / (climate_tables::CLOSED_LOOP_TURNS as f32);
+    out[34] =
+        (view.own.goals.closed_loop_streak as f32) / (climate_tables::CLOSED_LOOP_TURNS as f32);
     out[35] = (view.own.goals.shield_streak as f32) / (climate_tables::SHIELD_HOLD_TURNS as f32);
 
     // 36..40: own 4 Phase 1 goals done

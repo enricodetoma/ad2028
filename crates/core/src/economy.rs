@@ -7,6 +7,7 @@ use crate::astrobiology::InterstellarTech;
 use crate::ceres_climate::CeresHazard;
 use crate::data::buildings;
 use crate::data::climate;
+use crate::data::odyssey as outer;
 use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::europa_climate::EuropaCycle;
@@ -15,6 +16,7 @@ use crate::ids::PlayerId;
 use crate::layer::LayerId;
 use crate::map::Tile;
 use crate::mars_climate::DustLevel;
+use crate::pluto_climate::{self, PlutoCycle};
 use crate::resources::{ResourceKind, Stock};
 use crate::state::{GameState, Structure, StructureKind};
 use crate::titan_climate::TitanWeather;
@@ -160,6 +162,20 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
             events.push(Event::TitanSupplyDelivered { player: p.id });
         }
 
+        if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Pluto) {
+            let arrived = ps.supply_due.iter().filter(|due| **due <= turn).count();
+            ps.supply_due.retain(|due| *due > turn);
+            for _ in 0..arrived {
+                ps.life_stock = ps
+                    .life_stock
+                    .saturating_add_capped(&outer::PLUTO_SUPPLY_CONTENT, rules::STOCK_CAP);
+                ps.last_supply_turn = Some(turn);
+                events.push(Event::SurfaceSupplyDelivered {
+                    layer: LayerId::Pluto,
+                    player: p.id,
+                });
+            }
+        }
         if let Some(ps) = p.outer_surfaces.get_mut(&LayerId::Ceres) {
             let ceres_arrived = ps.supply_due.iter().filter(|d| **d <= turn).count();
             ps.supply_due.retain(|d| *d > turn);
@@ -266,6 +282,20 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
         {
             life_net = life_net.saturating_add(&sat.kind.upkeep().scaled_permille(-1000));
             match (sat.node, sat.kind) {
+                (OrbitalNode::EnceladusRefuel, SatelliteKind::PlumeSkimmer) => {
+                    let output = if state.player(id).is_some_and(|p| {
+                        p.astrobiology
+                            .has_tech(InterstellarTech::CryoCatalyticPropulsion)
+                    }) {
+                        outer::ENCELADUS_SKIMMER_OUTPUT.scaled_permille(1250)
+                    } else {
+                        outer::ENCELADUS_SKIMMER_OUTPUT
+                    };
+                    other_out = other_out.saturating_add(&output);
+                }
+                (OrbitalNode::EnceladusRefuel, SatelliteKind::PlumeSpectrometer) => {
+                    other_out = other_out.saturating_add(&outer::ENCELADUS_SPECTROMETER_OUTPUT);
+                }
                 (OrbitalNode::L1, SatelliteKind::RelayPower) => relays += 1,
                 (OrbitalNode::L1, SatelliteKind::SolarShade) => shades += 1,
                 (OrbitalNode::MarsOrbit, SatelliteKind::OrbitalMirror) => mars_mirrors += 1,
@@ -625,6 +655,72 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
             }
         }
 
+        let pluto_surface = state
+            .outer_surface(LayerId::Pluto)
+            .filter(|surface| surface.colonies.contains_key(&id));
+        let has_pluto_colony = pluto_surface.is_some();
+        let pluto_cycle = pluto_climate::pluto_cycle(state);
+        let mut pluto_net = Stock::ZERO;
+        let mut pluto_science = 0i64;
+        if let Some(surface) = pluto_surface {
+            let upkeep_pm = if pluto_cycle == PlutoCycle::AtmoFreezeOut {
+                outer::PLUTO_FREEZE_UPKEEP_PM
+            } else {
+                1000
+            };
+            pluto_net = outer::PLUTO_COLONY_OUTPUT.saturating_add(
+                &scale_titan_upkeep(outer::PLUTO_COLONY_UPKEEP, upkeep_pm).scaled_permille(-1000),
+            );
+            let glacier_production = surface
+                .structures
+                .values()
+                .filter(|s| {
+                    s.owner == id && s.operational() && s.kind == StructureKind::GlacierExtractor
+                })
+                .count() as i64
+                * buildings::output(StructureKind::GlacierExtractor)
+                    .get(ResourceKind::Hydrocarbons);
+            let mut available_hydrocarbons = hc_available.saturating_add(glacier_production);
+            for structure in surface
+                .structures
+                .values()
+                .filter(|s| s.owner == id && s.operational())
+            {
+                if structure.kind == StructureKind::Reactor {
+                    if initial_he3.saturating_sub(he3_used) < rules::REACTOR_HE3_UPKEEP {
+                        events.push(Event::ReactorHe3Starved {
+                            player: id,
+                            layer: LayerId::Pluto,
+                        });
+                        continue;
+                    }
+                    he3_used = he3_used.saturating_add(rules::REACTOR_HE3_UPKEEP);
+                }
+                let up = scale_bio_regen_upkeep(buildings::upkeep(structure.kind), has_bio_regen);
+                let mut out = buildings::output(structure.kind);
+                match structure.kind {
+                    StructureKind::CryoCalderaTap => pluto_science += outer::PLUTO_SCIENCE_PER_TAP,
+                    StructureKind::TholinRefinery => {
+                        let needed = up.get(ResourceKind::Hydrocarbons);
+                        if available_hydrocarbons < needed {
+                            continue;
+                        }
+                        available_hydrocarbons -= needed;
+                        pluto_science += outer::PLUTO_SCIENCE_PER_THOLIN;
+                    }
+                    StructureKind::GlacierExtractor
+                        if pluto_cycle == PlutoCycle::GlacierConvection =>
+                    {
+                        out = out.scaled_permille(outer::PLUTO_GLACIER_OUTPUT_PM);
+                    }
+                    _ => {}
+                }
+                pluto_net = pluto_net
+                    .saturating_add(&out)
+                    .saturating_add(&scale_titan_upkeep(up, upkeep_pm).scaled_permille(-1000));
+            }
+        }
+
         let Some(p) = state.players.get_mut(pi) else {
             continue;
         };
@@ -846,6 +942,46 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
                 europa_net_report = europa_net_report.saturating_add(&europa_gain);
                 ps.last_net = europa_net_report;
                 ps.in_shortage = europa_shortage;
+            }
+        }
+
+        if has_pluto_colony {
+            if let Some(surface) = p.outer_surfaces.get_mut(&LayerId::Pluto) {
+                let shortage = resolve_isolated_life_support(
+                    id,
+                    &mut surface.life_stock,
+                    &pluto_net,
+                    events,
+                    |player, resource| Event::SurfaceLifeSupportShortage {
+                        layer: LayerId::Pluto,
+                        player,
+                        resource,
+                    },
+                );
+                let self_sufficient = !shortage
+                    && surface.last_supply_turn != Some(turn)
+                    && rules::LIFE_SUPPORT
+                        .into_iter()
+                        .all(|kind| pluto_net.get(kind) > 0);
+                if self_sufficient {
+                    surface.foothold_streak = surface.foothold_streak.saturating_add(1);
+                    surface.survived_hazard |= pluto_cycle == PlutoCycle::AtmoFreezeOut;
+                } else {
+                    surface.foothold_streak = 0;
+                }
+                if !shortage {
+                    let mut strategic = pluto_net;
+                    for resource in rules::LIFE_SUPPORT {
+                        strategic = strategic.with(resource, 0);
+                    }
+                    next = next.saturating_add_capped(
+                        &apply_credit_penalty(strategic, penalty),
+                        rules::STOCK_CAP,
+                    );
+                    surface.science_total = surface.science_total.saturating_add(pluto_science);
+                }
+                surface.last_net = pluto_net;
+                surface.in_shortage = shortage;
             }
         }
 

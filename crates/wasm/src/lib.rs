@@ -5,7 +5,7 @@
 //! * no human-readable text crosses the boundary: errors are stable codes (`map_gen.*`);
 //! * the client never reaches into raw WASM memory, it uses the typed wrapper in `web/src/core.ts`.
 
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 pub mod game;
@@ -117,6 +117,7 @@ pub fn code_table() -> Vec<u8> {
         Terrain::Peak,
         Terrain::HydrocarbonSea,
         Terrain::ChaosIce,
+        Terrain::NitrogenGlacier,
     ]
     .map(Terrain::code);
     let light = [
@@ -126,6 +127,7 @@ pub fn code_table() -> Vec<u8> {
         Light::DenseHaze,
         Light::DimSolar,
         Light::JovianDim,
+        Light::DeepFreeze,
     ]
     .map(Light::code);
     let deposit = [
@@ -140,6 +142,9 @@ pub fn code_table() -> Vec<u8> {
         DepositKind::OrganicClay,
         DepositKind::LineaeCrack,
         DepositKind::PlumeVent,
+        DepositKind::NitrogenIce,
+        DepositKind::DeepTholin,
+        DepositKind::CryoCaldera,
     ]
     .map(DepositKind::code);
     let mut out = vec![terrain.len() as u8, light.len() as u8, deposit.len() as u8];
@@ -183,7 +188,7 @@ mod tests {
     #[test]
     fn code_table_is_self_describing() {
         let t = code_table();
-        assert_eq!(&t[..3], &[7, 6, 11]);
-        assert_eq!(t.len(), 3 + 7 + 6 + 11);
+        assert_eq!(&t[..3], &[8, 7, 14]);
+        assert_eq!(t.len(), 3 + 8 + 7 + 14);
     }
 }

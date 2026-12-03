@@ -15,6 +15,13 @@ use crate::layer::LayerId;
 use crate::state::{GameState, StructureKind};
 use crate::turn::Event;
 
+/// Pluto chapter goal keys in the shared surface progress array's code order.
+pub const PLUTO_GOAL_KEYS: [&str; 3] = [
+    "kuiper_outpost",
+    "astrobiology_synthesis",
+    "beyond_the_solar_system",
+];
+
 /// A Phase 1 completion goal. Codes are stable (locale keys `goal.<name>.*`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]

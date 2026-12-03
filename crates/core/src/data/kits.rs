@@ -31,11 +31,13 @@ pub enum VictoryMode {
     CeresScenario = 6,
     /// Standalone Europa race starting directly at Europa arrival (`ScenarioKit::EuropaStart`).
     EuropaScenario = 7,
+    /// Standalone interstellar departure race from Pluto.
+    PlutoScenario = 8,
 }
 
 impl VictoryMode {
     /// All modes in code order.
-    pub const ALL: [VictoryMode; 8] = [
+    pub const ALL: [VictoryMode; 9] = [
         VictoryMode::FullCampaign,
         VictoryMode::Phase1Only,
         VictoryMode::MarsScenario,
@@ -44,6 +46,7 @@ impl VictoryMode {
         VictoryMode::SolarOdyssey,
         VictoryMode::CeresScenario,
         VictoryMode::EuropaScenario,
+        VictoryMode::PlutoScenario,
     ];
 
     /// Stable snake_case key; locale keys are `victory_mode.<key>`.
@@ -57,6 +60,7 @@ impl VictoryMode {
             VictoryMode::SolarOdyssey => "solar_odyssey",
             VictoryMode::CeresScenario => "ceres_scenario",
             VictoryMode::EuropaScenario => "europa_scenario",
+            VictoryMode::PlutoScenario => "pluto_scenario",
         }
     }
 
@@ -76,6 +80,7 @@ impl VictoryMode {
             5 => Some(VictoryMode::SolarOdyssey),
             6 => Some(VictoryMode::CeresScenario),
             7 => Some(VictoryMode::EuropaScenario),
+            8 => Some(VictoryMode::PlutoScenario),
             _ => None,
         }
     }
@@ -97,17 +102,20 @@ pub enum ScenarioKit {
     CeresStart = 4,
     /// Standalone Europa Scenario: mature Moon, Mars, & Ceres bases plus an arrived Europa colony.
     EuropaStart = 5,
+    /// Pluto arrival with the four earlier astrobiology investigations completed.
+    PlutoStart = 6,
 }
 
 impl ScenarioKit {
     /// All kits in code order.
-    pub const ALL: [ScenarioKit; 6] = [
+    pub const ALL: [ScenarioKit; 7] = [
         ScenarioKit::MarsStart,
         ScenarioKit::MarsLesson,
         ScenarioKit::TitanStart,
         ScenarioKit::TitanLesson,
         ScenarioKit::CeresStart,
         ScenarioKit::EuropaStart,
+        ScenarioKit::PlutoStart,
     ];
 
     /// Stable snake_case key.
@@ -119,6 +127,7 @@ impl ScenarioKit {
             ScenarioKit::TitanLesson => "titan_lesson",
             ScenarioKit::CeresStart => "ceres_start",
             ScenarioKit::EuropaStart => "europa_start",
+            ScenarioKit::PlutoStart => "pluto_start",
         }
     }
 
@@ -136,6 +145,7 @@ impl ScenarioKit {
             3 => Some(ScenarioKit::TitanLesson),
             4 => Some(ScenarioKit::CeresStart),
             5 => Some(ScenarioKit::EuropaStart),
+            6 => Some(ScenarioKit::PlutoStart),
             _ => None,
         }
     }
@@ -261,7 +271,8 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
 
     let is_titan = matches!(kit, ScenarioKit::TitanStart | ScenarioKit::TitanLesson);
     let is_ceres = matches!(kit, ScenarioKit::CeresStart);
-    let is_europa = matches!(kit, ScenarioKit::EuropaStart);
+    let is_pluto = kit == ScenarioKit::PlutoStart;
+    let is_europa = matches!(kit, ScenarioKit::EuropaStart | ScenarioKit::PlutoStart);
     if is_titan || is_ceres || is_europa {
         if let Some(mars_map) = state.mars.as_ref() {
             let mars_kit = [
@@ -364,7 +375,32 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
         }
     }
 
+    if is_pluto {
+        if let Some(surf) = state.outer_surface_mut(LayerId::Pluto) {
+            surf.colonies
+                .extend(surf.map.starts().iter().map(|s| (s.player, s.coord)));
+        }
+        for (player, _) in &starts {
+            spawn_sat(
+                state,
+                *player,
+                SatelliteKind::EnceladusRefuelDepot,
+                OrbitalNode::EnceladusRefuel,
+            );
+        }
+    }
+
     let base_stock = match kit {
+        ScenarioKit::PlutoStart => Stock::ZERO
+            .with(R::Oxygen, 180)
+            .with(R::Water, 180)
+            .with(R::Food, 180)
+            .with(R::Energy, 180)
+            .with(R::Credits, 1100)
+            .with(R::Minerals, 770)
+            .with(R::Helium3, 70)
+            .with(R::Propellant, 230)
+            .with(R::Hydrocarbons, 65),
         ScenarioKit::MarsStart => Stock::ZERO
             .with(R::Oxygen, 120)
             .with(R::Water, 120)
@@ -423,6 +459,9 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
             .with(R::Helium3, 45),
     };
 
+    let pluto_tiles = state
+        .outer_surface(LayerId::Pluto)
+        .map_or(0, |s| s.map.len());
     let ceres_tiles = state
         .outer_surface(LayerId::Ceres)
         .map_or(0, |s| s.map.len());
@@ -443,7 +482,8 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
             ScenarioKit::MarsStart
             | ScenarioKit::TitanStart
             | ScenarioKit::CeresStart
-            | ScenarioKit::EuropaStart => landing,
+            | ScenarioKit::EuropaStart
+            | ScenarioKit::PlutoStart => landing,
             ScenarioKit::MarsLesson | ScenarioKit::TitanLesson => landing.saturating_add(
                 &Stock::ZERO
                     .with(R::Oxygen, 40)
@@ -524,6 +564,29 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
             );
         } else {
             p.phase = PlayerPhase::Phase2;
+        }
+        if is_pluto {
+            use crate::astrobiology::AstrobiologyPillar as Pillar;
+            for completed in [
+                Pillar::Ceres,
+                Pillar::Europa,
+                Pillar::Enceladus,
+                Pillar::Titan,
+            ] {
+                p.astrobiology.unlock_pillar(completed, 1);
+            }
+            if let Some(europa) = p.outer_surfaces.get_mut(&LayerId::Europa) {
+                europa.goal_done = [Some(1); 3];
+            }
+            p.outer_surfaces.insert(
+                LayerId::Pluto,
+                PlayerSurfaceState {
+                    arrival: Some(1),
+                    life_stock: crate::data::odyssey::PLUTO_LANDING_LIFE,
+                    explored: vec![false; pluto_tiles],
+                    ..Default::default()
+                },
+            );
         }
     }
 

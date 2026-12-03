@@ -592,6 +592,82 @@ fn ceresize(map: &mut LunarMap, seed: u64) {
     }
 }
 
+/// Generates Pluto's compact, independently seeded nitrogen-ice surface.
+pub fn generate_pluto(seed: u64, players: u8) -> Option<LunarMap> {
+    use crate::data::pluto_mapgen as data;
+    data::PLUTO_RADII.iter().find_map(|radius| {
+        let map_seed = seed ^ data::PLUTO_SEED_SALT;
+        let mut map = generate(&MapParams {
+            seed: map_seed,
+            radius: *radius,
+            players,
+        })
+        .ok()?;
+        let mut rng = Pcg32::new(map_seed, 0x504C_5554);
+        let starts: Vec<_> = map.starts().iter().map(|s| s.coord).collect();
+        for (coord, tile) in map.coords().into_iter().zip(map.tiles_mut()) {
+            tile.light = Light::DeepFreeze;
+            let central_basin = coord.distance(crate::hex::HexCoord::new(0, 0)) <= radius / 2;
+            if central_basin
+                && starts
+                    .iter()
+                    .all(|s| s.distance(coord) > data::GLACIER_START_BUFFER)
+                && matches!(tile.terrain, Terrain::Plain | Terrain::CraterFloor)
+            {
+                tile.terrain = Terrain::NitrogenGlacier;
+                tile.deposit = Some(Deposit {
+                    kind: DepositKind::NitrogenIce,
+                    amount: 140,
+                });
+            } else if tile.deposit.is_some_and(|d| d.kind == DepositKind::Helium3) {
+                tile.deposit = None;
+            } else if tile.terrain.is_buildable() && tile.deposit.is_none() && rng.chance(1, 6) {
+                let kind = if coord.q < 0 {
+                    DepositKind::DeepTholin
+                } else {
+                    DepositKind::CryoCaldera
+                };
+                let (lo, hi) = data::DEPOSIT_AMOUNT;
+                let amount = u16::try_from(rng.range_i32(lo, hi)).unwrap_or(100);
+                tile.deposit = Some(Deposit { kind, amount });
+            }
+        }
+        let deposits = [
+            DepositKind::WaterIce,
+            DepositKind::NitrogenIce,
+            DepositKind::CryoCaldera,
+            DepositKind::DeepTholin,
+        ];
+        for start in starts {
+            for kind in deposits {
+                ensure_titan_deposit_near(
+                    &mut map,
+                    start,
+                    crate::data::rules::BUILD_MAX_RANGE,
+                    kind,
+                    &mut rng,
+                    data::DEPOSIT_AMOUNT,
+                );
+            }
+            if !deposits.into_iter().all(|kind| {
+                start
+                    .spiral(crate::data::rules::BUILD_MAX_RANGE)
+                    .into_iter()
+                    .any(|coord| {
+                        coord != start
+                            && map.get(coord).is_some_and(|tile| {
+                                tile.terrain.is_buildable()
+                                    && tile.deposit.is_some_and(|d| d.kind == kind)
+                            })
+                    })
+            }) {
+                return None;
+            }
+        }
+        Some(map)
+    })
+}
+
 /// Salt that makes the Europa map independent of Moon, Mars, Titan, and Ceres for the same seed.
 pub const EUROPA_SEED_SALT: u64 = ek::EUROPA_SEED_SALT;
 

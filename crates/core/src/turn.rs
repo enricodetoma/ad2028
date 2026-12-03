@@ -30,6 +30,7 @@ use crate::data::buildings;
 use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
 use crate::data::superpowers::Superpower;
+use crate::data::{kits::VictoryMode, odyssey as outer};
 use crate::diplomacy::{pair, Proposal, Relation, TreatyKind};
 use crate::europa_climate::EuropaCycle;
 use crate::goals::{GoalId, MarsGoalId, TitanGoalId};
@@ -38,6 +39,7 @@ use crate::ids::{PlayerId, TeamId};
 use crate::layer::LayerId;
 use crate::map::{LunarMap, Terrain};
 use crate::mars_climate::DustLevel;
+use crate::odyssey;
 use crate::orders::{Order, RejectReason, Submission};
 use crate::resources::{ResourceKind, Stock};
 use crate::state::{GameState, Satellite, Structure, StructureKind};
@@ -537,7 +539,12 @@ pub enum Event {
         /// Arrival turn.
         arrival: u32,
     },
-    /// A player's team won an outer-system standalone scenario.
+    /// An expedition departed the Solar System.
+    InterstellarLaunchWon {
+        /// Player commanding the expedition.
+        player: PlayerId,
+    },
+    /// A player's team won an outer-system scenario.
     OuterCampaignWon {
         /// Outer layer.
         layer: LayerId,
@@ -643,20 +650,97 @@ pub fn effective_titan_ship_cost(state: &GameState, player: PlayerId, sp: Superp
     } else {
         1000
     };
-    rules::TITAN_SHIP_COST
+    let cost = rules::TITAN_SHIP_COST
         .scaled_permille(pioneer_pm)
-        .scaled_permille(sp.titan_ship_cost_permille())
+        .scaled_permille(sp.titan_ship_cost_permille());
+    if state.victory_mode == VictoryMode::SolarOdyssey {
+        bypass_cost(state, player, cost)
+    } else {
+        cost
+    }
 }
 
 /// Effective Titan expedition transit duration (turns) for `player`.
 pub fn effective_titan_transit_turns(state: &GameState, player: PlayerId) -> u32 {
-    if state.titan_pioneers.contains(&player) {
+    let base = if state.titan_pioneers.contains(&player) {
         rules::TITAN_TRANSIT_TURNS
             .saturating_sub(rules::TITAN_PIONEER_TRANSIT_DISCOUNT)
             .max(1)
     } else {
         rules::TITAN_TRANSIT_TURNS
+    };
+    if state.victory_mode == VictoryMode::SolarOdyssey {
+        bypass_turns(state, player, base)
+    } else {
+        base
     }
+}
+
+fn bypass_cost(state: &GameState, player: PlayerId, cost: Stock) -> Stock {
+    if odyssey::has_depot(state, player) {
+        return cost;
+    }
+    cost.with(
+        ResourceKind::Propellant,
+        cost.get(ResourceKind::Propellant)
+            .saturating_mul(outer::ENCELADUS_BYPASS_PROPELLANT_PERMILLE)
+            / 1000,
+    )
+}
+
+fn bypass_turns(state: &GameState, player: PlayerId, turns: u32) -> u32 {
+    if odyssey::has_depot(state, player) {
+        turns
+    } else {
+        turns.saturating_add(outer::ENCELADUS_BYPASS_TRANSIT_PENALTY)
+    }
+}
+
+/// Pluto expedition cost including the Enceladus bypass surcharge.
+pub fn effective_pluto_ship_cost(state: &GameState, player: PlayerId) -> Stock {
+    bypass_cost(state, player, outer::PLUTO_TRAVEL_COST)
+}
+
+/// Pluto flight duration including the Enceladus bypass.
+pub fn effective_pluto_transit_turns(state: &GameState, player: PlayerId) -> u32 {
+    bypass_turns(state, player, outer::PLUTO_TRANSIT_TURNS)
+}
+
+/// Pluto emergency supply cost, delay and preferred launch surface.
+pub fn effective_pluto_supply(
+    state: &GameState,
+    player: PlayerId,
+) -> (Stock, u32, Option<LayerId>) {
+    let source =
+        if state.titan_structures.values().any(|s| {
+            s.owner == player && s.operational() && s.kind == StructureKind::TitanSpaceport
+        }) {
+            Some(LayerId::Titan)
+        } else if state.outer_surface(LayerId::Europa).is_some_and(|s| {
+            s.structures.values().any(|s| {
+                s.owner == player && s.operational() && s.kind == StructureKind::JovianLaunchpad
+            })
+        }) {
+            Some(LayerId::Europa)
+        } else if has_ceres_belt_drydock(state, player) {
+            Some(LayerId::Ceres)
+        } else if state
+            .mars_structures
+            .values()
+            .any(|s| s.owner == player && s.operational() && s.kind == StructureKind::MarsLaunchpad)
+        {
+            Some(LayerId::Mars)
+        } else {
+            None
+        };
+    let cost =
+        outer::PLUTO_SUPPLY_COST.scaled_permille(odyssey::pluto_cost_permille(state, player));
+    let delay = if odyssey::has_depot(state, player) {
+        outer::PLUTO_SUPPLY_DELAY.saturating_sub(outer::DEPOT_SUPPLY_DISCOUNT)
+    } else {
+        outer::PLUTO_SUPPLY_DELAY
+    };
+    (cost, delay, source)
 }
 
 /// Effective Titan supply pod `(cost, delay, via_mars)` for `player`.
@@ -682,7 +766,11 @@ pub fn effective_titan_supply(
     };
     (
         base.scaled_permille(sp.titan_supply_cost_permille()),
-        delay,
+        if state.victory_mode == VictoryMode::SolarOdyssey && odyssey::has_depot(state, player) {
+            delay.saturating_sub(outer::DEPOT_SUPPLY_DISCOUNT).max(1)
+        } else {
+            delay
+        },
         has_mars_pad,
     )
 }
@@ -882,6 +970,7 @@ enum Accepted {
     TitanExpedition {
         cost: Stock,
     },
+    Interstellar,
     Propose {
         to: PlayerId,
         kind: TreatyKind,
@@ -926,6 +1015,10 @@ struct Running {
     titan_supply_pending: usize,
     ceres_supply_pending: usize,
     europa_supply_pending: usize,
+    pluto_supply_pending: usize,
+    pluto_departing: bool,
+    interstellar_ordered: bool,
+    charon_launches_left: usize,
     mass_driver_left: u32,
     launchpad_left: u32,
     launchers_total: u32,
@@ -1001,6 +1094,7 @@ pub(crate) fn surface_build_cost(
     match layer {
         LayerId::Mars => base.scaled_permille(effective_mars_cost_permille(state, player, sp)),
         LayerId::Titan => base.scaled_permille(effective_titan_cost_permille(state, player, sp)),
+        LayerId::Pluto => base.scaled_permille(odyssey::pluto_cost_permille(state, player)),
         LayerId::Ceres => base.scaled_permille(effective_ceres_cost_permille(state, player, sp)),
         LayerId::Europa => {
             let scaled = base.scaled_permille(effective_europa_cost_permille(state, player, sp));
@@ -1010,7 +1104,7 @@ pub(crate) fn surface_build_cost(
                 scaled
             }
         }
-        LayerId::Moon | LayerId::Orbit | LayerId::Pluto => base,
+        LayerId::Moon | LayerId::Orbit => base,
     }
 }
 
@@ -1135,6 +1229,27 @@ pub fn resolve_turn(
                     titan_supply_pending: p.titan_supply_due.len(),
                     ceres_supply_pending,
                     europa_supply_pending,
+                    pluto_supply_pending: p
+                        .outer_surfaces
+                        .get(&LayerId::Pluto)
+                        .map_or(0, |ps| ps.supply_due.len()),
+                    pluto_departing: false,
+                    interstellar_ordered: false,
+                    charon_launches_left: state.outer_surface(LayerId::Pluto).map_or(
+                        0,
+                        |surface| {
+                            surface
+                                .structures
+                                .values()
+                                .filter(|s| {
+                                    s.owner == p.id
+                                        && s.operational()
+                                        && s.kind == StructureKind::KuiperBeacon
+                                })
+                                .count()
+                        },
+                    ),
+
                     mass_driver_left: md,
                     launchpad_left: lp,
                     launchers_total: md.saturating_add(lp),
@@ -1355,6 +1470,7 @@ pub fn resolve_turn(
         &econ.europa_biolabs,
         &mut tail,
     );
+    odyssey::run(state, &econ.titan_drills, &econ.titan_hubs, &mut tail);
     crate::goals::evaluate(state, &mut tail);
 
     let arrived: Vec<PlayerId> = state
@@ -1484,6 +1600,7 @@ pub fn resolve_turn(
             player: id,
         });
     }
+    odyssey::arrive(state, &mut tail);
     state.update_vision();
 
     let resolved = state.turn;
@@ -1529,12 +1646,34 @@ fn validate_surface_build(
     if !buildings::is_orderable(kind) || !buildings::available_on(kind, layer) {
         return Err(RejectReason::NotOrderable);
     }
+    if kind == StructureKind::InterstellarDrydock
+        && !state
+            .player(player)
+            .is_some_and(|p| p.astrobiology.has_tech(InterstellarTech::SglExoplanetLock))
+    {
+        return Err(RejectReason::NotReady);
+    }
     let (map, colonies, structures) = surface_refs(state, layer).ok_or(RejectReason::NotReady)?;
     let colony = match colonies {
         Some(cols) => Some(*cols.get(&player).ok_or(RejectReason::NotReady)?),
         None => None,
     };
     let tile = map.get(coord).ok_or(RejectReason::OffMap)?;
+    if layer == LayerId::Pluto {
+        let visible_radius = state.outer_vision_radius(layer, player);
+        let visible = colonies.is_some_and(|colonies| {
+            colonies.iter().any(|(owner, anchor)| {
+                (*owner == player || state.shares_vision(player, *owner))
+                    && anchor.distance(coord) <= visible_radius
+            })
+        }) || structures.values().any(|s| {
+            (s.owner == player || state.shares_vision(player, s.owner))
+                && s.coord.distance(coord) <= visible_radius
+        });
+        if !visible {
+            return Err(RejectReason::OutOfRange);
+        }
+    }
     if !buildings::allowed_on(kind, tile) {
         let buildable_for_kind = tile.terrain.is_buildable()
             || (kind == StructureKind::IceMiner && tile.terrain != Terrain::HydrocarbonSea)
@@ -1641,7 +1780,7 @@ fn validate(
             validate_surface_demolish(state, layer, player, coord, run)
         }
         Order::LaunchExpedition { target } => {
-            if !matches!(target, LayerId::Ceres | LayerId::Europa) {
+            if !target.is_outer_surface() {
                 return Err(RejectReason::NotReady);
             }
             let me = state.player(player).ok_or(RejectReason::NotYours)?;
@@ -1675,16 +1814,30 @@ fn validate(
                     }
                     effective_europa_ship_cost(state, player, sp)
                 }
+                LayerId::Pluto => {
+                    let has_titan_pad = state.titan_structures.values().any(|s| {
+                        s.owner == player
+                            && s.operational()
+                            && s.kind == StructureKind::TitanSpaceport
+                    });
+                    if !has_titan_pad || run.pluto_departing {
+                        return Err(RejectReason::NotReady);
+                    }
+                    effective_pluto_ship_cost(state, player)
+                }
                 _ => return Err(RejectReason::NotReady),
             };
             run.stock = pay(&run.stock, &cost)?;
+            if target == LayerId::Pluto {
+                run.pluto_departing = true;
+            }
             Ok(Accepted::OuterExpedition {
                 layer: target,
                 cost,
             })
         }
         Order::SendSupply { target } => {
-            if !matches!(target, LayerId::Ceres | LayerId::Europa)
+            if !target.is_outer_surface()
                 || !state
                     .outer_surface(target)
                     .is_some_and(|s| s.colonies.contains_key(&player))
@@ -1705,9 +1858,28 @@ fn validate(
                     }
                     effective_europa_supply(state, player, sp)
                 }
+                LayerId::Pluto => {
+                    if run.pluto_supply_pending >= outer::PLUTO_MAX_SUPPLY_PENDING {
+                        return Err(RejectReason::CargoPending);
+                    }
+                    effective_pluto_supply(state, player)
+                }
                 _ => return Err(RejectReason::NotReady),
             };
+            let left = pay(&run.stock, &cost)?;
             match via_layer {
+                Some(LayerId::Titan) => {
+                    if run.titan_spaceports_left == 0 {
+                        return Err(RejectReason::LauncherBusy);
+                    }
+                    run.titan_spaceports_left -= 1;
+                }
+                Some(LayerId::Europa) => {
+                    if run.europa_launchpads_left == 0 {
+                        return Err(RejectReason::LauncherBusy);
+                    }
+                    run.europa_launchpads_left -= 1;
+                }
                 Some(LayerId::Ceres) => {
                     if run.ceres_supply_launchers_left > 0 {
                         run.ceres_supply_launchers_left -= 1;
@@ -1735,11 +1907,12 @@ fn validate(
                     }
                 }
             }
-            run.stock = pay(&run.stock, &cost)?;
-            if target == LayerId::Ceres {
-                run.ceres_supply_pending += 1;
-            } else {
-                run.europa_supply_pending += 1;
+            run.stock = left;
+            match target {
+                LayerId::Ceres => run.ceres_supply_pending += 1,
+                LayerId::Europa => run.europa_supply_pending += 1,
+                LayerId::Pluto => run.pluto_supply_pending += 1,
+                _ => return Err(RejectReason::NotReady),
             }
             Ok(Accepted::OuterSupply {
                 layer: target,
@@ -1747,7 +1920,13 @@ fn validate(
                 delay,
             })
         }
-        Order::LaunchInterstellarExpedition => Err(RejectReason::NotReady),
+        Order::LaunchInterstellarExpedition => {
+            if run.interstellar_ordered || !odyssey::interstellar_ready(state, player) {
+                return Err(RejectReason::NotReady);
+            }
+            run.interstellar_ordered = true;
+            Ok(Accepted::Interstellar)
+        }
         Order::RequestCargo => {
             if run.cargo_pending >= rules::MAX_CARGO_PENDING {
                 return Err(RejectReason::CargoPending);
@@ -1810,6 +1989,86 @@ fn validate(
             Ok(Accepted::TitanSupply { cost, delay })
         }
         Order::Launch { kind, to } => {
+            let outer_node = match kind {
+                SatelliteKind::PlumeSkimmer
+                | SatelliteKind::EnceladusRefuelDepot
+                | SatelliteKind::PlumeSpectrometer => Some(OrbitalNode::EnceladusRefuel),
+                SatelliteKind::CharonOpticalRelay | SatelliteKind::SglPrecursor => {
+                    Some(OrbitalNode::CharonL1)
+                }
+                _ => None,
+            };
+            if outer_node.is_some_and(|node| node != to)
+                || (outer_node.is_none()
+                    && matches!(to, OrbitalNode::EnceladusRefuel | OrbitalNode::CharonL1))
+            {
+                return Err(RejectReason::NotAllowedHere);
+            }
+            if to == OrbitalNode::CharonL1 {
+                if kind == SatelliteKind::SglPrecursor
+                    && !state.player(player).is_some_and(|p| {
+                        p.astrobiology.has_tech(InterstellarTech::SglExoplanetLock)
+                    })
+                {
+                    return Err(RejectReason::NotReady);
+                }
+                if run.charon_launches_left == 0 {
+                    return Err(
+                        if odyssey::pluto_has(state, player, StructureKind::KuiperBeacon) {
+                            RejectReason::LauncherBusy
+                        } else {
+                            RejectReason::NoLauncher
+                        },
+                    );
+                }
+                let cost = kind.cost().saturating_add(
+                    &outer::PLUTO_ORBIT_LAUNCH_COST.scaled_permille(sp.launch_cost_permille()),
+                );
+                run.stock = pay(&run.stock, &cost)?;
+                run.charon_launches_left -= 1;
+                return Ok(Accepted::Launch {
+                    kind,
+                    node: to,
+                    cost,
+                });
+            }
+            if to == OrbitalNode::EnceladusRefuel {
+                if !matches!(
+                    state.victory_mode,
+                    VictoryMode::SolarOdyssey
+                        | VictoryMode::PlutoScenario
+                        | VictoryMode::EuropaScenario
+                ) || !state
+                    .player(player)
+                    .is_some_and(|p| p.mars_goals.all_done())
+                {
+                    return Err(RejectReason::NotReady);
+                }
+                for (left, base) in [
+                    (
+                        &mut run.europa_launchpads_left,
+                        orbit::JOVIAN_LAUNCHPAD_LAUNCH_COST,
+                    ),
+                    (
+                        &mut run.ceres_drydocks_left,
+                        orbit::BELT_DRYDOCK_LAUNCH_COST,
+                    ),
+                    (&mut run.mars_supply_launchers_left, orbit::LAUNCHPAD_COST),
+                ] {
+                    if *left > 0 {
+                        let cost = kind
+                            .cost()
+                            .saturating_add(&base.scaled_permille(sp.launch_cost_permille()));
+                        run.stock = pay(&run.stock, &cost)?;
+                        *left -= 1;
+                        return Ok(Accepted::Launch {
+                            kind,
+                            node: to,
+                            cost,
+                        });
+                    }
+                }
+            }
             if to == OrbitalNode::TitanOrbit {
                 if !state.titan_colonies.contains_key(&player) {
                     return Err(RejectReason::NotReady);
@@ -2115,7 +2374,8 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
         | Accepted::ColonyShip { cost }
         | Accepted::TitanExpedition { cost }
         | Accepted::Gift { cost, .. } => charge(&cost),
-        Accepted::Demolish { .. }
+        Accepted::Interstellar
+        | Accepted::Demolish { .. }
         | Accepted::Propose { .. }
         | Accepted::Accept { .. }
         | Accepted::War { .. } => Some(stock),
@@ -2299,6 +2559,7 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
         Accepted::OuterExpedition { layer, .. } => {
             let transit = match layer {
                 LayerId::Europa => effective_europa_transit_turns(state, p.player),
+                LayerId::Pluto => effective_pluto_transit_turns(state, p.player),
                 _ => rules::CERES_TRANSIT_TURNS,
             };
             let arrival = turn.saturating_add(transit);
@@ -2347,6 +2608,17 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 player: p.player,
                 arrival,
             });
+        }
+        Accepted::Interstellar => {
+            if !odyssey::interstellar_ready(state, p.player) {
+                rejected.push(Event::OrderRejected {
+                    player: p.player,
+                    index: p.index,
+                    reason: RejectReason::NotReady,
+                });
+                return;
+            }
+            odyssey::launch(state, p.player, applied);
         }
         Accepted::TitanExpedition { .. } => {
             let arrival = turn.saturating_add(effective_titan_transit_turns(state, p.player));

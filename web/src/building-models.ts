@@ -458,6 +458,29 @@ const MODELS: Record<BuildingKey, readonly Face[]> = {
     ...box(0.14, -0.26, 0.1, 0.3, 0.52, 0.32, '#80c2a8', CERAMIC),
     ...cylinder(0.28, 0, 0.42, 0.09, 0.16, '#c7f0df'),
   ],
+  glacier_extractor: [
+    ...box(-0.49, -0.37, 0, 0.98, 0.74, 0.13, '#7f7061', OCHRE),
+    ...cylinder(0, 0, 0.12, 0.18, 0.59, '#e1c4a0'),
+    ...box(-0.34, -0.29, 0.14, 0.2, 0.58, 0.48, '#ce924d', OCHRE),
+  ],
+  cryo_caldera_tap: [
+    ...box(-0.46, -0.38, 0, 0.92, 0.76, 0.16, '#79514f'),
+    ...cylinder(-0.22, 0, 0.13, 0.17, 0.47, '#efbc9a', CERAMIC),
+    ...cylinder(0.23, 0, 0.13, 0.12, 0.38, '#bab2af'),
+    ...box(-0.24, -0.1, 0.43, 0.48, 0.2, 0.13, '#b8c2c7'),
+  ],
+  kuiper_beacon: [
+    ...box(-0.39, -0.34, 0, 0.78, 0.68, 0.12, '#746d67'),
+    ...cylinder(0, 0, 0.12, 0.09, 0.77, '#d7c6bb'),
+    ...box(-0.2, -0.1, 0.7, 0.4, 0.2, 0.19, '#f3a978', OCHRE),
+  ],
+  interstellar_drydock: [
+    ...box(-0.58, -0.38, 0, 1.16, 0.76, 0.12, '#63565b'),
+    ...box(-0.53, -0.27, 0.12, 0.14, 0.54, 0.59, '#bb8065', OCHRE),
+    ...box(0.39, -0.27, 0.12, 0.14, 0.54, 0.59, '#bb8065', OCHRE),
+    ...box(-0.54, -0.25, 0.67, 1.08, 0.12, 0.12, '#e6b795'),
+    ...box(-0.41, -0.12, 0.31, 0.82, 0.24, 0.22, '#e0e0e3', CERAMIC),
+  ],
   jovian_launchpad: [
     ...box(-0.54, -0.46, 0, 1.08, 0.92, 0.12, '#4a5766'),
     ...box(-0.36, -0.34, 0.12, 0.14, 0.14, 0.62, '#a7c4d9', CERAMIC),
@@ -514,6 +537,7 @@ export function buildingModel(
     if (layer === 'titan') return TITAN_COLONY;
     if (layer === 'ceres') return CERES_COLONY;
     if (layer === 'europa') return EUROPA_COLONY;
+    if (layer === 'pluto') return MARS_COLONY;
   }
   return MODELS[kind];
 }
@@ -726,6 +750,19 @@ const DEPOSITS: Record<DepositKind, readonly Face[]> = {
       [0.02, 0.2, 0.18],
       '#8c4e38',
     ),
+  ],
+  [DepositKind.NitrogenIce]: [
+    ...cylinder(-0.09, 0, 0, 0.28, 0.09, '#f4e3bf'),
+    ...cylinder(0.08, -0.04, 0.09, 0.21, 0.07, '#fff3d8'),
+  ],
+  [DepositKind.DeepTholin]: [
+    ...cylinder(0, 0, 0, 0.29, 0.1, '#633945'),
+    ...cylinder(-0.11, 0.1, 0.1, 0.14, 0.08, '#96616c'),
+  ],
+  [DepositKind.CryoCaldera]: [
+    ...cylinder(0, 0, 0, 0.33, 0.13, '#a4766e'),
+    ...cylinder(0, 0, 0.13, 0.24, 0.09, '#644753'),
+    ...cylinder(0, 0, 0.22, 0.11, 0.06, '#95d8e0'),
   ],
   [DepositKind.PlumeVent]: [
     ...cylinder(-0.04, -0.02, 0, 0.24, 0.12, '#5a82a6'),

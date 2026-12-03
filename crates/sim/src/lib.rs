@@ -905,9 +905,20 @@ impl Report {
             .zip(self.ceres_win_by_superpower.iter())
             .zip(self.europa_win_by_superpower.iter())
             .map(|(((((s, (seats, wins)), (_, mwins)), (_, twins)), (_, cwins)), (_, ewins))| {
+                // Sum and count of finish turns per layer, so callers can compute exact means.
+                let i = usize::from(s.code());
+                let fin = |a: &[(u64, usize)]| {
+                    let (sum, n) = a.get(i).copied().unwrap_or((0, 0));
+                    format!("[{sum},{n}]")
+                };
                 format!(
-                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins},\"titan_win\":{twins},\"ceres_win\":{cwins},\"europa_win\":{ewins}}}",
-                    s.code()
+                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins},\"titan_win\":{twins},\"ceres_win\":{cwins},\"europa_win\":{ewins},\"finish\":{},\"mars_finish\":{},\"titan_finish\":{},\"ceres_finish\":{},\"europa_finish\":{}}}",
+                    s.code(),
+                    fin(&self.finish_by_superpower),
+                    fin(&self.mars_finish_by_superpower),
+                    fin(&self.titan_finish_by_superpower),
+                    fin(&self.ceres_finish_by_superpower),
+                    fin(&self.europa_finish_by_superpower),
                 )
             })
             .collect();

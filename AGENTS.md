@@ -246,6 +246,7 @@ Legend: ✅ exists now · ⏳ planned (Stage in brackets).
   stage-3-plan.md … stage-5-plan.md ✅ same for multiplayer, polish & balance, open source launch & Mars bridge
   mars-plan.md                     ✅ detailed Phase 2 / Mars scenario development plan (`P2.1`–`P2.16`)
   deploy.md                        ✅ how ad2028.com and the relay are deployed, secrets, manual deploy
+  strategy-guide.md                ✅ how to play each milestone (from the rules tables and AI self-play; not human-verified)
   adr/                             ✅ architecture decision records (0001 replay-based saves)
   balance/                         ✅ [2.11] tuning notes and sim summaries (`stage-2.md`)
 ```

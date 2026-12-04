@@ -46,6 +46,7 @@ The relay (`server/`) and the end-to-end tests (`tests/e2e/`) have their own `pa
 
 - [`AGENTS.md`](AGENTS.md) — project guide: design, architecture, hard rules, conventions, roadmap, decisions log, and a
   **session handoff** section (start here, whether you are a human or an AI agent).
+- [`docs/strategy-guide.md`](docs/strategy-guide.md) — how to play: step-by-step plans for every milestone and superpower.
 - [`docs/deploy.md`](docs/deploy.md) — how the site is deployed to Cloudflare (ad2028.com).
 - [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/architecture.md`](docs/architecture.md), [`docs/translating.md`](docs/translating.md),
   [`docs/extending.md`](docs/extending.md) — for contributors.

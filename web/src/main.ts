@@ -32,7 +32,7 @@ import { clampSettings, loadSettings, saveSettings } from './settings';
 import { LocalSession, loopbackTransport, workerTransport, type Transport } from './session';
 
 const U64_MAX = 2n ** 64n - 1n;
-const DEFAULTS = { seed: '2028', opponents: 3, radius: 24, difficulty: 'easy' as SeatConfig };
+const DEFAULTS = { opponents: 3, radius: 24, difficulty: 'easy' as SeatConfig };
 const LANG_STORAGE_KEY = 'ad2028.lang';
 
 function storedLocale(): Locale | undefined {
@@ -72,7 +72,8 @@ function clampInt(text: string, min: number, max: number, fallback: number): num
 function readHash(): { seed: string; opponents: number; radius: number } {
   const params = new URLSearchParams(location.hash.replace(/^#/, ''));
   return {
-    seed: params.get('seed') ?? DEFAULTS.seed,
+    // No seed in the URL: every new game gets a fresh random map.
+    seed: params.get('seed') ?? randomSeed().toString(),
     opponents: clampInt(
       params.get('opponents') ?? '',
       1,
@@ -633,7 +634,7 @@ async function main(): Promise<void> {
     resumed = false;
   }
   if (!resumed) {
-    const seed = parseSeed(initial.seed) ?? 2028n;
+    const seed = parseSeed(initial.seed) ?? randomSeed();
     await startNew({
       seed: seed.toString(),
       radius: initial.radius,

@@ -68,6 +68,37 @@ test("a new game shows the colony, fog of war and no console errors", async ({
   expect(errors).toEqual([]);
 });
 
+test("hovering a hex describes it in a box and hides it when the pointer leaves", async ({
+  page,
+}) => {
+  await page.goto(START);
+  await ready(page);
+  const tip = page.locator(".hover-tip");
+  await expect(tip).toBeHidden();
+  const box = await page.locator("#map").boundingBox();
+  if (!box) throw new Error("map has no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText(/Hex -?\d+, -?\d+/);
+  await page.mouse.move(box.x + box.width + 50, box.y + box.height + 50);
+  await expect(tip).toBeHidden();
+});
+
+test("without a seed in the address every visit gets a different map", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await ready(page);
+  const first = await page.locator("#ng-seed").inputValue();
+  expect(first).toMatch(/^\d+$/);
+  expect(first).not.toBe("2028");
+  // Starting a game writes its seed into the address (shareable link), so a plain reload
+  // keeps the map; a visit without a seed must not.
+  await page.goto("/");
+  await ready(page);
+  expect(await page.locator("#ng-seed").inputValue()).not.toBe(first);
+});
+
 test("queue a building, end the turn, see it in the log and on the next turn", async ({
   page,
 }) => {

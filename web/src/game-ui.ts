@@ -107,15 +107,23 @@ export class GameScreen {
   private launchNode: NodeKey = 'l1';
   private launchKind: SatelliteKey = 'solar_shade';
   private readonly mapView: MapViewController;
+  private readonly hoverTip: HTMLElement;
+  private hoverTile: Tile | null = null;
 
   constructor(
     private tr: Translator,
     private readonly hooks: GameScreenHooks,
   ) {
     this.mapView = new MapViewController(byId('map'), new CanvasMapRenderer(), {
-      onHover: () => undefined,
+      onHover: (tile) => {
+        this.hoverTile = tile;
+        this.renderHoverTip();
+      },
       onSelect: (tile) => this.onSelectTile(tile),
     });
+    this.hoverTip = h('div', { class: 'hover-tip', role: 'tooltip' });
+    this.hoverTip.hidden = true;
+    byId('map').append(this.hoverTip);
     byId('map').addEventListener('keydown', this.onKey);
     byId('end-turn').addEventListener('click', () => void this.endTurn());
     byId('layer-toggle').addEventListener('click', () => this.toggleLayer());
@@ -511,6 +519,7 @@ export class GameScreen {
     this.renderDraft(v, rules);
     this.renderLog(v);
     this.renderLegend();
+    this.renderHoverTip();
     this.hooks.onUpdate?.(v, this.draft, this.kind !== null);
   }
 
@@ -1023,6 +1032,75 @@ export class GameScreen {
     );
   }
 
+  /** What is on a hex: label/value rows plus the colony and structure found there (if any). */
+  private tileFacts(v: PlayerViewMsg, tile: Tile) {
+    const rows: [MessageKey, string][] = [
+      ['info.terrain', this.tr.t(TERRAIN_KEYS[tile.terrain])],
+      ['info.light', this.tr.t(LIGHT_KEYS[tile.light])],
+      ['info.elevation_label', this.tr.t('info.elevation', { value: tile.elevation })],
+      [
+        'info.deposit',
+        tile.deposit
+          ? this.tr.t('info.deposit_value', {
+              kind: this.tr.t(DEPOSIT_KEYS[tile.deposit.kind]),
+              amount: tile.deposit.amount,
+            })
+          : this.tr.t('info.none'),
+      ],
+    ];
+    const onMars = this.layer === 'mars';
+    const colony = onMars
+      ? v.mars?.colonies.find((c) => c.q === tile.q && c.r === tile.r)
+      : undefined;
+    const st = onMars
+      ? v.mars?.structures.find((s) => s.q === tile.q && s.r === tile.r)
+      : v.structures.find((s) => s.q === tile.q && s.r === tile.r);
+    if (colony) {
+      rows.push(['info.structure', this.tr.t('info.colony', { owner: this.name(colony.owner) })]);
+    }
+    if (st) {
+      rows.push([
+        'info.structure',
+        this.tr.t('info.structure_value', {
+          kind: this.tr.t(`building.${st.kind}.name`),
+          owner: this.name(st.owner),
+        }) +
+          (st.build_left > 0
+            ? ` (${this.tr.t('info.under_construction', { turns: st.build_left })})`
+            : ''),
+      ]);
+    }
+    return { rows, colony, st };
+  }
+
+  /** The floating description of the hex under the mouse pointer (empty when none). */
+  private renderHoverTip(): void {
+    const v = this.view;
+    // Re-read the tile: fog of war may have lifted since the pointer arrived.
+    const tile = this.hoverTile
+      ? (this.mapView.tileAt(this.hoverTile.q, this.hoverTile.r) ?? this.hoverTile)
+      : null;
+    if (!tile || !v) {
+      this.hoverTip.hidden = true;
+      return;
+    }
+    const children: Child[] = [h('strong', {}, this.tr.t('info.coords', { q: tile.q, r: tile.r }))];
+    if (!tile.known) {
+      children.push(h('p', { class: 'muted' }, this.tr.t('info.unexplored')));
+    } else {
+      const { rows } = this.tileFacts(v, tile);
+      children.push(
+        h(
+          'dl',
+          { class: 'info' },
+          ...rows.flatMap(([k, val]) => [h('dt', {}, this.tr.t(k)), h('dd', {}, val)]),
+        ),
+      );
+    }
+    put(this.hoverTip, ...children);
+    this.hoverTip.hidden = false;
+  }
+
   private renderHex(v: PlayerViewMsg, rules: RulesMsg): void {
     const box = byId('panel-hex');
     const sel = this.selected;
@@ -1037,42 +1115,8 @@ export class GameScreen {
     if (!tile.known) {
       children.push(h('p', { class: 'muted' }, this.tr.t('info.unexplored')));
     } else {
-      const rows: [MessageKey, string][] = [
-        ['info.terrain', this.tr.t(TERRAIN_KEYS[tile.terrain])],
-        ['info.light', this.tr.t(LIGHT_KEYS[tile.light])],
-        ['info.elevation_label', this.tr.t('info.elevation', { value: tile.elevation })],
-        [
-          'info.deposit',
-          tile.deposit
-            ? this.tr.t('info.deposit_value', {
-                kind: this.tr.t(DEPOSIT_KEYS[tile.deposit.kind]),
-                amount: tile.deposit.amount,
-              })
-            : this.tr.t('info.none'),
-        ],
-      ];
       const onMars = this.layer === 'mars';
-      const colony = onMars
-        ? v.mars?.colonies.find((c) => c.q === sel.q && c.r === sel.r)
-        : undefined;
-      const st = onMars
-        ? v.mars?.structures.find((s) => s.q === sel.q && s.r === sel.r)
-        : v.structures.find((s) => s.q === sel.q && s.r === sel.r);
-      if (colony) {
-        rows.push(['info.structure', this.tr.t('info.colony', { owner: this.name(colony.owner) })]);
-      }
-      if (st) {
-        rows.push([
-          'info.structure',
-          this.tr.t('info.structure_value', {
-            kind: this.tr.t(`building.${st.kind}.name`),
-            owner: this.name(st.owner),
-          }) +
-            (st.build_left > 0
-              ? ` (${this.tr.t('info.under_construction', { turns: st.build_left })})`
-              : ''),
-        ]);
-      }
+      const { rows, colony, st } = this.tileFacts(v, tile);
       children.push(
         h(
           'dl',

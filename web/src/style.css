@@ -95,6 +95,32 @@ h2 {
   cursor: grabbing;
 }
 
+.hover-tip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  max-width: min(260px, calc(100% - 16px));
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  pointer-events: none;
+  opacity: 0.95;
+}
+
+.hover-tip[hidden] {
+  display: none;
+}
+
+.hover-tip p {
+  margin: 4px 0 0;
+}
+
+.hover-tip dl.info {
+  margin-top: 4px;
+}
+
 .side {
   display: flex;
   flex-direction: column;

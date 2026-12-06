@@ -31,8 +31,8 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import marsGlobeUrl from './assets/mars-globe.webp?no-inline';
 import titanGlobeUrl from './assets/titan-globe.webp?no-inline';
-import { PLAYER_COLORS } from './canvas-renderer';
-import type { NodeKey, PlayerViewMsg } from './protocol';
+import { ownerColor } from './canvas-renderer';
+import type { NodeKey, PlayerViewMsg, SurfaceLayerKey } from './protocol';
 
 export interface OrbitView {
   /** Updates the scene for a new turn. */
@@ -344,8 +344,31 @@ export function createOrbitView(
 
   const satellites = new Group();
   scene.add(satellites);
+  const asiArcs = new Group();
+  scene.add(asiArcs);
+
+  function nodeForSurface(layer: SurfaceLayerKey): NodeKey {
+    switch (layer) {
+      case 'mars':
+        return 'mars_orbit';
+      case 'titan':
+        return 'titan_orbit';
+      case 'ceres':
+        return 'ceres_orbit';
+      case 'europa':
+        return 'jovian_flyby';
+      case 'pluto':
+        return 'charon_l1';
+      default:
+        return 'lunar_orbit';
+    }
+  }
 
   function update(view: PlayerViewMsg): void {
+    const earthMat = earth.material;
+    if (earthMat instanceof MeshStandardMaterial) {
+      earthMat.color.setHex(view.asi?.earth_lost ? 0x6b1420 : 0x2f6fb5);
+    }
     const showEnceladus = ['europa_scenario', 'pluto_scenario', 'solar_odyssey'].includes(
       view.victory_mode,
     );
@@ -362,6 +385,13 @@ export function createOrbitView(
       }
     }
     satellites.clear();
+    for (const child of asiArcs.children) {
+      if (child instanceof Line) {
+        child.geometry.dispose();
+        child.material.dispose();
+      }
+    }
+    asiArcs.clear();
     const perNode = new Map<string, number>();
     for (const s of view.satellites) {
       const i = perNode.get(s.node) ?? 0;
@@ -376,9 +406,11 @@ export function createOrbitView(
             ? new ConeGeometry(0.07, 0.21, 5)
             : s.kind === 'sgl_precursor' || s.kind === 'charon_optical_relay'
               ? new RingGeometry(0.04, 0.12, 12)
-              : new OctahedronGeometry(s.kind === 'shipyard_module' ? 0.11 : 0.08),
+              : new OctahedronGeometry(
+                  s.kind === 'shipyard_module' ? 0.11 : s.kind === 'interceptor_sat' ? 0.1 : 0.08,
+                ),
         new MeshBasicMaterial({
-          color: new Color(PLAYER_COLORS[s.owner % PLAYER_COLORS.length] ?? '#ffffff'),
+          color: new Color(ownerColor(s.owner)),
           wireframe: s.arrival_turn > view.turn,
         }),
       );
@@ -388,6 +420,46 @@ export function createOrbitView(
         base[2] + Math.sin(angle) * radius,
       );
       satellites.add(mesh);
+    }
+    if (view.asi) {
+      for (const p of view.asi.probes) {
+        const fromPos: readonly [number, number, number] = p.from
+          ? NODE_POSITIONS[nodeForSurface(p.from)]
+          : [0, 0, 0];
+        const toPos = NODE_POSITIONS[nodeForSurface(p.target_layer)];
+        const mid = new Vector3(
+          (fromPos[0] + toPos[0]) * 0.5,
+          Math.max(fromPos[1], toPos[1]) + 0.85,
+          (fromPos[2] + toPos[2]) * 0.5,
+        );
+        const line = new Line(
+          new BufferGeometry().setFromPoints([
+            new Vector3(fromPos[0], fromPos[1], fromPos[2]),
+            mid,
+            new Vector3(toPos[0], toPos[1], toPos[2]),
+          ]),
+          new LineBasicMaterial({ color: 0xe6194b }),
+        );
+        asiArcs.add(line);
+      }
+      for (const st of view.asi.strikes) {
+        const fromPos = NODE_POSITIONS[nodeForSurface(st.from)];
+        const toPos = NODE_POSITIONS[nodeForSurface(st.target_layer)];
+        const mid = new Vector3(
+          (fromPos[0] + toPos[0]) * 0.5,
+          Math.max(fromPos[1], toPos[1]) + 0.65,
+          (fromPos[2] + toPos[2]) * 0.5,
+        );
+        const line = new Line(
+          new BufferGeometry().setFromPoints([
+            new Vector3(fromPos[0], fromPos[1], fromPos[2]),
+            mid,
+            new Vector3(toPos[0], toPos[1], toPos[2]),
+          ]),
+          new LineBasicMaterial({ color: 0x3bc9db }),
+        );
+        asiArcs.add(line);
+      }
     }
     const level = Math.min(3, view.climate.level);
     cone.material.opacity = 0.12 + level * 0.08;
@@ -484,6 +556,12 @@ export function createOrbitView(
       });
       for (const child of satellites.children) {
         if (child instanceof Mesh) {
+          child.geometry.dispose();
+          child.material.dispose();
+        }
+      }
+      for (const child of asiArcs.children) {
+        if (child instanceof Line) {
           child.geometry.dispose();
           child.material.dispose();
         }

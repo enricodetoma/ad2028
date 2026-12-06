@@ -108,6 +108,7 @@
 
         <aside class="side">
           <section class="panel" id="panel-colony"></section>
+          <section class="panel" id="panel-asi" hidden></section>
           <section class="panel" id="panel-goals"></section>
           <section class="panel" id="panel-rivals"></section>
           <section class="panel" id="panel-diplomacy"></section>
@@ -160,6 +161,10 @@
         <label>
           <span data-i18n="newgame.mode"></span>
           <select id="ng-mode"></select>
+        </label>
+        <label class="inline">
+          <input id="ng-asi" type="checkbox" />
+          <span data-i18n="newgame.asi"></span>
         </label>
         <label>
           <span data-i18n="newgame.radius"></span>
@@ -273,6 +278,10 @@
         <label>
           <span data-i18n="newgame.mode"></span>
           <select id="host-mode"></select>
+        </label>
+        <label class="inline">
+          <input id="host-asi" type="checkbox" />
+          <span data-i18n="newgame.asi"></span>
         </label>
         <label>
           <span data-i18n="host.timer"></span>

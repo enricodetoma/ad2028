@@ -241,7 +241,15 @@ export function orderCost(v: PlayerViewMsg, rules: RulesMsg, order: Order): Stoc
     case 'propose_treaty':
     case 'accept_treaty':
     case 'declare_war':
+    case 'cut_comms':
       return zeroStock();
+    case 'intercept_probe':
+      return rules.asi_intercept_cost ?? zeroStock();
+    case 'strike_asi_base': {
+      const base = rules.asi_strike_cost ?? zeroStock();
+      const hasLocalBase = v.own.asi?.base_integrity?.[order.layer] !== undefined;
+      return hasLocalBase ? base : scale(base, rules.asi_strike_remote_permille ?? 1500);
+    }
   }
 }
 

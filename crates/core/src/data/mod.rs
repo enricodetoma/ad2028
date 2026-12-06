@@ -1,5 +1,6 @@
 //! Central rules tables (AGENTS.md §4.4). Plain `const`s and `match` functions, ids only, no text.
 
+pub mod asi;
 pub mod buildings;
 pub mod ceres_climate;
 pub mod ceres_mapgen;

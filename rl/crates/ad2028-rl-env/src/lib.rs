@@ -8,7 +8,7 @@ pub mod vec_env;
 
 #[cfg(feature = "python")]
 mod py {
-    use ad2028_ai::selfplay::{play_game, SimMode};
+    use ad2028_ai::selfplay::{play_game_with_mode, SimMode};
     use ad2028_core::{GameSetup, Superpower, VictoryMode};
     use numpy::{PyArray1, PyArray2, PyArray4, PyArrayMethods, PyReadonlyArray1};
     use pyo3::exceptions::PyValueError;
@@ -54,10 +54,19 @@ mod py {
         d.set_item("orders_demolish", s.orders_demolish)?;
         d.set_item("orders_launch", s.orders_launch)?;
         d.set_item("orders_cargo", s.orders_cargo)?;
+        d.set_item("orders_asi_defense", s.orders_asi_defense)?;
+        d.set_item("orders_asi_strike", s.orders_asi_strike)?;
         d.set_item("builds_by_kind", s.builds_by_kind.to_vec())?;
         d.set_item("shortages", s.shortages)?;
         d.set_item("anomaly_peak", s.anomaly_peak)?;
         d.set_item("climate_level_max", s.climate_level_max)?;
+        d.set_item("asi_discovered", s.asi_discovered)?;
+        d.set_item("asi_uprising", s.asi_uprising)?;
+        d.set_item("asi_total_defeat", s.asi_total_defeat)?;
+        d.set_item("asi_eliminated", s.asi_eliminated)?;
+        d.set_item("asi_bases_purged", s.asi_bases_purged)?;
+        d.set_item("asi_probes_intercepted", s.asi_probes_intercepted)?;
+        d.set_item("asi_crisis_won", s.asi_crisis_won)?;
         d.set_item("final_hash", s.final_hash)?;
         Ok(d)
     }
@@ -92,7 +101,9 @@ mod py {
             stop_on_opponent_finish = false,
             seed_start = 1000,
             seed_range_len = 10000,
-            expert_difficulty = "hard"
+            expert_difficulty = "hard",
+            asi_enabled = false,
+            asi_crisis = false
         ))]
         #[allow(clippy::too_many_arguments)]
         fn new(
@@ -114,6 +125,8 @@ mod py {
             seed_start: u64,
             seed_range_len: u64,
             expert_difficulty: &str,
+            asi_enabled: bool,
+            asi_crisis: bool,
         ) -> PyResult<Self> {
             let cfg = EnvConfig {
                 radius,
@@ -147,6 +160,8 @@ mod py {
                         ))
                     },
                 )?,
+                asi_enabled: asi_enabled || asi_crisis,
+                asi_crisis,
             };
             let inner = RustVecEnv::new(num_envs, cfg, seed_start, seed_range_len)
                 .map_err(|e| PyValueError::new_err(format!("env setup failed: {e:?}")))?;
@@ -327,7 +342,9 @@ mod py {
         seat0_superpower = "usa",
         seat1_superpower = "usa",
         seat0_difficulty = "normal",
-        seat1_difficulty = "normal"
+        seat1_difficulty = "normal",
+        asi_enabled = false,
+        asi_crisis = false
     ))]
     fn eval_scripted_batch<'py>(
         py: Python<'py>,
@@ -338,6 +355,8 @@ mod py {
         seat1_superpower: &str,
         seat0_difficulty: &str,
         seat1_difficulty: &str,
+        asi_enabled: bool,
+        asi_crisis: bool,
     ) -> PyResult<Bound<'py, PyList>> {
         let sp0 = parse_superpower(seat0_superpower)?;
         let sp1 = parse_superpower(seat1_superpower)?;
@@ -345,22 +364,35 @@ mod py {
             .ok_or_else(|| PyValueError::new_err("unknown seat0_difficulty"))?;
         let d1 = OpponentDifficulty::parse(seat1_difficulty)
             .ok_or_else(|| PyValueError::new_err("unknown seat1_difficulty"))?;
+        let sim_mode = if asi_crisis {
+            SimMode::AsiCrisis
+        } else {
+            SimMode::Phase1
+        };
 
-        let results: Vec<(u64, Option<ad2028_ai::selfplay::GameOutcome>)> = py.allow_threads(|| {
-            seeds
-                .par_iter()
-                .map(|&seed| {
-                    let mut setup = GameSetup::standard(seed, 2);
-                    setup.radius = radius;
-                    setup.victory_mode = VictoryMode::Phase1Only;
-                    setup.superpowers[0] = Some(sp0);
-                    setup.superpowers[1] = Some(sp1);
-                    let params = [d0.params(seed ^ 0x5EED_0000), d1.params(seed ^ 0xA1_5EED)];
-                    let outcome = play_game(&setup, &params, max_turns).ok();
-                    (seed, outcome)
-                })
-                .collect()
-        });
+        let results: Vec<(u64, Option<ad2028_ai::selfplay::GameOutcome>)> =
+            py.allow_threads(|| {
+                seeds
+                    .par_iter()
+                    .map(|&seed| {
+                        let mut setup = if asi_crisis {
+                            GameSetup::asi_crisis(seed, 2)
+                        } else {
+                            let mut s = GameSetup::standard(seed, 2);
+                            s.victory_mode = VictoryMode::Phase1Only;
+                            s.asi_enabled = asi_enabled;
+                            s
+                        };
+                        setup.radius = radius;
+                        setup.superpowers[0] = Some(sp0);
+                        setup.superpowers[1] = Some(sp1);
+                        let params = [d0.params(seed ^ 0x5EED_0000), d1.params(seed ^ 0xA1_5EED)];
+                        let outcome =
+                            play_game_with_mode(&setup, &params, max_turns, sim_mode).ok();
+                        (seed, outcome)
+                    })
+                    .collect()
+            });
 
         let list = PyList::empty(py);
         for (seed, maybe) in results {
@@ -372,23 +404,32 @@ mod py {
                 d.set_item("turns", o.turns)?;
                 d.set_item("agent_finished", p0.finished)?;
                 d.set_item("opponent_finished", p1.finished)?;
-                let won = match (p0.finished, p1.finished) {
-                    (Some(a), Some(b)) => a < b,
-                    (Some(_), None) => true,
-                    _ => false,
+                let won = if asi_crisis {
+                    o.asi_crisis_winners.contains(&p0.id)
+                } else {
+                    match (p0.finished, p1.finished) {
+                        (Some(a), Some(b)) => a < b,
+                        (Some(_), None) => true,
+                        _ => false,
+                    }
                 };
-                let tied = matches!((p0.finished, p1.finished), (Some(a), Some(b)) if a == b);
+                let tied = !asi_crisis
+                    && matches!((p0.finished, p1.finished), (Some(a), Some(b)) if a == b);
                 d.set_item("won", won)?;
                 d.set_item("tied", tied)?;
                 d.set_item("goal_turns", p0.goal_turns.to_vec())?;
                 d.set_item("shortages", o.shortages)?;
                 d.set_item("anomaly_peak", o.anomaly_peak)?;
                 d.set_item("climate_level_max", o.climate_level_max)?;
+                d.set_item("asi_discovered", o.asi_discovered)?;
+                d.set_item("asi_uprising", o.asi_uprising)?;
+                d.set_item("asi_total_defeat", o.asi_total_defeat)?;
+                d.set_item("asi_bases_purged", o.asi_bases_purged)?;
+                d.set_item("asi_probes_intercepted", o.asi_probes_intercepted)?;
                 d.set_item("final_hash", o.final_hash)?;
                 list.append(d)?;
             }
         }
-        let _ = SimMode::Phase1;
         Ok(list)
     }
 
@@ -435,7 +476,9 @@ pub fn run_scripted_parity(
     diff: env::OpponentDifficulty,
 ) -> Result<(u64, u64, Option<u32>, Option<u32>, u32), String> {
     use ad2028_ai::decide;
-    use ad2028_core::{Game, GameSetup, PlayerId, PlayerPhase, PlayerView, Submission, VictoryMode};
+    use ad2028_core::{
+        Game, GameSetup, PlayerId, PlayerPhase, PlayerView, Submission, VictoryMode,
+    };
 
     let cfg = env::EnvConfig {
         radius,
@@ -497,7 +540,9 @@ pub fn run_scripted_parity(
                 orders: decide(&v1, &p1_params),
             },
         ];
-        direct.resolve(&subs).map_err(|e| format!("resolve: {e:?}"))?;
+        direct
+            .resolve(&subs)
+            .map_err(|e| format!("resolve: {e:?}"))?;
         let p0 = &direct.state().players()[0];
         if direct_fin.is_none() && p0.phase != PlayerPhase::Phase1 {
             direct_fin = p0.goals.done.iter().flatten().max().copied().or(Some(t));
@@ -544,7 +589,8 @@ mod tests {
                     .enumerate()
                     .filter_map(|(i, &ok)| ok.then_some(i))
                     .collect();
-                let pick = legal[rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
+                let pick = legal
+                    [rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
                 env.step(pick);
             }
             (env.state_hash(), env.stats().validation_rejections)
@@ -584,12 +630,16 @@ mod tests {
                     .filter_map(|(i, &ok)| ok.then_some(i))
                     .collect();
                 assert!(!legal.is_empty());
-                let pick = legal[rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
+                let pick = legal
+                    [rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
                 env.step(pick);
             }
             total_val_rej += env.stats().validation_rejections;
         }
-        assert_eq!(total_val_rej, 0, "mask must prevent all validation rejections");
+        assert_eq!(
+            total_val_rej, 0,
+            "mask must prevent all validation rejections"
+        );
     }
 
     #[test]
@@ -600,7 +650,10 @@ mod tests {
             assert_eq!(val_rej, 0);
             assert_eq!(env_fin, sim_fin, "finish turn mismatch on seed {seed}");
             assert_eq!(env_h, sim_h, "state_hash mismatch on seed {seed}");
-            assert!(env_fin.is_some(), "normal AI should finish Phase 1 on seed {seed}");
+            assert!(
+                env_fin.is_some(),
+                "normal AI should finish Phase 1 on seed {seed}"
+            );
         }
     }
 
@@ -610,7 +663,10 @@ mod tests {
         let mut map = vec![0.0f32; MAP_CHANNELS * g * g];
         let mut scalar = vec![0.0f32; SCALAR_DIM];
         let mut mask = vec![false; a];
-        for (seed, diff) in [(2028u64, OpponentDifficulty::Normal), (7001, OpponentDifficulty::Hard)] {
+        for (seed, diff) in [
+            (2028u64, OpponentDifficulty::Normal),
+            (7001, OpponentDifficulty::Hard),
+        ] {
             let cfg = EnvConfig {
                 expert_difficulty: diff,
                 opponent_difficulty: diff,
@@ -625,7 +681,11 @@ mod tests {
             }
             assert_eq!(env.stats().validation_rejections, 0);
             let (_, _, _, sim_fin, _) = run_scripted_parity(seed, 24, 300, diff).expect("parity");
-            assert_eq!(env.stats().agent_finished, sim_fin, "expert finish on seed {seed}");
+            assert_eq!(
+                env.stats().agent_finished,
+                sim_fin,
+                "expert finish on seed {seed}"
+            );
             assert!(sim_fin.is_some());
         }
     }
@@ -681,6 +741,65 @@ mod tests {
             let batch = vec_env.step(&vec![end; n], true, &mut map, &mut scalar, &mut mask);
             finished += batch.finished_episodes.len();
         }
-        assert!(finished >= 8, "auto-reset should produce multiple finished episodes");
+        assert!(
+            finished >= 8,
+            "auto-reset should produce multiple finished episodes"
+        );
+    }
+
+    #[test]
+    fn asi_disabled_masks_all_asi_actions_and_buildings() {
+        let cfg = EnvConfig {
+            radius: 12,
+            asi_enabled: false,
+            asi_crisis: false,
+            ..EnvConfig::default()
+        };
+        let env = SingleEnv::new(cfg, 42).expect("env");
+        let h = env.coords().len();
+        let g = grid_size(12);
+        let a = action_space_size(12);
+        let mut map = vec![0.0f32; MAP_CHANNELS * g * g];
+        let mut scalar = vec![0.0f32; SCALAR_DIM];
+        let mut mask = vec![false; a];
+        env.write_obs_and_mask(&mut map, &mut scalar, &mut mask);
+
+        // ComputeCore (ch 12) & PointDefense (ch 13) must be masked when ASI is disabled.
+        for ch in [12, 13] {
+            for hex in 0..h {
+                assert!(!mask[ch * h + hex], "ASI building ch {ch} should be masked");
+            }
+        }
+        let spatial_total = crate::actions::NUM_SPATIAL_CHANNELS * h;
+        for g_off in [4usize, 7, 8, 9] {
+            assert!(
+                !mask[spatial_total + g_off],
+                "ASI global {g_off} should be masked"
+            );
+        }
+    }
+
+    #[test]
+    fn asi_crisis_expert_actions_are_legal_and_zero_rejections() {
+        let cfg = EnvConfig {
+            radius: 16,
+            max_turns: 45,
+            asi_enabled: true,
+            asi_crisis: true,
+            ..EnvConfig::default()
+        };
+        let mut env = SingleEnv::new(cfg, 42).expect("asi env");
+        let (a, g) = (action_space_size(16), grid_size(16));
+        let mut map = vec![0.0f32; MAP_CHANNELS * g * g];
+        let mut scalar = vec![0.0f32; SCALAR_DIM];
+        let mut mask = vec![false; a];
+        while !env.is_done() {
+            env.write_obs_and_mask(&mut map, &mut scalar, &mut mask);
+            let act = env.expert_action();
+            assert!(mask[act], "expert action {act} must be legal in AsiCrisis");
+            env.step(act);
+        }
+        assert_eq!(env.stats().validation_rejections, 0);
+        assert!(env.stats().asi_discovered);
     }
 }

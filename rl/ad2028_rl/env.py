@@ -32,6 +32,10 @@ class EnvSpec:
     seed_range_len: int = 10000
     # Scripted AI used as the behaviour-cloning demonstrator (`expert_actions`).
     expert_difficulty: str = "hard"
+    # Enable opt-in ASI discovery & uprising (always on when `asi_crisis=True`).
+    asi_enabled: bool = False
+    # Standalone AsiCrisis scenario instead of Phase1Only.
+    asi_crisis: bool = False
 
 
 class Ad2028VecEnv:
@@ -58,6 +62,8 @@ class Ad2028VecEnv:
             seed_start=spec.seed_start,
             seed_range_len=spec.seed_range_len,
             expert_difficulty=spec.expert_difficulty,
+            asi_enabled=spec.asi_enabled,
+            asi_crisis=spec.asi_crisis,
         )
         self.num_envs: int = self._env.num_envs
         self.radius: int = self._env.radius

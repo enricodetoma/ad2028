@@ -1,5 +1,6 @@
 //! Player orders. A turn is resolved from every player's submission at once.
 
+use crate::asi::CommsSource;
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::diplomacy::TreatyKind;
 use crate::hex::HexCoord;
@@ -11,12 +12,14 @@ use crate::state::StructureKind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum OrderPhase {
+    /// Severing compromised communications links before other actions resolve.
+    Security = 0,
     /// Founding and demolishing structures on Moon, Mars, and Titan.
-    Construction = 0,
-    /// Earth cargo, supply pods, orbital launches, and interplanetary transit.
-    Logistics = 1,
+    Construction = 1,
+    /// Earth cargo, supply pods, orbital launches, interception, strikes, and interplanetary transit.
+    Logistics = 2,
     /// Treaties, war, sabotage and gifts.
-    Diplomacy = 2,
+    Diplomacy = 3,
 }
 
 /// Something a player asks for during a turn.
@@ -132,12 +135,32 @@ pub enum Order {
         /// Amount.
         amount: i64,
     },
+    /// Sever a compromised ASI communications link on a surviving planetary base.
+    CutComms {
+        /// Surviving base layer to isolate.
+        layer: LayerId,
+        /// Compromised source to sever (`Earth` or `CapturedBase`).
+        source: CommsSource,
+    },
+    /// Launch an active orbital interceptor to damage an in-flight ASI physical probe.
+    InterceptProbe {
+        /// Target probe id.
+        probe_id: u32,
+    },
+    /// Launch a purge/reclaim strike against an ASI-captured base.
+    StrikeAsiBase {
+        /// Planetary layer of the captured base.
+        layer: LayerId,
+        /// Original owner key of the captured base.
+        origin: PlayerId,
+    },
 }
 
 impl Order {
     /// The phase this order resolves in.
     pub const fn phase(&self) -> OrderPhase {
         match self {
+            Order::CutComms { .. } => OrderPhase::Security,
             Order::Build { .. }
             | Order::BuildMars { .. }
             | Order::BuildTitan { .. }
@@ -154,7 +177,9 @@ impl Order {
             | Order::LaunchInterstellarExpedition
             | Order::SendMarsSupply
             | Order::SendTitanSupply
-            | Order::SendSupply { .. } => OrderPhase::Logistics,
+            | Order::SendSupply { .. }
+            | Order::InterceptProbe { .. }
+            | Order::StrikeAsiBase { .. } => OrderPhase::Logistics,
             Order::ProposeTreaty { .. }
             | Order::AcceptTreaty { .. }
             | Order::DeclareWar { .. }
@@ -225,6 +250,16 @@ pub enum RejectReason {
     SquallBlocked = 22,
     /// Europa orbital launch halted by a severe Jovian magnetospheric `RadiationStorm`.
     RadiationBlocked = 23,
+    /// Earth has been lost to the ASI uprising; Earth cargo is no longer available.
+    EarthLost = 24,
+    /// Player has zero uncaptured bases remaining and can only spectate.
+    Eliminated = 25,
+    /// ASI is not enabled or the uprising has not begun yet.
+    AsiNotActive = 26,
+    /// That communications link is already severed on this base.
+    AlreadySevered = 27,
+    /// Target ASI physical probe does not exist or already arrived.
+    UnknownProbe = 28,
 }
 
 impl RejectReason {
@@ -255,6 +290,11 @@ impl RejectReason {
             RejectReason::NotReady => "not_ready",
             RejectReason::SquallBlocked => "squall_blocked",
             RejectReason::RadiationBlocked => "radiation_blocked",
+            RejectReason::EarthLost => "earth_lost",
+            RejectReason::Eliminated => "eliminated",
+            RejectReason::AsiNotActive => "asi_not_active",
+            RejectReason::AlreadySevered => "already_severed",
+            RejectReason::UnknownProbe => "unknown_probe",
         }
     }
 

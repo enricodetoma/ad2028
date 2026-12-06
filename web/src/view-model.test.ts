@@ -338,4 +338,48 @@ describe('view model', () => {
     expect(projectedEuropaNet(v, rules).credits).toBe(0);
     expect(layerAlerts(v, []).europa).toEqual([]);
   });
+
+  it('exposes ASI crisis view, valid sites for ASI buildings, and ASI order costs', async () => {
+    const s = await LocalSession.create(loopbackTransport(wasm), {
+      seed: '2028',
+      radius: 24,
+      players: 3,
+      seats: ['human', 'normal', 'normal'],
+      victory_mode: 'asi_crisis',
+      kit: 'asi_crisis',
+      asi_enabled: true,
+    });
+    const [v, rules] = [await s.view(), await s.rules()];
+    expect(v.asi).toBeDefined();
+    expect(v.asi?.enabled).toBe(true);
+    expect(v.own.asi).toBeDefined();
+    const coreSites = await s.validSites('compute_core');
+    const pdSites = await s.validSites('point_defense');
+    expect(coreSites.length).toBeGreaterThan(0);
+    expect(pdSites.length).toBeGreaterThan(0);
+    expect(
+      orderCost(v, rules, { type: 'cut_comms', layer: 'moon', source: { kind: 'earth' } }),
+    ).toEqual(zeroStock());
+    expect(orderCost(v, rules, { type: 'intercept_probe', probe_id: 1 })).toEqual(
+      rules.asi_intercept_cost,
+    );
+    const localView = {
+      ...v,
+      own: {
+        ...v.own,
+        asi: v.own.asi ? { ...v.own.asi, base_integrity: { moon: 100 } } : undefined,
+      },
+    };
+    expect(
+      orderCost(localView, rules, { type: 'strike_asi_base', layer: 'moon', origin: 1 }),
+    ).toEqual(rules.asi_strike_cost);
+    expect(
+      orderCost(localView, rules, { type: 'strike_asi_base', layer: 'mars', origin: 1 }),
+    ).toEqual({
+      ...zeroStock(),
+      credits: 150,
+      minerals: 120,
+      propellant: 75,
+    });
+  });
 });

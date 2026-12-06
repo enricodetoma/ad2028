@@ -40,12 +40,12 @@ class HexConv2d(nn.Module):
 
 
 class SpatialActorCritic(nn.Module):
-    """Radius-agnostic spatial conv + scalar MLP Actor-Critic (~250k parameters).
+    """Radius-agnostic spatial conv + scalar MLP Actor-Critic.
 
     Outputs:
-    - 13 spatial logits per valid disc hex (12 Build kinds + 1 Demolish), gathered
-      in row-major disc order `(B, 13 * H)`.
-    - 6 global logits (4 Phase 1 launches + RequestCargo + EndTurn) `(B, 6)`.
+    - spatial logits per valid disc hex (NUM_BUILD_KINDS Build kinds + 1 Demolish), gathered
+      in row-major disc order `(B, NUM_SPATIAL_CHANNELS * H)`.
+    - global logits (Phase 1/ASI launches + RequestCargo + EndTurn + contextual ASI actions) `(B, NUM_GLOBAL_ACTIONS)`.
     - Scalar value estimate `(B,)`.
     """
 

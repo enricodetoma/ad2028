@@ -112,7 +112,8 @@ pub(crate) fn run(
             .saturating_mul(tables::CERES_SCIENCE_PER_BRINE)
             .saturating_add(clay.saturating_mul(tables::CERES_SCIENCE_PER_CLAY))
             .saturating_add(dawns.saturating_mul(tables::CERES_SCIENCE_PER_DAWN));
-        let gain = raw.saturating_mul(sci_pm) / 1000;
+        let asi_pm = crate::asi::science_permille(state, id, Some(LayerId::Ceres));
+        let gain = raw.saturating_mul(sci_pm) / 1000 * asi_pm / 1000;
         if gain > 0 {
             if let Some(p) = state.players.get_mut(pi) {
                 if let Some(slot) = p

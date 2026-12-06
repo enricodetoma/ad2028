@@ -10,6 +10,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::asi::{
+    open_compromised_sources, player_base_layers, rebellion_chance_permille, AsiBaseState,
+    AsiPhase, AsiProbe, AsiStrike, CommsSource,
+};
 use crate::astrobiology::{AstrobiologyPillar, AstrobiologyProgress};
 use crate::ceres_climate::CeresHazard;
 use crate::climate::{quota, shadow_share_permille};
@@ -119,6 +123,52 @@ pub struct OwnView {
     pub enceladus_has_depot: bool,
     /// Whether an interstellar launch meets its current rules prerequisites.
     pub interstellar_ready: bool,
+    /// Private ASI discovery, quarantine, and base-integrity summary.
+    pub asi: OwnAsiView,
+}
+
+/// Private per-player summary of ASI research, open compromised links, and base integrity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OwnAsiView {
+    /// Accumulated research progress toward ASI discovery.
+    pub research: i64,
+    /// Turn this seat discovered ASI (`None` if not yet discovered).
+    pub discovered_turn: Option<u32>,
+    /// True once another superpower discovered ASI and knowledge proliferation is imminent.
+    pub spillover_imminent: bool,
+    /// True once this seat lost all uncaptured bases.
+    pub eliminated: bool,
+    /// Open compromised comms links per surviving planetary layer.
+    pub open_compromised: BTreeMap<LayerId, Vec<CommsSource>>,
+    /// Digital intrusion meter (`0..=100`) per surviving planetary layer.
+    pub intrusion: BTreeMap<LayerId, u16>,
+    /// Remaining base integrity (`0..=100`) per surviving planetary layer.
+    pub base_integrity: BTreeMap<LayerId, u16>,
+    /// Surviving layers currently fully air-gapped from compromised comms.
+    pub airgapped_layers: Vec<LayerId>,
+}
+
+/// Public crisis status visible to all seats.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AsiView {
+    /// Whether ASI discovery & uprising are enabled for this match.
+    pub enabled: bool,
+    /// Current global ASI lifecycle phase.
+    pub phase: AsiPhase,
+    /// Turn the first superpower discovered ASI.
+    pub first_discovered_turn: Option<u32>,
+    /// Turn the ASI uprising triggered.
+    pub uprising_turn: Option<u32>,
+    /// Whether Earth has been lost to ASI.
+    pub earth_lost: bool,
+    /// Current per-turn uprising probability in permille (`0` when not in `Discovered` past grace).
+    pub rebellion_chance_permille: i32,
+    /// Bases currently held by ASI.
+    pub captured_bases: Vec<AsiBaseState>,
+    /// Physical ASI probes currently in flight.
+    pub probes: Vec<AsiProbe>,
+    /// Player counter-strikes currently in flight against ASI bases.
+    pub strikes: Vec<AsiStrike>,
 }
 
 /// Private per-player summary for a unified outer-system surface.
@@ -177,6 +227,10 @@ pub struct RivalView {
     pub astrobiology_pillars_done: [Option<u32>; AstrobiologyPillar::COUNT],
     /// Public goal completion turns per unified outer surface (`Ceres`, `Europa`, `Pluto`).
     pub outer_goals_done: BTreeMap<LayerId, [Option<u32>; 3]>,
+    /// Whether this rival has discovered ASI.
+    pub asi_discovered: bool,
+    /// Whether this rival has been eliminated (zero uncaptured bases remaining).
+    pub eliminated: bool,
 }
 
 /// A relation between two different teams (public information).
@@ -403,6 +457,10 @@ pub struct PlayerView {
     pub outer_surfaces: BTreeMap<LayerId, OuterSurfaceView>,
     /// Winning team players per outer-system layer.
     pub outer_winners: BTreeMap<LayerId, Vec<PlayerId>>,
+    /// Global ASI discovery and uprising crisis view.
+    pub asi: AsiView,
+    /// Winning team players in `VictoryMode::AsiCrisis`.
+    pub asi_winners: Vec<PlayerId>,
 }
 
 fn index_in_disc(radius: u32, row_starts: &[u32], c: HexCoord) -> Option<usize> {
@@ -834,6 +892,31 @@ impl PlayerView {
                 pluto_transit_turns: crate::turn::effective_pluto_transit_turns(state, viewer),
                 enceladus_has_depot: crate::odyssey::has_depot(state, viewer),
                 interstellar_ready: crate::odyssey::interstellar_ready(state, viewer),
+                asi: {
+                    let base_layers = player_base_layers(state, viewer);
+                    let mut open_compromised = BTreeMap::new();
+                    let mut airgapped_layers = Vec::new();
+                    for &l in &base_layers {
+                        let open = open_compromised_sources(state, viewer, l);
+                        if state.asi.earth_lost && open.is_empty() {
+                            airgapped_layers.push(l);
+                        }
+                        if !open.is_empty() {
+                            open_compromised.insert(l, open);
+                        }
+                    }
+                    OwnAsiView {
+                        research: me.asi.research,
+                        discovered_turn: me.asi.discovered_turn,
+                        spillover_imminent: me.asi.spillover_due.is_some()
+                            && me.asi.discovered_turn.is_none(),
+                        eliminated: me.asi.eliminated,
+                        open_compromised,
+                        intrusion: me.asi.intrusion.clone(),
+                        base_integrity: me.asi.base_integrity.clone(),
+                        airgapped_layers,
+                    }
+                },
             },
             structures,
             satellites: state.satellites.iter().map(|(i, s)| (*i, *s)).collect(),
@@ -855,6 +938,8 @@ impl PlayerView {
                         .iter()
                         .map(|(l, ps)| (*l, ps.goal_done))
                         .collect(),
+                    asi_discovered: p.asi.discovered_turn.is_some(),
+                    eliminated: p.asi.eliminated,
                 })
                 .collect(),
             anomaly: state.anomaly,
@@ -883,6 +968,23 @@ impl PlayerView {
             titan,
             outer_surfaces,
             outer_winners: state.outer_winners.clone(),
+            asi: AsiView {
+                enabled: state.asi.enabled,
+                phase: state.asi.phase,
+                first_discovered_turn: state.asi.first_discovered_turn,
+                uprising_turn: state.asi.uprising_turn,
+                earth_lost: state.asi.earth_lost,
+                rebellion_chance_permille: rebellion_chance_permille(state),
+                captured_bases: state
+                    .asi
+                    .faction
+                    .as_ref()
+                    .map(|f| f.captured_bases.values().copied().collect())
+                    .unwrap_or_default(),
+                probes: state.asi.probes.values().copied().collect(),
+                strikes: state.asi.strikes.values().copied().collect(),
+            },
+            asi_winners: state.asi_winners.clone(),
         })
     }
 
@@ -963,7 +1065,9 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::SurfaceLifeSupportShortage { player, .. }
             | Event::SurfaceSupplyRequested { player, .. }
             | Event::SurfaceSupplyDelivered { player, .. }
-            | Event::ReactorHe3Starved { player, .. } => *player == viewer,
+            | Event::ReactorHe3Starved { player, .. }
+            | Event::CommsCut { player, .. }
+            | Event::AsiSignalIntrusion { player, .. } => *player == viewer,
             Event::HexContested { contenders, .. }
             | Event::MarsHexContested { contenders, .. }
             | Event::TitanHexContested { contenders, .. }
@@ -1063,6 +1167,18 @@ pub fn visible_events(state: &GameState, viewer: PlayerId, events: &[Event]) -> 
             | Event::OuterTransitStarted { .. }
             | Event::OuterCampaignWon { .. }
             | Event::InterstellarLaunchWon { .. }
+            | Event::AsiDiscovered { .. }
+            | Event::AsiUprising { .. }
+            | Event::BaseCapturedByAsi { .. }
+            | Event::PlayerEliminated { .. }
+            | Event::AsiProbeLaunched { .. }
+            | Event::AsiProbeIntercepted { .. }
+            | Event::AsiProbeImpact { .. }
+            | Event::AsiStrikeLaunched { .. }
+            | Event::AsiStrikeImpact { .. }
+            | Event::AsiBasePurged { .. }
+            | Event::AsiTotalVictory
+            | Event::AsiCrisisWon { .. }
             | Event::TurnAdvanced { .. } => true,
         })
         .cloned()

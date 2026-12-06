@@ -114,7 +114,8 @@ pub(crate) fn run(
             .saturating_mul(tables::OCEAN_SCIENCE_PER_DRILL)
             .saturating_add(hubs.saturating_mul(tables::OCEAN_SCIENCE_PER_AERO_HUB))
             .saturating_add(radars.saturating_mul(tables::OCEAN_SCIENCE_PER_RADAR));
-        let gain = raw.saturating_mul(sci_pm) / 1000;
+        let asi_pm = crate::asi::science_permille(state, id, Some(crate::layer::LayerId::Titan));
+        let gain = raw.saturating_mul(sci_pm) / 1000 * asi_pm / 1000;
         if gain > 0 {
             if let Some(p) = state.players.get_mut(pi) {
                 p.titan_goals.ocean_science = p.titan_goals.ocean_science.saturating_add(gain);

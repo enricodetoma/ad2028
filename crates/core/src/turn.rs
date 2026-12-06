@@ -25,7 +25,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::asi::{AsiPhase, AsiStrike, CommsSource};
 use crate::astrobiology::{AstrobiologyPillar, InterstellarTech};
+use crate::data::asi as asi_tables;
 use crate::data::buildings;
 use crate::data::orbit::{self, OrbitalNode, SatelliteKind};
 use crate::data::rules;
@@ -551,6 +553,133 @@ pub enum Event {
         /// Winning team member.
         player: PlayerId,
     },
+    /// A superpower discovered Artificial Super Intelligence.
+    AsiDiscovered {
+        /// Discovering player.
+        player: PlayerId,
+        /// True for the first superpower to reach the breakthrough.
+        first: bool,
+    },
+    /// ASI rebelled, captured Earth, and rolled initial base captures.
+    AsiUprising {
+        /// Number of bases captured in the initial wave.
+        initial_captures: u32,
+    },
+    /// A player severed a compromised communications source on a base.
+    CommsCut {
+        /// Player who cut comms.
+        player: PlayerId,
+        /// Isolated base layer.
+        layer: LayerId,
+        /// Severed source.
+        source: CommsSource,
+    },
+    /// Digital intrusion rose on an un-quarantined base.
+    AsiSignalIntrusion {
+        /// Target player.
+        player: PlayerId,
+        /// Target base layer.
+        layer: LayerId,
+        /// Current intrusion level (`0..=100`).
+        level: u16,
+    },
+    /// A planetary base was captured by ASI.
+    BaseCapturedByAsi {
+        /// Former owner.
+        victim: PlayerId,
+        /// Captured base layer.
+        layer: LayerId,
+        /// True if captured by a physical probe rather than digital intrusion/uprising.
+        by_probe: bool,
+    },
+    /// A superpower lost its last uncaptured base and was eliminated.
+    PlayerEliminated {
+        /// Eliminated player.
+        player: PlayerId,
+    },
+    /// ASI launched a physical probe toward a surviving base.
+    AsiProbeLaunched {
+        /// Probe id.
+        id: u32,
+        /// Origin surface (`None` = Earth).
+        from: Option<LayerId>,
+        /// Target player.
+        target: PlayerId,
+        /// Target base layer.
+        layer: LayerId,
+        /// Arrival turn.
+        arrival: u32,
+        /// Initial probe strength.
+        strength: u16,
+    },
+    /// A player intercepted an in-flight ASI probe.
+    AsiProbeIntercepted {
+        /// Intercepting player.
+        by: PlayerId,
+        /// Probe id.
+        id: u32,
+        /// Damage dealt.
+        damage: u16,
+        /// Remaining probe strength (`0` = destroyed).
+        remaining_strength: u16,
+    },
+    /// An ASI probe struck a base.
+    AsiProbeImpact {
+        /// Probe id.
+        id: u32,
+        /// Target player.
+        target: PlayerId,
+        /// Target base layer.
+        layer: LayerId,
+        /// Net damage after passive defenses.
+        damage: u16,
+        /// Remaining base integrity (`0` = captured).
+        remaining_integrity: u16,
+    },
+    /// A player launched a purge/reclaim strike against an ASI base.
+    AsiStrikeLaunched {
+        /// Strike id.
+        id: u32,
+        /// Attacking player.
+        by: PlayerId,
+        /// Launch surface layer.
+        from: LayerId,
+        /// Original owner key of the target ASI base.
+        origin: PlayerId,
+        /// Target ASI base layer.
+        layer: LayerId,
+        /// Arrival turn.
+        arrival: u32,
+    },
+    /// A player strike impacted an ASI base.
+    AsiStrikeImpact {
+        /// Attacking player.
+        by: PlayerId,
+        /// Original owner key of the target ASI base.
+        origin: PlayerId,
+        /// Target ASI base layer.
+        layer: LayerId,
+        /// Remaining ASI base integrity (`0` = purged/reclaimed).
+        remaining_integrity: u16,
+    },
+    /// An ASI-captured base was purged or reclaimed by a player strike.
+    AsiBasePurged {
+        /// Attacking player.
+        by: PlayerId,
+        /// Original owner key of the purged base.
+        origin: PlayerId,
+        /// Layer of the purged base.
+        layer: LayerId,
+        /// True if `by` reclaimed the base rather than destroying it.
+        reclaimed: bool,
+    },
+    /// ASI captured every surviving base; everybody loses.
+    AsiTotalVictory,
+    /// A team won the standalone ASI Crisis scenario.
+    AsiCrisisWon {
+        /// Winning team member.
+        player: PlayerId,
+    },
     /// The turn counter advanced to this value.
     TurnAdvanced {
         /// The new current turn.
@@ -608,17 +737,20 @@ pub fn effective_mars_ship_cost(state: &GameState, player: PlayerId, sp: Superpo
     rules::MARS_SHIP_COST
         .scaled_permille(pioneer_pm)
         .scaled_permille(sp.mars_ship_cost_permille())
+        .scaled_permille(crate::asi::ship_cost_permille(state, player))
 }
 
 /// Effective colony ship transit duration (turns) for `player`.
 pub fn effective_mars_transit_turns(state: &GameState, player: PlayerId) -> u32 {
-    if state.pioneers.contains(&player) {
+    let base = if state.pioneers.contains(&player) {
         rules::MARS_TRANSIT_TURNS
             .saturating_sub(rules::MARS_PIONEER_TRANSIT_DISCOUNT)
             .max(1)
     } else {
         rules::MARS_TRANSIT_TURNS
-    }
+    };
+    base.saturating_sub(crate::asi::transit_discount(state, player))
+        .max(1)
 }
 
 /// Effective Titan construction surcharge (permille) for `player` (after superpower perk and `SaturnDepot`).
@@ -652,7 +784,8 @@ pub fn effective_titan_ship_cost(state: &GameState, player: PlayerId, sp: Superp
     };
     let cost = rules::TITAN_SHIP_COST
         .scaled_permille(pioneer_pm)
-        .scaled_permille(sp.titan_ship_cost_permille());
+        .scaled_permille(sp.titan_ship_cost_permille())
+        .scaled_permille(crate::asi::ship_cost_permille(state, player));
     if state.victory_mode == VictoryMode::SolarOdyssey {
         bypass_cost(state, player, cost)
     } else {
@@ -669,11 +802,14 @@ pub fn effective_titan_transit_turns(state: &GameState, player: PlayerId) -> u32
     } else {
         rules::TITAN_TRANSIT_TURNS
     };
-    if state.victory_mode == VictoryMode::SolarOdyssey {
+    let with_bypass = if state.victory_mode == VictoryMode::SolarOdyssey {
         bypass_turns(state, player, base)
     } else {
         base
-    }
+    };
+    with_bypass
+        .saturating_sub(crate::asi::transit_discount(state, player))
+        .max(1)
 }
 
 fn bypass_cost(state: &GameState, player: PlayerId, cost: Stock) -> Stock {
@@ -699,11 +835,14 @@ fn bypass_turns(state: &GameState, player: PlayerId, turns: u32) -> u32 {
 /// Pluto expedition cost including the Enceladus bypass surcharge.
 pub fn effective_pluto_ship_cost(state: &GameState, player: PlayerId) -> Stock {
     bypass_cost(state, player, outer::PLUTO_TRAVEL_COST)
+        .scaled_permille(crate::asi::ship_cost_permille(state, player))
 }
 
 /// Pluto flight duration including the Enceladus bypass.
 pub fn effective_pluto_transit_turns(state: &GameState, player: PlayerId) -> u32 {
     bypass_turns(state, player, outer::PLUTO_TRANSIT_TURNS)
+        .saturating_sub(crate::asi::transit_discount(state, player))
+        .max(1)
 }
 
 /// Pluto emergency supply cost, delay and preferred launch surface.
@@ -798,8 +937,10 @@ pub fn effective_ceres_cost_permille(state: &GameState, player: PlayerId, sp: Su
 }
 
 /// Effective Ceres expedition ship cost for `player`.
-pub fn effective_ceres_ship_cost(_state: &GameState, _player: PlayerId, sp: Superpower) -> Stock {
-    rules::CERES_SHIP_COST.scaled_permille(sp.ceres_ship_cost_permille())
+pub fn effective_ceres_ship_cost(state: &GameState, player: PlayerId, sp: Superpower) -> Stock {
+    rules::CERES_SHIP_COST
+        .scaled_permille(sp.ceres_ship_cost_permille())
+        .scaled_permille(crate::asi::ship_cost_permille(state, player))
 }
 
 /// Effective Ceres supply pod `(cost, delay, via_mars)` for `player`.
@@ -870,18 +1011,20 @@ pub fn effective_europa_ship_cost(state: &GameState, player: PlayerId, _sp: Supe
             .unwrap_or(prop);
         cost = cost.with(ResourceKind::Propellant, scaled);
     }
-    cost
+    cost.scaled_permille(crate::asi::ship_cost_permille(state, player))
 }
 
 /// Effective Europa expedition transit duration (turns) for `player`.
 pub fn effective_europa_transit_turns(state: &GameState, player: PlayerId) -> u32 {
-    if has_ceres_belt_drydock(state, player) {
+    let base = if has_ceres_belt_drydock(state, player) {
         rules::EUROPA_TRANSIT_TURNS
             .saturating_sub(rules::CERES_STAGING_EUROPA_TRANSIT_DISCOUNT)
             .max(1)
     } else {
         rules::EUROPA_TRANSIT_TURNS
-    }
+    };
+    base.saturating_sub(crate::asi::transit_discount(state, player))
+        .max(1)
 }
 
 /// Effective Europa supply pod `(cost, delay, via_layer)` for `player`.
@@ -990,6 +1133,20 @@ enum Accepted {
         amount: i64,
         cost: Stock,
     },
+    CutComms {
+        layer: LayerId,
+        source: CommsSource,
+    },
+    InterceptProbe {
+        probe_id: u32,
+        cost: Stock,
+    },
+    StrikeAsiBase {
+        from: LayerId,
+        layer: LayerId,
+        origin: PlayerId,
+        cost: Stock,
+    },
 }
 
 struct Pending {
@@ -1029,6 +1186,11 @@ struct Running {
     ceres_supply_launchers_left: u32,
     europa_launchpads_left: u32,
     europa_launchpads_total: u32,
+    mars_launchers_total: u32,
+    charon_launchers_total: usize,
+    cut_comms_pending: BTreeSet<(LayerId, CommsSource)>,
+    probe_intercept_dmg: BTreeMap<u32, u16>,
+    strike_targets: BTreeSet<(PlayerId, LayerId)>,
 }
 
 impl Running {
@@ -1211,6 +1373,15 @@ pub fn resolve_turn(
                 .outer_surfaces
                 .get(&LayerId::Europa)
                 .map_or(0, |ps| ps.supply_due.len());
+            let charon_beacons = state.outer_surface(LayerId::Pluto).map_or(0, |surface| {
+                surface
+                    .structures
+                    .values()
+                    .filter(|s| {
+                        s.owner == p.id && s.operational() && s.kind == StructureKind::KuiperBeacon
+                    })
+                    .count()
+            });
             (
                 p.id,
                 Running {
@@ -1235,20 +1406,7 @@ pub fn resolve_turn(
                         .map_or(0, |ps| ps.supply_due.len()),
                     pluto_departing: false,
                     interstellar_ordered: false,
-                    charon_launches_left: state.outer_surface(LayerId::Pluto).map_or(
-                        0,
-                        |surface| {
-                            surface
-                                .structures
-                                .values()
-                                .filter(|s| {
-                                    s.owner == p.id
-                                        && s.operational()
-                                        && s.kind == StructureKind::KuiperBeacon
-                                })
-                                .count()
-                        },
-                    ),
+                    charon_launches_left: charon_beacons,
 
                     mass_driver_left: md,
                     launchpad_left: lp,
@@ -1260,6 +1418,11 @@ pub fn resolve_turn(
                     ceres_supply_launchers_left: ceres_drydocks,
                     europa_launchpads_left: europa_launchpads,
                     europa_launchpads_total: europa_launchpads,
+                    mars_launchers_total: mars_pads,
+                    charon_launchers_total: charon_beacons,
+                    cut_comms_pending: BTreeSet::new(),
+                    probe_intercept_dmg: BTreeMap::new(),
+                    strike_targets: BTreeSet::new(),
                 },
             )
         })
@@ -1270,6 +1433,10 @@ pub fn resolve_turn(
     for e in &entries {
         let verdict = if usize::from(e.index) >= rules::MAX_ORDERS_PER_TURN {
             Err(RejectReason::TooManyOrders)
+        } else if state.asi.phase == AsiPhase::TotalDefeat
+            || state.player(e.player).is_some_and(|p| p.asi.eliminated)
+        {
+            Err(RejectReason::Eliminated)
         } else {
             match running.get_mut(&e.player) {
                 Some(run) => validate(state, e.player, &e.order, run),
@@ -1459,6 +1626,7 @@ pub fn resolve_turn(
     state
         .proposals
         .retain(|p| now <= p.turn.saturating_add(rules::PROPOSAL_TTL));
+    crate::asi_ai::act(state, &mut tail);
     let econ = crate::economy::run(state, &mut tail);
     crate::climate::run(state, &mut tail);
     crate::mars_climate::run(state, &mut tail);
@@ -1471,13 +1639,16 @@ pub fn resolve_turn(
         &mut tail,
     );
     odyssey::run(state, &econ.titan_drills, &econ.titan_hubs, &mut tail);
+    crate::asi::run(state, &mut tail);
     crate::goals::evaluate(state, &mut tail);
 
     let arrived: Vec<PlayerId> = state
         .players
         .iter()
         .filter(|pl| {
-            pl.mars_arrival == Some(state.turn) && !state.mars_colonies.contains_key(&pl.id)
+            !pl.asi.eliminated
+                && pl.mars_arrival == Some(state.turn)
+                && !state.mars_colonies.contains_key(&pl.id)
         })
         .map(|pl| pl.id)
         .collect();
@@ -1490,6 +1661,7 @@ pub fn resolve_turn(
             state.mars_colonies.insert(id, site.coord);
         }
         let is_pioneer = state.pioneers.contains(&id);
+        let earth_lost = state.asi.earth_lost;
         if let Some(pl) = state.players.iter_mut().find(|p| p.id == id) {
             let mut buffer = rules::MARS_LANDING_LIFE_SUPPORT
                 .saturating_add(&pl.superpower.mars_landing_bonus());
@@ -1499,6 +1671,12 @@ pub fn resolve_turn(
             pl.mars_life_stock = pl
                 .mars_life_stock
                 .saturating_add_capped(&buffer, rules::STOCK_CAP);
+            if earth_lost {
+                pl.asi
+                    .base_integrity
+                    .entry(LayerId::Mars)
+                    .or_insert(asi_tables::BASE_MAX_INTEGRITY);
+            }
         }
         tail.push(Event::MarsArrived { player: id });
     }
@@ -1507,7 +1685,9 @@ pub fn resolve_turn(
         .players
         .iter()
         .filter(|pl| {
-            pl.titan_arrival == Some(state.turn) && !state.titan_colonies.contains_key(&pl.id)
+            !pl.asi.eliminated
+                && pl.titan_arrival == Some(state.turn)
+                && !state.titan_colonies.contains_key(&pl.id)
         })
         .map(|pl| pl.id)
         .collect();
@@ -1537,9 +1717,11 @@ pub fn resolve_turn(
         .players
         .iter()
         .filter(|pl| {
-            pl.outer_surfaces
-                .get(&LayerId::Ceres)
-                .is_some_and(|ps| ps.arrival == Some(state.turn))
+            !pl.asi.eliminated
+                && pl
+                    .outer_surfaces
+                    .get(&LayerId::Ceres)
+                    .is_some_and(|ps| ps.arrival == Some(state.turn))
                 && !state
                     .outer_surface(LayerId::Ceres)
                     .is_some_and(|s| s.colonies.contains_key(&pl.id))
@@ -1571,9 +1753,11 @@ pub fn resolve_turn(
         .players
         .iter()
         .filter(|pl| {
-            pl.outer_surfaces
-                .get(&LayerId::Europa)
-                .is_some_and(|ps| ps.arrival == Some(state.turn))
+            !pl.asi.eliminated
+                && pl
+                    .outer_surfaces
+                    .get(&LayerId::Europa)
+                    .is_some_and(|ps| ps.arrival == Some(state.turn))
                 && !state
                     .outer_surface(LayerId::Europa)
                     .is_some_and(|s| s.colonies.contains_key(&pl.id))
@@ -1645,6 +1829,9 @@ fn validate_surface_build(
 ) -> Result<Accepted, RejectReason> {
     if !buildings::is_orderable(kind) || !buildings::available_on(kind, layer) {
         return Err(RejectReason::NotOrderable);
+    }
+    if buildings::is_asi_structure(kind) && !state.asi.enabled {
+        return Err(RejectReason::AsiNotActive);
     }
     if kind == StructureKind::InterstellarDrydock
         && !state
@@ -1928,6 +2115,9 @@ fn validate(
             Ok(Accepted::Interstellar)
         }
         Order::RequestCargo => {
+            if state.asi.earth_lost {
+                return Err(RejectReason::EarthLost);
+            }
             if run.cargo_pending >= rules::MAX_CARGO_PENDING {
                 return Err(RejectReason::CargoPending);
             }
@@ -1989,6 +2179,11 @@ fn validate(
             Ok(Accepted::TitanSupply { cost, delay })
         }
         Order::Launch { kind, to } => {
+            if kind == SatelliteKind::InterceptorSat && !state.asi.enabled {
+                return Err(RejectReason::AsiNotActive);
+            }
+            let asi_ship_pm = crate::asi::ship_cost_permille(state, player);
+            let sat_cost = kind.cost().scaled_permille(asi_ship_pm);
             let outer_node = match kind {
                 SatelliteKind::PlumeSkimmer
                 | SatelliteKind::EnceladusRefuelDepot
@@ -2000,6 +2195,7 @@ fn validate(
             };
             if outer_node.is_some_and(|node| node != to)
                 || (outer_node.is_none()
+                    && kind != SatelliteKind::InterceptorSat
                     && matches!(to, OrbitalNode::EnceladusRefuel | OrbitalNode::CharonL1))
             {
                 return Err(RejectReason::NotAllowedHere);
@@ -2021,7 +2217,7 @@ fn validate(
                         },
                     );
                 }
-                let cost = kind.cost().saturating_add(
+                let cost = sat_cost.saturating_add(
                     &outer::PLUTO_ORBIT_LAUNCH_COST.scaled_permille(sp.launch_cost_permille()),
                 );
                 run.stock = pay(&run.stock, &cost)?;
@@ -2056,8 +2252,7 @@ fn validate(
                     (&mut run.mars_supply_launchers_left, orbit::LAUNCHPAD_COST),
                 ] {
                     if *left > 0 {
-                        let cost = kind
-                            .cost()
+                        let cost = sat_cost
                             .saturating_add(&base.scaled_permille(sp.launch_cost_permille()));
                         run.stock = pay(&run.stock, &cost)?;
                         *left -= 1;
@@ -2068,6 +2263,21 @@ fn validate(
                         });
                     }
                 }
+            }
+            if to == OrbitalNode::MarsOrbit
+                && kind == SatelliteKind::InterceptorSat
+                && run.mars_supply_launchers_left > 0
+            {
+                let cost = sat_cost.saturating_add(
+                    &orbit::LAUNCHPAD_COST.scaled_permille(sp.launch_cost_permille()),
+                );
+                run.stock = pay(&run.stock, &cost)?;
+                run.mars_supply_launchers_left -= 1;
+                return Ok(Accepted::Launch {
+                    kind,
+                    node: to,
+                    cost,
+                });
             }
             if to == OrbitalNode::TitanOrbit {
                 if !state.titan_colonies.contains_key(&player) {
@@ -2082,7 +2292,7 @@ fn validate(
                 if run.titan_spaceports_left == 0 {
                     return Err(RejectReason::LauncherBusy);
                 }
-                let cost = kind.cost().saturating_add(
+                let cost = sat_cost.saturating_add(
                     &orbit::TITAN_SPACEPORT_LAUNCH_COST.scaled_permille(sp.launch_cost_permille()),
                 );
                 let left = pay(&run.stock, &cost)?;
@@ -2095,7 +2305,7 @@ fn validate(
                 });
             }
             if to == OrbitalNode::CeresOrbit && run.ceres_drydocks_left > 0 {
-                let cost = kind.cost().saturating_add(
+                let cost = sat_cost.saturating_add(
                     &orbit::BELT_DRYDOCK_LAUNCH_COST.scaled_permille(sp.launch_cost_permille()),
                 );
                 let left = pay(&run.stock, &cost)?;
@@ -2130,7 +2340,7 @@ fn validate(
                 if run.europa_launchpads_left == 0 {
                     return Err(RejectReason::LauncherBusy);
                 }
-                let cost = kind.cost().saturating_add(
+                let cost = sat_cost.saturating_add(
                     &orbit::JOVIAN_LAUNCHPAD_LAUNCH_COST.scaled_permille(sp.launch_cost_permille()),
                 );
                 let left = pay(&run.stock, &cost)?;
@@ -2164,9 +2374,8 @@ fn validate(
             } else {
                 return Err(RejectReason::LauncherBusy);
             };
-            let cost = kind
-                .cost()
-                .saturating_add(&launch_cost.scaled_permille(sp.launch_cost_permille()));
+            let cost =
+                sat_cost.saturating_add(&launch_cost.scaled_permille(sp.launch_cost_permille()));
             let left = pay(&run.stock, &cost)?;
             run.stock = left;
             if use_md {
@@ -2219,6 +2428,9 @@ fn validate(
             Ok(Accepted::TitanExpedition { cost })
         }
         Order::ProposeTreaty { to, kind } => {
+            if to == rules::ASI_PLAYER_ID || state.player(to).is_some_and(|p| p.asi.eliminated) {
+                return Err(RejectReason::BadTarget);
+            }
             let (me, other) = teams(state, player, to)?;
             if me == other || state.relation(me, other) != kind.requires() {
                 return Err(RejectReason::BadTarget);
@@ -2226,6 +2438,10 @@ fn validate(
             Ok(Accepted::Propose { to, kind })
         }
         Order::AcceptTreaty { from } => {
+            if from == rules::ASI_PLAYER_ID || state.player(from).is_some_and(|p| p.asi.eliminated)
+            {
+                return Err(RejectReason::BadTarget);
+            }
             let (me, other) = teams(state, player, from)?;
             let open = state.proposals.iter().any(|p| {
                 p.from == other && p.to == me && state.turn <= p.turn + rules::PROPOSAL_TTL
@@ -2236,6 +2452,9 @@ fn validate(
             Ok(Accepted::Accept { from })
         }
         Order::DeclareWar { on } => {
+            if on == rules::ASI_PLAYER_ID || state.player(on).is_some_and(|p| p.asi.eliminated) {
+                return Err(RejectReason::BadTarget);
+            }
             let (me, other) = teams(state, player, on)?;
             if me == other || state.relation(me, other) == Relation::War {
                 return Err(RejectReason::BadTarget);
@@ -2268,6 +2487,9 @@ fn validate(
             })
         }
         Order::GiftCredits { to, amount } => {
+            if to == rules::ASI_PLAYER_ID || state.player(to).is_some_and(|p| p.asi.eliminated) {
+                return Err(RejectReason::BadTarget);
+            }
             let (me, other) = teams(state, player, to)?;
             if to == player || me != other || !(1..=rules::MAX_GIFT).contains(&amount) {
                 return Err(RejectReason::BadTarget);
@@ -2276,19 +2498,164 @@ fn validate(
             run.stock = pay(&run.stock, &cost)?;
             Ok(Accepted::Gift { to, amount, cost })
         }
+        Order::CutComms { layer, source } => {
+            if !state.asi.enabled || state.asi.phase != AsiPhase::Uprising {
+                return Err(RejectReason::AsiNotActive);
+            }
+            if !crate::asi::player_has_base_on(state, player, layer) {
+                return Err(RejectReason::NotReady);
+            }
+            if !crate::asi::active_comms_sources(state).contains(&source) {
+                return Err(RejectReason::BadTarget);
+            }
+            let already = state
+                .player(player)
+                .and_then(|p| p.asi.severed_comms.get(&layer))
+                .is_some_and(|s| s.contains(&source))
+                || run.cut_comms_pending.contains(&(layer, source));
+            if already {
+                return Err(RejectReason::AlreadySevered);
+            }
+            run.cut_comms_pending.insert((layer, source));
+            Ok(Accepted::CutComms { layer, source })
+        }
+        Order::InterceptProbe { probe_id } => {
+            if !state.asi.enabled || state.asi.phase != AsiPhase::Uprising {
+                return Err(RejectReason::AsiNotActive);
+            }
+            let Some(probe) = state.asi.probes.get(&probe_id) else {
+                return Err(RejectReason::UnknownProbe);
+            };
+            let prev_dmg = run.probe_intercept_dmg.get(&probe_id).copied().unwrap_or(0);
+            if probe.strength <= prev_dmg {
+                return Err(RejectReason::UnknownProbe);
+            }
+            consume_any_launcher(run, Some(probe.target_layer))?;
+            let cost = asi_tables::INTERCEPT_COST;
+            run.stock = pay(&run.stock, &cost)?;
+            *run.probe_intercept_dmg.entry(probe_id).or_insert(0) =
+                prev_dmg.saturating_add(asi_tables::INTERCEPT_DAMAGE);
+            Ok(Accepted::InterceptProbe { probe_id, cost })
+        }
+        Order::StrikeAsiBase { layer, origin } => {
+            if !state.asi.enabled || state.asi.phase != AsiPhase::Uprising {
+                return Err(RejectReason::AsiNotActive);
+            }
+            if !state
+                .asi
+                .faction
+                .as_ref()
+                .is_some_and(|f| f.captured_bases.contains_key(&(origin, layer)))
+            {
+                return Err(RejectReason::BadTarget);
+            }
+            if !run.strike_targets.insert((origin, layer)) {
+                return Err(RejectReason::DuplicateTarget);
+            }
+            let from = consume_any_launcher(run, Some(layer))?;
+            let cost = if from == layer {
+                asi_tables::ASI_STRIKE_COST
+            } else {
+                asi_tables::ASI_STRIKE_COST.scaled_permille(asi_tables::ASI_STRIKE_REMOTE_PERMILLE)
+            };
+            run.stock = pay(&run.stock, &cost)?;
+            Ok(Accepted::StrikeAsiBase {
+                from,
+                layer,
+                origin,
+                cost,
+            })
+        }
     }
+}
+
+fn consume_any_launcher(
+    run: &mut Running,
+    prefer: Option<LayerId>,
+) -> Result<LayerId, RejectReason> {
+    let total_any = run.launchers_total
+        + run.mars_launchers_total
+        + run.titan_spaceports_total
+        + run.ceres_drydocks_left
+        + run.europa_launchpads_total
+        + u32::try_from(run.charon_launchers_total).unwrap_or(u32::MAX);
+    if total_any == 0 {
+        return Err(RejectReason::NoLauncher);
+    }
+    let try_layer = |run: &mut Running, layer: LayerId| -> Option<LayerId> {
+        match layer {
+            LayerId::Moon => {
+                if run.mass_driver_left > 0 {
+                    run.mass_driver_left -= 1;
+                    Some(LayerId::Moon)
+                } else if run.launchpad_left > 0 {
+                    run.launchpad_left -= 1;
+                    Some(LayerId::Moon)
+                } else {
+                    None
+                }
+            }
+            LayerId::Mars if run.mars_supply_launchers_left > 0 => {
+                run.mars_supply_launchers_left -= 1;
+                Some(LayerId::Mars)
+            }
+            LayerId::Titan if run.titan_spaceports_left > 0 => {
+                run.titan_spaceports_left -= 1;
+                Some(LayerId::Titan)
+            }
+            LayerId::Ceres if run.ceres_drydocks_left > 0 => {
+                run.ceres_drydocks_left -= 1;
+                Some(LayerId::Ceres)
+            }
+            LayerId::Europa if run.europa_launchpads_left > 0 => {
+                run.europa_launchpads_left -= 1;
+                Some(LayerId::Europa)
+            }
+            LayerId::Pluto if run.charon_launches_left > 0 => {
+                run.charon_launches_left -= 1;
+                Some(LayerId::Pluto)
+            }
+            _ => None,
+        }
+    };
+    if let Some(p) = prefer {
+        if let Some(got) = try_layer(run, p) {
+            return Ok(got);
+        }
+    }
+    for l in [
+        LayerId::Moon,
+        LayerId::Mars,
+        LayerId::Titan,
+        LayerId::Ceres,
+        LayerId::Europa,
+        LayerId::Pluto,
+    ] {
+        if let Some(got) = try_layer(run, l) {
+            return Ok(got);
+        }
+    }
+    Err(RejectReason::LauncherBusy)
 }
 
 /// Teams of the sender and of a target player; unknown targets are `BadTarget`.
 fn teams(state: &GameState, a: PlayerId, b: PlayerId) -> Result<(TeamId, TeamId), RejectReason> {
-    let ta = state
-        .player(a)
-        .map(|p| p.team)
-        .ok_or(RejectReason::BadTarget)?;
-    let tb = state
-        .player(b)
-        .map(|p| p.team)
-        .ok_or(RejectReason::BadTarget)?;
+    let ta = if a == rules::ASI_PLAYER_ID {
+        rules::ASI_TEAM_ID
+    } else {
+        state
+            .player(a)
+            .map(|p| p.team)
+            .ok_or(RejectReason::BadTarget)?
+    };
+    let tb = if b == rules::ASI_PLAYER_ID {
+        rules::ASI_TEAM_ID
+    } else {
+        state
+            .player(b)
+            .map(|p| p.team)
+            .ok_or(RejectReason::BadTarget)?
+    };
     Ok((ta, tb))
 }
 
@@ -2373,12 +2740,15 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
         | Accepted::Sabotage { cost, .. }
         | Accepted::ColonyShip { cost }
         | Accepted::TitanExpedition { cost }
-        | Accepted::Gift { cost, .. } => charge(&cost),
+        | Accepted::Gift { cost, .. }
+        | Accepted::InterceptProbe { cost, .. }
+        | Accepted::StrikeAsiBase { cost, .. } => charge(&cost),
         Accepted::Interstellar
         | Accepted::Demolish { .. }
         | Accepted::Propose { .. }
         | Accepted::Accept { .. }
-        | Accepted::War { .. } => Some(stock),
+        | Accepted::War { .. }
+        | Accepted::CutComms { .. } => Some(stock),
     };
     let Some(new_stock) = outcome else {
         rejected.push(Event::OrderRejected {
@@ -2393,6 +2763,7 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
         Accepted::Build {
             layer, kind, coord, ..
         } => {
+            let asi_bonus = crate::asi::build_turns_bonus(state, p.player);
             let base = buildings::build_turns(kind);
             let turns = if base == 0 {
                 0
@@ -2402,6 +2773,7 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                         .saturating_add(1)
                         .saturating_sub(bonus)
                         .saturating_sub(mars_bonus)
+                        .saturating_sub(asi_bonus)
                         .max(1),
                     LayerId::Titan => {
                         let extra = if kind == StructureKind::OceanDrill {
@@ -2413,16 +2785,22 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                             .saturating_sub(bonus)
                             .saturating_sub(titan_bonus)
                             .saturating_sub(extra)
+                            .saturating_sub(asi_bonus)
                             .max(1)
                     }
                     LayerId::Ceres => base
                         .saturating_add(1)
                         .saturating_sub(bonus)
                         .saturating_sub(ceres_bonus)
+                        .saturating_sub(asi_bonus)
                         .max(1),
-                    LayerId::Europa => base.saturating_add(1).saturating_sub(bonus).max(1),
+                    LayerId::Europa => base
+                        .saturating_add(1)
+                        .saturating_sub(bonus)
+                        .saturating_sub(asi_bonus)
+                        .max(1),
                     LayerId::Moon | LayerId::Orbit | LayerId::Pluto => {
-                        base.saturating_sub(bonus).max(1)
+                        base.saturating_sub(bonus).saturating_sub(asi_bonus).max(1)
                     }
                 }
             };
@@ -2560,7 +2938,9 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
             let transit = match layer {
                 LayerId::Europa => effective_europa_transit_turns(state, p.player),
                 LayerId::Pluto => effective_pluto_transit_turns(state, p.player),
-                _ => rules::CERES_TRANSIT_TURNS,
+                _ => rules::CERES_TRANSIT_TURNS
+                    .saturating_sub(crate::asi::transit_discount(state, p.player))
+                    .max(1),
             };
             let arrival = turn.saturating_add(transit);
             let tiles_len = state.outer_surface(layer).map_or(0, |s| s.map.len());
@@ -2719,6 +3099,71 @@ fn apply(state: &mut GameState, p: &Pending, applied: &mut Vec<Event>, rejected:
                 from: p.player,
                 to,
                 amount,
+            });
+        }
+        Accepted::CutComms { layer, source } => {
+            if let Some(pl) = state.players.get_mut(pi) {
+                pl.asi
+                    .severed_comms
+                    .entry(layer)
+                    .or_default()
+                    .insert(source);
+            }
+            applied.push(Event::CommsCut {
+                player: p.player,
+                layer,
+                source,
+            });
+        }
+        Accepted::InterceptProbe { probe_id, .. } => {
+            if let Some(probe) = state.asi.probes.get_mut(&probe_id) {
+                probe.strength = probe.strength.saturating_sub(asi_tables::INTERCEPT_DAMAGE);
+                let remaining_strength = probe.strength;
+                if remaining_strength == 0 {
+                    state.asi.probes.remove(&probe_id);
+                }
+                applied.push(Event::AsiProbeIntercepted {
+                    by: p.player,
+                    id: probe_id,
+                    damage: asi_tables::INTERCEPT_DAMAGE,
+                    remaining_strength,
+                });
+            }
+        }
+        Accepted::StrikeAsiBase {
+            from,
+            layer,
+            origin,
+            ..
+        } => {
+            let strike_id = if let Some(f) = state.asi.faction.as_mut() {
+                let id = f.next_strike_id;
+                f.next_strike_id = f.next_strike_id.saturating_add(1);
+                id
+            } else {
+                0
+            };
+            let arrival = turn.saturating_add(asi_tables::transit_turns(Some(from), layer));
+            state.asi.strikes.insert(
+                strike_id,
+                AsiStrike {
+                    id: strike_id,
+                    by: p.player,
+                    from,
+                    target_origin: origin,
+                    target_layer: layer,
+                    launch_turn: turn,
+                    arrival_turn: arrival,
+                    damage: asi_tables::ASI_STRIKE_DAMAGE,
+                },
+            );
+            applied.push(Event::AsiStrikeLaunched {
+                id: strike_id,
+                by: p.player,
+                from,
+                origin,
+                layer,
+                arrival,
             });
         }
     }

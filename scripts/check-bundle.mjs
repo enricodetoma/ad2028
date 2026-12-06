@@ -11,9 +11,9 @@ const assets = join(dist, 'assets');
 
 const BUDGETS = {
   // Everything a first visit downloads before the game is playable (HTML, CSS, JS, worker, WASM).
-  initialGzipKiB: 310,
+  initialGzipKiB: 350,
   // The WebAssembly engine alone.
-  wasmGzipKiB: 220,
+  wasmGzipKiB: 245,
   // The lazily loaded Three.js orbit view.
   orbitGzipKiB: 160,
   marsTerrainGzipKiB: 25,

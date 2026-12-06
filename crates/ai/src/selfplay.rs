@@ -1,9 +1,9 @@
 //! Headless AI-vs-AI games with statistics. Used by tests and by the sim CLI.
 
 use ad2028_core::{
-    CeresGoalId, CeresHazard, EuropaCycle, EuropaGoalId, Event, Game, GameSetup, GoalId, LayerId,
-    MarsGoalId, PlayerId, PlayerPhase, PlayerView, ScenarioKit, SetupError, Submission, Superpower,
-    TitanGoalId, TitanWeather, VictoryMode,
+    AsiPhase, CeresGoalId, CeresHazard, EuropaCycle, EuropaGoalId, Event, Game, GameSetup, GoalId,
+    LayerId, MarsGoalId, PlayerId, PlayerPhase, PlayerView, ScenarioKit, SetupError, Submission,
+    Superpower, TitanGoalId, TitanWeather, VictoryMode,
 };
 
 use crate::{decide, AiParams};
@@ -28,10 +28,12 @@ pub enum SimMode {
     Europa,
     /// Autonomous interstellar departure race from Pluto.
     Pluto,
+    /// Standalone ASI discovery & uprising crisis (`VictoryMode::AsiCrisis`).
+    AsiCrisis,
 }
 
 impl SimMode {
-    /// Parses `phase1`, `full`, `mars`, `grand`, `titan`, `ceres`, or `europa`.
+    /// Parses `phase1`, `full`, `mars`, `grand`, `titan`, `ceres`, `europa`, `pluto`, or `asi_crisis`.
     pub fn parse(s: &str) -> Option<SimMode> {
         match s {
             "phase1" => Some(SimMode::Phase1),
@@ -42,6 +44,7 @@ impl SimMode {
             "ceres" => Some(SimMode::Ceres),
             "europa" => Some(SimMode::Europa),
             "pluto" => Some(SimMode::Pluto),
+            "asi_crisis" => Some(SimMode::AsiCrisis),
             _ => None,
         }
     }
@@ -57,6 +60,7 @@ impl SimMode {
             SimMode::Ceres => "ceres",
             SimMode::Europa => "europa",
             SimMode::Pluto => "pluto",
+            SimMode::AsiCrisis => "asi_crisis",
         }
     }
 }
@@ -151,6 +155,22 @@ pub struct GameOutcome {
     pub final_hash: u64,
     /// First interstellar departure turn.
     pub pluto_launch_turn: Option<u32>,
+    /// Whether ASI was discovered during the match.
+    pub asi_discovered: bool,
+    /// Whether an ASI uprising occurred.
+    pub asi_uprising: bool,
+    /// Whether ASI captured all bases (universal defeat).
+    pub asi_total_defeat: bool,
+    /// Winning team seats if `VictoryMode::AsiCrisis` was won.
+    pub asi_crisis_winners: Vec<PlayerId>,
+    /// Number of human bases captured by ASI.
+    pub asi_bases_captured: u32,
+    /// Number of ASI bases purged or reclaimed.
+    pub asi_bases_purged: u32,
+    /// Number of physical ASI probes launched.
+    pub asi_probes_launched: u32,
+    /// Number of player active probe interceptions executed.
+    pub asi_probes_intercepted: u32,
 }
 
 /// Plays a Phase 1 AI-vs-AI game until everyone finished Phase 1 or `max_turns` passed.
@@ -199,6 +219,10 @@ pub fn play_game_with_mode(
     if mode == SimMode::Pluto {
         effective_setup.victory_mode = VictoryMode::PlutoScenario;
         effective_setup.kit = Some(ScenarioKit::PlutoStart);
+    } else if mode == SimMode::AsiCrisis {
+        effective_setup.victory_mode = VictoryMode::AsiCrisis;
+        effective_setup.kit = Some(ScenarioKit::AsiCrisis);
+        effective_setup.asi_enabled = true;
     }
     let mut game = Game::new(effective_setup)?;
     let n = game.state().players().len();
@@ -256,6 +280,14 @@ pub fn play_game_with_mode(
         europa_cycles: 0,
         final_hash: 0,
         pluto_launch_turn: None,
+        asi_discovered: false,
+        asi_uprising: false,
+        asi_total_defeat: false,
+        asi_crisis_winners: Vec::new(),
+        asi_bases_captured: 0,
+        asi_bases_purged: 0,
+        asi_probes_launched: 0,
+        asi_probes_intercepted: 0,
     };
     while out.turns < max_turns {
         let mut subs = Vec::with_capacity(n);
@@ -317,6 +349,13 @@ pub fn play_game_with_mode(
                     hazard,
                     ..
                 } if *hazard != EuropaCycle::QuietTide.code() => out.europa_cycles += 1,
+                Event::AsiDiscovered { .. } => out.asi_discovered = true,
+                Event::AsiUprising { .. } => out.asi_uprising = true,
+                Event::BaseCapturedByAsi { .. } => out.asi_bases_captured += 1,
+                Event::AsiBasePurged { .. } => out.asi_bases_purged += 1,
+                Event::AsiProbeLaunched { .. } => out.asi_probes_launched += 1,
+                Event::AsiProbeIntercepted { .. } => out.asi_probes_intercepted += 1,
+                Event::AsiTotalVictory => out.asi_total_defeat = true,
                 _ => {}
             }
         }
@@ -390,6 +429,9 @@ pub fn play_game_with_mode(
             SimMode::Ceres => out.players.iter().all(|o| o.ceres_finished.is_some()),
             SimMode::Europa => out.players.iter().all(|o| o.europa_finished.is_some()),
             SimMode::Pluto => !st.outer_winners(LayerId::Pluto).is_empty(),
+            SimMode::AsiCrisis => {
+                st.asi().phase == AsiPhase::TotalDefeat || !st.asi_winners().is_empty()
+            }
         };
         if done {
             break;
@@ -404,6 +446,16 @@ pub fn play_game_with_mode(
     if !game.state().outer_winners(LayerId::Pluto).is_empty() {
         out.pluto_launch_turn = Some(out.turns);
     }
+    if game.state().asi().phase == AsiPhase::TotalDefeat {
+        out.asi_total_defeat = true;
+    }
+    if game.state().asi().first_discovered_turn.is_some() {
+        out.asi_discovered = true;
+    }
+    if game.state().asi().uprising_turn.is_some() {
+        out.asi_uprising = true;
+    }
+    out.asi_crisis_winners = game.state().asi_winners().to_vec();
     out.final_hash = game.state().state_hash();
     Ok(out)
 }
@@ -718,5 +770,17 @@ mod tests {
         );
         assert!(hard <= normal, "europa hard {hard} vs normal {normal}");
         assert!(normal < easy, "europa normal {normal} vs easy {easy}");
+    }
+
+    #[test]
+    fn normal_ai_plays_asi_crisis_cleanly() {
+        let setup = GameSetup::asi_crisis(42, 4);
+        let o = play_game_with_mode(&setup, &[AiParams::normal(42)], 80, SimMode::AsiCrisis)
+            .expect("asi crisis game");
+        assert!(o.asi_discovered, "ASI should be discovered in AsiCrisis");
+        let orders: u32 = o.players.iter().map(|p| p.orders).sum();
+        let rejected: u32 = o.players.iter().map(|p| p.rejected).sum();
+        assert!(orders > 20);
+        assert!(rejected * 25 <= orders, "{rejected} of {orders} rejected");
     }
 }

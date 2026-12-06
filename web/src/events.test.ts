@@ -126,6 +126,46 @@ describe('event descriptions', () => {
       goal: 'shielded_sub_ice_colony',
     },
     { type: 'outer_campaign_won', layer: 'europa', player: 0 },
+    { type: 'asi_discovered', player: 0, first: true },
+    { type: 'asi_discovered', player: 1, first: false },
+    { type: 'asi_uprising', initial_captures: 2 },
+    { type: 'comms_cut', player: 0, layer: 'moon', source: { kind: 'earth' } },
+    { type: 'asi_signal_intrusion', player: 0, layer: 'moon', level: 25 },
+    { type: 'base_captured_by_asi', victim: 1, layer: 'moon', by_probe: false },
+    { type: 'base_captured_by_asi', victim: 1, layer: 'mars', by_probe: true },
+    { type: 'player_eliminated', player: 1 },
+    {
+      type: 'asi_probe_launched',
+      id: 1,
+      from: null,
+      target: 0,
+      layer: 'moon',
+      arrival: 10,
+      strength: 55,
+    },
+    { type: 'asi_probe_intercepted', by: 0, id: 1, damage: 25, remaining_strength: 30 },
+    {
+      type: 'asi_probe_impact',
+      id: 1,
+      target: 0,
+      layer: 'moon',
+      damage: 30,
+      remaining_integrity: 70,
+    },
+    {
+      type: 'asi_strike_launched',
+      id: 2,
+      by: 0,
+      from: 'moon',
+      origin: 1,
+      layer: 'moon',
+      arrival: 9,
+    },
+    { type: 'asi_strike_impact', by: 0, origin: 1, layer: 'moon', remaining_integrity: 40 },
+    { type: 'asi_base_purged', by: 0, origin: 1, layer: 'moon', reclaimed: false },
+    { type: 'asi_base_purged', by: 0, origin: 1, layer: 'mars', reclaimed: true },
+    { type: 'asi_total_victory' },
+    { type: 'asi_crisis_won', player: 0 },
     { type: 'turn_advanced', turn: 5 },
   ];
 
@@ -145,6 +185,22 @@ describe('event descriptions', () => {
     const theirs = describeEvent(samples[3] as GameEvent, { tr, viewer: 0 });
     expect(mine).toContain('You');
     expect(theirs).toContain('Player 2');
+  });
+
+  it('renders ASI_PLAYER_ID (250) and classifies ASI event severities', () => {
+    const trEn = createTranslator('en');
+    const trIt = createTranslator('it');
+    expect(
+      describeEvent({ type: 'player_eliminated', player: 250 }, { tr: trEn, viewer: 0 }),
+    ).toContain('ASI Collective');
+    expect(
+      describeEvent({ type: 'player_eliminated', player: 250 }, { tr: trIt, viewer: 0 }),
+    ).toContain('Collettivo ASI');
+    expect(severity({ type: 'asi_uprising', initial_captures: 1 })).toBe('bad');
+    expect(
+      severity({ type: 'asi_base_purged', by: 0, origin: 1, layer: 'moon', reclaimed: false }),
+    ).toBe('good');
+    expect(severity({ type: 'asi_crisis_won', player: 0 })).toBe('good');
   });
 
   it('has a locale entry for every key family the protocol can produce', () => {

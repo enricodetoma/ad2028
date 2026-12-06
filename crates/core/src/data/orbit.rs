@@ -160,11 +160,13 @@ pub enum SatelliteKind {
     CharonOpticalRelay = 14,
     /// SglPrecursor orbital craft.
     SglPrecursor = 15,
+    /// Interceptor satellite defending local orbit against ASI physical probes.
+    InterceptorSat = 16,
 }
 
 impl SatelliteKind {
     /// All kinds in code order.
-    pub const ALL: [SatelliteKind; 16] = [
+    pub const ALL: [SatelliteKind; 17] = [
         SatelliteKind::SolarShade,
         SatelliteKind::RelayPower,
         SatelliteKind::ShipyardModule,
@@ -181,6 +183,7 @@ impl SatelliteKind {
         SatelliteKind::PlumeSpectrometer,
         SatelliteKind::CharonOpticalRelay,
         SatelliteKind::SglPrecursor,
+        SatelliteKind::InterceptorSat,
     ];
 
     /// Stable snake_case key; locale keys are `satellite.<key>.name`.
@@ -202,6 +205,7 @@ impl SatelliteKind {
             SatelliteKind::PlumeSpectrometer => "plume_spectrometer",
             SatelliteKind::CharonOpticalRelay => "charon_optical_relay",
             SatelliteKind::SglPrecursor => "sgl_precursor",
+            SatelliteKind::InterceptorSat => "interceptor_sat",
         }
     }
 
@@ -229,6 +233,7 @@ impl SatelliteKind {
             13 => Some(SatelliteKind::PlumeSpectrometer),
             14 => Some(SatelliteKind::CharonOpticalRelay),
             15 => Some(SatelliteKind::SglPrecursor),
+            16 => Some(SatelliteKind::InterceptorSat),
             _ => None,
         }
     }
@@ -261,6 +266,7 @@ impl SatelliteKind {
                 Stock::ZERO.with(R::Minerals, 90).with(R::Credits, 85)
             }
             SatelliteKind::SglPrecursor => Stock::ZERO.with(R::Minerals, 140).with(R::Credits, 150),
+            SatelliteKind::InterceptorSat => Stock::ZERO.with(R::Minerals, 85).with(R::Credits, 95),
         }
     }
 
@@ -283,6 +289,7 @@ impl SatelliteKind {
             SatelliteKind::PlumeSpectrometer => Stock::ZERO.with(R::Energy, 2),
             SatelliteKind::CharonOpticalRelay => Stock::ZERO.with(R::Energy, 2),
             SatelliteKind::SglPrecursor => Stock::ZERO.with(R::Energy, 3),
+            SatelliteKind::InterceptorSat => Stock::ZERO.with(R::Energy, 2),
         }
     }
 }

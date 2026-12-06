@@ -33,11 +33,13 @@ pub enum VictoryMode {
     EuropaScenario = 7,
     /// Standalone interstellar departure race from Pluto.
     PlutoScenario = 8,
+    /// Standalone ASI Discovery & Uprising survival/containment crisis.
+    AsiCrisis = 9,
 }
 
 impl VictoryMode {
     /// All modes in code order.
-    pub const ALL: [VictoryMode; 9] = [
+    pub const ALL: [VictoryMode; 10] = [
         VictoryMode::FullCampaign,
         VictoryMode::Phase1Only,
         VictoryMode::MarsScenario,
@@ -47,6 +49,7 @@ impl VictoryMode {
         VictoryMode::CeresScenario,
         VictoryMode::EuropaScenario,
         VictoryMode::PlutoScenario,
+        VictoryMode::AsiCrisis,
     ];
 
     /// Stable snake_case key; locale keys are `victory_mode.<key>`.
@@ -61,6 +64,7 @@ impl VictoryMode {
             VictoryMode::CeresScenario => "ceres_scenario",
             VictoryMode::EuropaScenario => "europa_scenario",
             VictoryMode::PlutoScenario => "pluto_scenario",
+            VictoryMode::AsiCrisis => "asi_crisis",
         }
     }
 
@@ -81,6 +85,7 @@ impl VictoryMode {
             6 => Some(VictoryMode::CeresScenario),
             7 => Some(VictoryMode::EuropaScenario),
             8 => Some(VictoryMode::PlutoScenario),
+            9 => Some(VictoryMode::AsiCrisis),
             _ => None,
         }
     }
@@ -104,11 +109,13 @@ pub enum ScenarioKit {
     EuropaStart = 5,
     /// Pluto arrival with the four earlier astrobiology investigations completed.
     PlutoStart = 6,
+    /// Standalone ASI Crisis: mature Moon & Mars bases with operational `ComputeCore`s near breakthrough.
+    AsiCrisis = 7,
 }
 
 impl ScenarioKit {
     /// All kits in code order.
-    pub const ALL: [ScenarioKit; 7] = [
+    pub const ALL: [ScenarioKit; 8] = [
         ScenarioKit::MarsStart,
         ScenarioKit::MarsLesson,
         ScenarioKit::TitanStart,
@@ -116,6 +123,7 @@ impl ScenarioKit {
         ScenarioKit::CeresStart,
         ScenarioKit::EuropaStart,
         ScenarioKit::PlutoStart,
+        ScenarioKit::AsiCrisis,
     ];
 
     /// Stable snake_case key.
@@ -128,6 +136,7 @@ impl ScenarioKit {
             ScenarioKit::CeresStart => "ceres_start",
             ScenarioKit::EuropaStart => "europa_start",
             ScenarioKit::PlutoStart => "pluto_start",
+            ScenarioKit::AsiCrisis => "asi_crisis",
         }
     }
 
@@ -146,6 +155,7 @@ impl ScenarioKit {
             4 => Some(ScenarioKit::CeresStart),
             5 => Some(ScenarioKit::EuropaStart),
             6 => Some(ScenarioKit::PlutoStart),
+            7 => Some(ScenarioKit::AsiCrisis),
             _ => None,
         }
     }
@@ -273,7 +283,16 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
     let is_ceres = matches!(kit, ScenarioKit::CeresStart);
     let is_pluto = kit == ScenarioKit::PlutoStart;
     let is_europa = matches!(kit, ScenarioKit::EuropaStart | ScenarioKit::PlutoStart);
-    if is_titan || is_ceres || is_europa {
+    let is_asi_crisis = kit == ScenarioKit::AsiCrisis;
+    if is_asi_crisis {
+        state.asi.enabled = true;
+        for (player, base_coord) in &starts {
+            place_near(state, *player, *base_coord, StructureKind::SolarArray);
+            place_near(state, *player, *base_coord, StructureKind::SolarArray);
+            place_near(state, *player, *base_coord, StructureKind::ComputeCore);
+        }
+    }
+    if is_titan || is_ceres || is_europa || is_asi_crisis {
         if let Some(mars_map) = state.mars.as_ref() {
             let mars_kit = [
                 StructureKind::SolarArray,
@@ -448,7 +467,7 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
             .with(R::Minerals, 420)
             .with(R::Propellant, 210)
             .with(R::Helium3, 35),
-        ScenarioKit::EuropaStart => Stock::ZERO
+        ScenarioKit::EuropaStart | ScenarioKit::AsiCrisis => Stock::ZERO
             .with(R::Oxygen, 140)
             .with(R::Water, 140)
             .with(R::Food, 140)
@@ -483,7 +502,8 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
             | ScenarioKit::TitanStart
             | ScenarioKit::CeresStart
             | ScenarioKit::EuropaStart
-            | ScenarioKit::PlutoStart => landing,
+            | ScenarioKit::PlutoStart
+            | ScenarioKit::AsiCrisis => landing,
             ScenarioKit::MarsLesson | ScenarioKit::TitanLesson => landing.saturating_add(
                 &Stock::ZERO
                     .with(R::Oxygen, 40)
@@ -587,6 +607,9 @@ pub(crate) fn apply_kit(state: &mut GameState, kit: ScenarioKit) {
                     ..Default::default()
                 },
             );
+        }
+        if is_asi_crisis {
+            p.asi.research = crate::data::asi::ASI_DISCOVERY_THRESHOLD - 20;
         }
     }
 

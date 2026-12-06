@@ -129,6 +129,13 @@ export const PLAYER_COLORS = [
   '#f783ac',
 ] as const;
 
+export const ASI_COLOR = '#e6194b';
+
+export function ownerColor(owner: number): string {
+  if (owner === 250) return ASI_COLOR;
+  return PLAYER_COLORS[owner % PLAYER_COLORS.length] ?? '#fff';
+}
+
 const BACKGROUND = '#07090f';
 const MARS_BACKGROUND = '#140907';
 const TITAN_BACKGROUND = '#181007';
@@ -614,7 +621,7 @@ export class CanvasMapRenderer implements MapRenderer {
     if (overlay) {
       for (const ping of overlay.pings ?? []) {
         const [sx, sy] = this.topCentre(prep, ping.q, ping.r);
-        ctx.strokeStyle = PLAYER_COLORS[ping.owner % PLAYER_COLORS.length] ?? '#fff';
+        ctx.strokeStyle = ownerColor(ping.owner);
         ctx.lineWidth = Math.max(2, scale * 0.12);
         for (const k of [1, 1.7, 2.4]) {
           this.hexPath(ctx, sx, sy, scale * k);
@@ -1029,7 +1036,7 @@ export class CanvasMapRenderer implements MapRenderer {
     layer: SurfaceLayerKey,
     materials?: HTMLImageElement,
   ): void {
-    const color = PLAYER_COLORS[m.owner % PLAYER_COLORS.length] ?? '#fff';
+    const color = ownerColor(m.owner);
     const model = buildingModel(m.kind, layer);
     if (model && !m.ghost) {
       ctx.save();
@@ -1050,7 +1057,7 @@ export class CanvasMapRenderer implements MapRenderer {
         ctx.font = `700 ${Math.max(8, Math.round(scale * 0.2))}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(String(m.owner + 1), x, markerY);
+        ctx.fillText(m.owner === 250 ? 'ASI' : String(m.owner + 1), x, markerY);
       }
       return;
     }
@@ -1097,11 +1104,11 @@ export class CanvasMapRenderer implements MapRenderer {
     ctx.stroke();
     ctx.restore();
     if (m.kind === 'base' && scale >= 7) {
-      ctx.fillStyle = '#0b0e16';
-      ctx.font = `700 ${Math.round(size * 1.1)}px system-ui, sans-serif`;
+      ctx.fillStyle = m.owner === 250 ? '#fff' : '#0b0e16';
+      ctx.font = `700 ${Math.round(size * (m.owner === 250 ? 0.7 : 1.1))}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(m.owner + 1), x, y + size * 0.06);
+      ctx.fillText(m.owner === 250 ? 'ASI' : String(m.owner + 1), x, y + size * 0.06);
     }
   }
 
@@ -1115,18 +1122,18 @@ export class CanvasMapRenderer implements MapRenderer {
     const radius = scale * 0.62;
     ctx.beginPath();
     ctx.arc(x, y, radius, 0, Math.PI * 2);
-    ctx.fillStyle = PLAYER_COLORS[player % PLAYER_COLORS.length] ?? '#fff';
+    ctx.fillStyle = ownerColor(player);
     ctx.fill();
     ctx.strokeStyle = '#0b0e16';
     ctx.lineWidth = Math.max(1.5, scale * 0.12);
     ctx.stroke();
     if (scale >= 7) {
-      ctx.fillStyle = '#0b0e16';
-      ctx.font = `700 ${Math.round(radius * 1.15)}px system-ui, sans-serif`;
+      ctx.fillStyle = player === 250 ? '#fff' : '#0b0e16';
+      ctx.font = `700 ${Math.round(radius * (player === 250 ? 0.72 : 1.15))}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       // Numbers are formatted by `Intl` elsewhere for text; a bare digit needs no locale.
-      ctx.fillText(String(player + 1), x, y + radius * 0.06);
+      ctx.fillText(player === 250 ? 'ASI' : String(player + 1), x, y + radius * 0.06);
     }
   }
 }

@@ -6,6 +6,11 @@ use crate::GameState;
 
 /// Advances the anomaly by one turn using the shade each player contributed this turn.
 pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
+    if state.asi.earth_lost {
+        // Once Earth is lost to the ASI uprising, Earth-side climate disasters no longer penalize colonies.
+        state.climate_penalty = 0;
+        return;
+    }
     let shade: i64 = state.players.iter().map(|p| p.shade).sum();
     let next = state
         .anomaly

@@ -297,6 +297,7 @@ async function main(): Promise<void> {
           'europa_scenario',
           'pluto_scenario',
           'titan_scenario',
+          'asi_crisis',
           'phase1_only',
         ] as const
       ).map((k) => h('option', { value: k, selected: k === prevMode }, tr.t(`newgame.mode.${k}`))),
@@ -330,6 +331,7 @@ async function main(): Promise<void> {
     const level = byId<HTMLSelectElement>('ng-difficulty').value as SeatConfig;
     const chosen = byId<HTMLSelectElement>('ng-superpower').value;
     const mode = byId<HTMLSelectElement>('ng-mode').value as VictoryModeKey;
+    const asiChecked = byId<HTMLInputElement>('ng-asi').checked || mode === 'asi_crisis';
     const players = opponents + 1;
     const config: GameConfig = {
       seed: seed.toString(),
@@ -337,11 +339,13 @@ async function main(): Promise<void> {
       players,
       seats: ['human', ...Array.from({ length: opponents }, () => level)],
       victory_mode: mode,
+      ...(asiChecked ? { asi_enabled: true } : {}),
       ...(mode === 'mars_scenario' ? { kit: 'mars_start' } : {}),
       ...(mode === 'titan_scenario' ? { kit: 'titan_start' } : {}),
       ...(mode === 'ceres_scenario' ? { kit: 'ceres_start' } : {}),
       ...(mode === 'europa_scenario' ? { kit: 'europa_start' } : {}),
       ...(mode === 'pluto_scenario' ? { kit: 'pluto_start' } : {}),
+      ...(mode === 'asi_crisis' ? { kit: 'asi_crisis' } : {}),
     };
     if (chosen !== 'auto') {
       config.superpowers = [

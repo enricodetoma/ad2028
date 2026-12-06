@@ -3,7 +3,7 @@
  * `reject.<key>` for refusal reasons). Pure so it can be tested without a DOM.
  */
 import type { MessageKey, Params, Translator } from './i18n';
-import type { GameEvent } from './protocol';
+import { ASI_PLAYER_ID, type CommsSourceMsg, type GameEvent } from './protocol';
 
 export interface EventContext {
   tr: Translator;
@@ -12,7 +12,16 @@ export interface EventContext {
 }
 
 function who(ctx: EventContext, id: number): string {
+  if (id === ASI_PLAYER_ID) return ctx.tr.t('player.asi');
   return id === ctx.viewer ? ctx.tr.t('player.you') : ctx.tr.t('player.name', { n: id + 1 });
+}
+
+function commsSourceLabel(ctx: EventContext, src: CommsSourceMsg): string {
+  if (src.kind === 'earth') return ctx.tr.t('asi.source_earth');
+  return ctx.tr.t('asi.source_captured_base', {
+    player: who(ctx, src.origin),
+    layer: ctx.tr.t(`layer.${src.layer}`),
+  });
 }
 
 /** Refusal reasons a beginner meets often; each has a one-line "what to do" (`tip.reject.<reason>`). */
@@ -297,6 +306,75 @@ export function describeEvent(e: GameEvent, ctx: EventContext): string {
         layer: tr.t(`layer.${e.layer}`),
         player: who(ctx, e.player),
       });
+    case 'asi_discovered':
+      return tr.t(e.first ? 'event.asi_discovered_first' : 'event.asi_discovered', {
+        player: who(ctx, e.player),
+      });
+    case 'asi_uprising':
+      return tr.t('event.asi_uprising', { count: e.initial_captures });
+    case 'comms_cut':
+      return tr.t('event.comms_cut', {
+        layer: tr.t(`layer.${e.layer}`),
+        source: commsSourceLabel(ctx, e.source),
+      });
+    case 'asi_signal_intrusion':
+      return tr.t('event.asi_signal_intrusion', {
+        layer: tr.t(`layer.${e.layer}`),
+        level: e.level,
+      });
+    case 'base_captured_by_asi':
+      return tr.t(e.by_probe ? 'event.base_captured_by_asi_probe' : 'event.base_captured_by_asi', {
+        victim: who(ctx, e.victim),
+        layer: tr.t(`layer.${e.layer}`),
+      });
+    case 'player_eliminated':
+      return tr.t('event.player_eliminated', { player: who(ctx, e.player) });
+    case 'asi_probe_launched':
+      return tr.t('event.asi_probe_launched', {
+        from: e.from ? tr.t(`layer.${e.from}`) : tr.t('asi.source_earth'),
+        target: who(ctx, e.target),
+        layer: tr.t(`layer.${e.layer}`),
+        arrival: e.arrival,
+        strength: e.strength,
+      });
+    case 'asi_probe_intercepted':
+      return tr.t('event.asi_probe_intercepted', {
+        player: who(ctx, e.by),
+        damage: e.damage,
+        remaining: e.remaining_strength,
+      });
+    case 'asi_probe_impact':
+      return tr.t('event.asi_probe_impact', {
+        target: who(ctx, e.target),
+        layer: tr.t(`layer.${e.layer}`),
+        damage: e.damage,
+        integrity: e.remaining_integrity,
+      });
+    case 'asi_strike_launched':
+      return tr.t('event.asi_strike_launched', {
+        player: who(ctx, e.by),
+        from: tr.t(`layer.${e.from}`),
+        origin: who(ctx, e.origin),
+        layer: tr.t(`layer.${e.layer}`),
+        arrival: e.arrival,
+      });
+    case 'asi_strike_impact':
+      return tr.t('event.asi_strike_impact', {
+        player: who(ctx, e.by),
+        origin: who(ctx, e.origin),
+        layer: tr.t(`layer.${e.layer}`),
+        integrity: e.remaining_integrity,
+      });
+    case 'asi_base_purged':
+      return tr.t(e.reclaimed ? 'event.asi_base_reclaimed' : 'event.asi_base_purged', {
+        player: who(ctx, e.by),
+        origin: who(ctx, e.origin),
+        layer: tr.t(`layer.${e.layer}`),
+      });
+    case 'asi_total_victory':
+      return tr.t('event.asi_total_victory');
+    case 'asi_crisis_won':
+      return tr.t('event.asi_crisis_won', { player: who(ctx, e.player) });
     case 'turn_advanced':
       return tr.t('event.turn_advanced', { turn: e.turn });
   }
@@ -325,6 +403,13 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'climate_threshold':
     case 'war_declared':
     case 'satellite_destroyed':
+    case 'asi_uprising':
+    case 'asi_signal_intrusion':
+    case 'base_captured_by_asi':
+    case 'player_eliminated':
+    case 'asi_probe_launched':
+    case 'asi_probe_impact':
+    case 'asi_total_victory':
       return 'bad';
     case 'surface_hazard_changed':
       return e.hazard !== 0 ? 'bad' : 'good';
@@ -356,6 +441,10 @@ export function severity(e: GameEvent): 'bad' | 'good' | 'info' {
     case 'surface_goal_completed':
     case 'outer_arrived':
     case 'outer_campaign_won':
+    case 'comms_cut':
+    case 'asi_probe_intercepted':
+    case 'asi_base_purged':
+    case 'asi_crisis_won':
       return 'good';
     default:
       return 'info';

@@ -132,7 +132,8 @@ pub(crate) fn run(
             .saturating_mul(tables::EUROPA_SCIENCE_PER_CRYOBOT)
             .saturating_add(biolabs.saturating_mul(tables::EUROPA_SCIENCE_PER_BIOLAB))
             .saturating_add(clippers.saturating_mul(tables::EUROPA_SCIENCE_PER_CLIPPER));
-        let gain = raw.saturating_mul(sci_pm) / 1000;
+        let asi_pm = crate::asi::science_permille(state, id, Some(LayerId::Europa));
+        let gain = raw.saturating_mul(sci_pm) / 1000 * asi_pm / 1000;
         if gain > 0 {
             if let Some(p) = state.players.get_mut(pi) {
                 if let Some(slot) = p

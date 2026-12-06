@@ -281,6 +281,25 @@ dl.info dd {
   border-color: #69db7c;
 }
 
+.banner.bad {
+  border-color: var(--danger);
+}
+
+.asi-card {
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 6px;
+}
+
+.asi-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .map-col {
   display: flex;
   flex-direction: column;

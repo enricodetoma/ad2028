@@ -1,10 +1,16 @@
 //! Core rules tables. Placeholder balance values: tune with the sim CLI.
 //! Buildings, orbit, climate and superpowers have their own files in this directory.
 
+use crate::ids::{PlayerId, TeamId};
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 15;
+pub const RULES_VERSION: u32 = 17;
+
+/// Reserved seat id for the rogue ASI faction once the uprising triggers.
+pub const ASI_PLAYER_ID: PlayerId = PlayerId(250);
+/// Reserved team id for the rogue ASI faction.
+pub const ASI_TEAM_ID: TeamId = TeamId(250);
 
 /// PRNG stream selector for the in-game generator (the map uses `STREAM_MAPGEN`).
 pub const STREAM_GAME: u64 = 0x4144_4741;

@@ -157,6 +157,14 @@ strictly before the opponent, `+R_win / 2` on a tie, `0` otherwise).
 - Map: seeds sampled from a fixed range; a held-out seed range is used only for evaluation.
 - `MapGenError::NoValidStarts` must be handled (resample the seed, count occurrences).
 
+### 4.7 ASI Crisis extension (`RULES_VERSION = 16`)
+
+`ad2028-rl-env` also supports optional ASI testing via trailing flags (`asi_enabled`, `asi_crisis`) while keeping existing non-ASI defaults compatible:
+
+- **Observation tensor:** `MAP_CHANNELS = 35` (channel 34 marks ASI structures), `SCALAR_DIM = 116` (slots `91..116` encode 25 ASI crisis scalars: phase, Earth loss, core research, uprising risk, open compromised links, intrusion/integrity, incoming probes, captured hubs, defenses, and containment streak).
+- **Action space:** `NUM_BUILD_KINDS = 14` (adds `ComputeCore` and `PointDefense`), `NUM_SPATIAL_CHANNELS = 15`, `PHASE1_LAUNCHES = 5` (adds `InterceptorSat`), and `NUM_GLOBAL_ACTIONS = 10` (adds contextual `cut_comms`, `intercept_probe`, and `strike_asi_base`, plus `request_cargo` blocked when `earth_lost`).
+- **Configs:** `rl/configs/asi_crisis.yaml` and `rl/configs/phase1_asi.yaml`. The first five-faction CPU pilot informed the [rules 17 ASI calibration](asi-plan.md).
+
 ## 5. Algorithm and tooling (CPU)
 
 - PPO with action masking: **CleanRL-style masked PPO** (~300 lines of PyTorch) is preferred because a spatial convolutional policy head,

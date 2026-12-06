@@ -103,7 +103,9 @@ export function soundForTurn(
     types.includes('titan_goal_completed') ||
     types.includes('phase3_completed') ||
     types.includes('saturnian_pioneer') ||
-    types.includes('titan_campaign_won')
+    types.includes('titan_campaign_won') ||
+    types.includes('asi_crisis_won') ||
+    types.includes('asi_base_purged')
   ) {
     return 'goal';
   }

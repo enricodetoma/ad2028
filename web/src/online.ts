@@ -23,6 +23,7 @@ interface HostRecord {
   seatCount: number;
   aiLevel: 'easy' | 'normal' | 'hard';
   victoryMode: VictoryModeKey;
+  asiEnabled?: boolean;
   timerSeconds: number | null;
   seed: string;
   radius: number;
@@ -118,6 +119,7 @@ export function initOnline(ctx: OnlineContext): {
           'europa_scenario',
           'pluto_scenario',
           'titan_scenario',
+          'asi_crisis',
           'phase1_only',
         ] as const
       ).map((k) => h('option', { value: k, selected: k === prevM }, tr.t(`newgame.mode.${k}`))),
@@ -303,6 +305,7 @@ export function initOnline(ctx: OnlineContext): {
       seed: rec.seed,
       radius: rec.radius,
       victoryMode: rec.victoryMode,
+      ...(rec.asiEnabled !== undefined ? { asiEnabled: rec.asiEnabled } : {}),
       onSave: (save) => {
         void putSave(HOST_SAVE_SLOT, save).catch(() => undefined);
         // A second, encrypted copy on the relay (it stays blind to the content).
@@ -360,6 +363,9 @@ export function initOnline(ctx: OnlineContext): {
           seatCount,
           aiLevel: byId<HTMLSelectElement>('host-difficulty').value as HostRecord['aiLevel'],
           victoryMode: byId<HTMLSelectElement>('host-mode').value as VictoryModeKey,
+          asiEnabled:
+            byId<HTMLInputElement>('host-asi').checked ||
+            byId<HTMLSelectElement>('host-mode').value === 'asi_crisis',
           timerSeconds: timer?.seconds ?? null,
           seed: /^\d+$/.test(seedText) ? seedText : randomSeed(),
           radius: 24,

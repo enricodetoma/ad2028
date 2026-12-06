@@ -90,6 +90,9 @@ pub(crate) fn run(
             continue;
         };
         let id = p.id;
+        if p.asi.eliminated {
+            continue;
+        }
         let probes = state
             .satellites
             .values()
@@ -106,11 +109,13 @@ pub(crate) fn run(
             && state.titan_colonies.contains_key(&id)
             && !p.titan_in_shortage;
         if supported {
+            let asi_pm = crate::asi::science_permille(state, id, Some(LayerId::Moon));
+            let enc_gain = probes * data::ENCELADUS_SCIENCE_PER_PROBE * asi_pm / 1000;
             complete_pillar(
                 state,
                 pi,
                 Pillar::Enceladus,
-                probes * data::ENCELADUS_SCIENCE_PER_PROBE,
+                enc_gain,
                 data::ENCELADUS_SCIENCE_TARGET,
                 events,
             );
@@ -123,10 +128,12 @@ pub(crate) fn run(
                     s.owner == id && s.operational() && s.kind == StructureKind::MethaneHarvester
                 })
                 .count() as i64;
-            let gain = titan_drills.get(pi).copied().unwrap_or(0) as i64
+            let raw_gain = titan_drills.get(pi).copied().unwrap_or(0) as i64
                 * data::TITAN_SCIENCE_PER_DRILL
                 + titan_hubs.get(pi).copied().unwrap_or(0) as i64 * data::TITAN_SCIENCE_PER_HUB
                 + harvesters * data::TITAN_SCIENCE_PER_HARVESTER;
+            let asi_pm = crate::asi::science_permille(state, id, Some(LayerId::Titan));
+            let gain = raw_gain * asi_pm / 1000;
             complete_pillar(
                 state,
                 pi,
@@ -248,10 +255,12 @@ pub(crate) fn arrive(state: &mut GameState, events: &mut Vec<Event>) {
         .iter()
         .filter(|s| {
             !surface.colonies.contains_key(&s.player)
-                && state
-                    .player(s.player)
-                    .and_then(|p| p.outer_surfaces.get(&LayerId::Pluto))
-                    .is_some_and(|p| p.arrival == Some(state.turn))
+                && state.player(s.player).is_some_and(|p| {
+                    !p.asi.eliminated
+                        && p.outer_surfaces
+                            .get(&LayerId::Pluto)
+                            .is_some_and(|ps| ps.arrival == Some(state.turn))
+                })
         })
         .copied()
         .collect();

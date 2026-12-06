@@ -1,0 +1,38 @@
+# Standalone ASI Discovery & Uprising crisis RL training config (for external RL execution).
+env:
+  num_envs: 16
+  radius: 24
+  max_turns: 120
+  agent_superpower: usa
+  opponent_superpower: china
+  opponent_difficulty: normal
+  reward_mode: absolute
+  r_done: 12.0
+  r_goal: 1.5
+  r_turn: -0.01
+  r_win: 6.0
+  shape_minerals: 0.0
+  shape_shade: 0.0
+  shape_streak: 0.0
+  seed_start: 1000
+  seed_range_len: 20000
+  expert_difficulty: normal
+  asi_enabled: true
+  asi_crisis: true
+
+ppo:
+  seed: 42
+  total_timesteps: 4000000
+  num_steps: 128
+  learning_rate: 0.0002
+  gamma_turn: 0.995
+  gae_lambda: 0.95
+  num_minibatches: 4
+  update_epochs: 4
+  conv_channels: 48
+  scalar_hidden: 128
+  torch_threads: 16
+  shaping_decay_fraction: 0.0
+  log_interval: 10
+  checkpoint_dir: checkpoints
+  report_path: reports/asi_crisis.json

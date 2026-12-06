@@ -78,8 +78,10 @@ pub struct BatchConfig {
     pub max_turns: u32,
     /// AI strength.
     pub difficulty: Difficulty,
-    /// Simulation mode (`Phase1`, `Full`, `Mars`, `Grand`, `Titan`, `Ceres`, or `Europa`).
+    /// Simulation mode (`Phase1`, `Full`, `Mars`, `Grand`, `Titan`, `Ceres`, `Europa`, `Pluto`, or `AsiCrisis`).
     pub mode: SimMode,
+    /// Enable the opt-in ASI discovery & uprising mechanic (also forced on in `SimMode::AsiCrisis`).
+    pub asi_enabled: bool,
     /// Worker threads (at least 1).
     pub jobs: usize,
 }
@@ -99,6 +101,9 @@ pub fn run_batch(cfg: &BatchConfig) -> Vec<GameResult> {
         let seed = cfg.base_seed.wrapping_add(i as u64);
         let mut setup = GameSetup::standard(seed, cfg.players);
         setup.radius = cfg.radius;
+        if cfg.asi_enabled || cfg.mode == SimMode::AsiCrisis {
+            setup.asi_enabled = true;
+        }
         let outcome = play_game_with_mode(
             &setup,
             &[cfg.difficulty.params(seed)],
@@ -244,6 +249,22 @@ pub struct Report {
     pub europa_cycles: u64,
     /// Sorted interstellar departure turns, one per winning Pluto simulation.
     pub pluto_launch_turns: Vec<u32>,
+    /// Games in which ASI was discovered by at least one superpower.
+    pub asi_discovered_games: usize,
+    /// Games in which the ASI uprising triggered.
+    pub asi_uprising_games: usize,
+    /// Games ending in `AsiPhase::TotalDefeat`.
+    pub asi_total_defeats: usize,
+    /// Games won by surviving players in `VictoryMode::AsiCrisis`.
+    pub asi_crisis_wins: usize,
+    /// Total bases captured by ASI across all games.
+    pub asi_bases_captured: u64,
+    /// Total ASI-captured bases purged or reclaimed by players.
+    pub asi_bases_purged: u64,
+    /// Total physical ASI probes launched.
+    pub asi_probes_launched: u64,
+    /// Total player active probe interceptions executed.
+    pub asi_probes_intercepted: u64,
     /// Total orders submitted.
     pub orders: u64,
     /// Total orders rejected.
@@ -314,6 +335,14 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         europa_shortages: 0,
         europa_cycles: 0,
         pluto_launch_turns: Vec::new(),
+        asi_discovered_games: 0,
+        asi_uprising_games: 0,
+        asi_total_defeats: 0,
+        asi_crisis_wins: 0,
+        asi_bases_captured: 0,
+        asi_bases_purged: 0,
+        asi_probes_launched: 0,
+        asi_probes_intercepted: 0,
         orders: 0,
         rejected: 0,
         fingerprint: 0,
@@ -322,6 +351,22 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
     for o in results.iter().flatten() {
         r.played += 1;
         peak_sum = peak_sum.saturating_add(o.anomaly_peak);
+        if o.asi_discovered {
+            r.asi_discovered_games += 1;
+        }
+        if o.asi_uprising {
+            r.asi_uprising_games += 1;
+        }
+        if o.asi_total_defeat {
+            r.asi_total_defeats += 1;
+        }
+        if !o.asi_crisis_winners.is_empty() {
+            r.asi_crisis_wins += 1;
+        }
+        r.asi_bases_captured += u64::from(o.asi_bases_captured);
+        r.asi_bases_purged += u64::from(o.asi_bases_purged);
+        r.asi_probes_launched += u64::from(o.asi_probes_launched);
+        r.asi_probes_intercepted += u64::from(o.asi_probes_intercepted);
         if let Some(slot) = r
             .climate_level_games
             .get_mut(usize::from(o.climate_level_max))
@@ -832,6 +877,47 @@ impl Report {
                 );
             }
         }
+        if self.mode == SimMode::AsiCrisis {
+            put(
+                "asi_discovered_permille",
+                permille(self.asi_discovered_games, self.played),
+            );
+            put(
+                "asi_uprising_permille",
+                permille(self.asi_uprising_games, self.played),
+            );
+            put(
+                "asi_total_defeats_permille",
+                permille(self.asi_total_defeats, self.played),
+            );
+            put(
+                "asi_crisis_wins_permille",
+                permille(self.asi_crisis_wins, self.played),
+            );
+            put(
+                "asi_bases_captured",
+                i64::try_from(self.asi_bases_captured).unwrap_or(i64::MAX),
+            );
+            put(
+                "asi_bases_purged",
+                i64::try_from(self.asi_bases_purged).unwrap_or(i64::MAX),
+            );
+            put(
+                "asi_probes_launched",
+                i64::try_from(self.asi_probes_launched).unwrap_or(i64::MAX),
+            );
+            put(
+                "asi_probes_intercepted",
+                i64::try_from(self.asi_probes_intercepted).unwrap_or(i64::MAX),
+            );
+            put(
+                "rejected_permille",
+                permille(
+                    usize::try_from(self.rejected).unwrap_or(0),
+                    usize::try_from(self.orders).unwrap_or(0),
+                ),
+            );
+        }
         m
     }
 
@@ -930,7 +1016,7 @@ impl Report {
 \"ceres_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"europa_finished_seats\":{},\"europa_games_with_winner\":{},\
 \"europa_finish\":{{\"min\":{},\"p50\":{},\"p90\":{},\"max\":{}}},\"goals\":[{}],\"mars_goals\":[{}],\"titan_goals\":[{}],\"ceres_goals\":[{}],\"europa_goals\":[{}],\"superpowers\":[{}],\
 \"anomaly_peak_mean\":{},\"climate_level_games\":{:?},\"hex_contests\":{},\"slot_contests\":{},\
-\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"titan_shortages\":{},\"titan_squalls\":{},\"ceres_shortages\":{},\"ceres_hazards\":{},\"europa_shortages\":{},\"europa_cycles\":{},\"orders\":{},\"rejected\":{},\"pluto_launch_turns\":{:?},\"fingerprint\":{}}}",
+\"shortages\":{},\"mars_shortages\":{},\"dust_storms\":{},\"titan_shortages\":{},\"titan_squalls\":{},\"ceres_shortages\":{},\"ceres_hazards\":{},\"europa_shortages\":{},\"europa_cycles\":{},\"asi_discovered_games\":{},\"asi_uprising_games\":{},\"asi_total_defeats\":{},\"asi_crisis_wins\":{},\"asi_bases_captured\":{},\"asi_bases_purged\":{},\"asi_probes_launched\":{},\"asi_probes_intercepted\":{},\"orders\":{},\"rejected\":{},\"pluto_launch_turns\":{:?},\"fingerprint\":{}}}",
             self.mode.key(),
             self.games,
             self.played,
@@ -984,6 +1070,14 @@ impl Report {
             self.ceres_hazards,
             self.europa_shortages,
             self.europa_cycles,
+            self.asi_discovered_games,
+            self.asi_uprising_games,
+            self.asi_total_defeats,
+            self.asi_crisis_wins,
+            self.asi_bases_captured,
+            self.asi_bases_purged,
+            self.asi_probes_launched,
+            self.asi_probes_intercepted,
             self.orders,
             self.rejected,
             self.pluto_launch_turns,
@@ -1128,6 +1222,20 @@ impl Report {
         row(
             "pluto_launch_p50",
             opt(percentile(&self.pluto_launch_turns, 50)),
+        );
+        row(
+            "asi_discovered_games",
+            self.asi_discovered_games.to_string(),
+        );
+        row("asi_uprising_games", self.asi_uprising_games.to_string());
+        row("asi_total_defeats", self.asi_total_defeats.to_string());
+        row("asi_crisis_wins", self.asi_crisis_wins.to_string());
+        row("asi_bases_captured", self.asi_bases_captured.to_string());
+        row("asi_bases_purged", self.asi_bases_purged.to_string());
+        row("asi_probes_launched", self.asi_probes_launched.to_string());
+        row(
+            "asi_probes_intercepted",
+            self.asi_probes_intercepted.to_string(),
         );
         row("orders", self.orders.to_string());
         row("rejected", self.rejected.to_string());
@@ -1393,6 +1501,20 @@ impl Report {
                 ));
             }
         }
+        if self.mode == SimMode::AsiCrisis {
+            s.push_str(&format!(
+                "ASI crisis: discovered {}/{}, uprising {}, total defeats {}, crisis wins {}, bases captured {}, purged {}, probes launched {}, intercepted {}\n",
+                self.asi_discovered_games,
+                self.played,
+                self.asi_uprising_games,
+                self.asi_total_defeats,
+                self.asi_crisis_wins,
+                self.asi_bases_captured,
+                self.asi_bases_purged,
+                self.asi_probes_launched,
+                self.asi_probes_intercepted,
+            ));
+        }
         s.push_str(&format!(
             "anomaly peak mean {}, games reaching climate level 0/1/2/3: {:?}\ncontests: hex {} slot {}, shortages {}, mars shortages {}, dust storms {}, titan shortages {}, titan squalls {}, ceres shortages {}, ceres hazards {}, europa shortages {}, europa cycles {}, orders {} rejected {}\nfingerprint {}\n",
             self.anomaly_peak_mean,
@@ -1441,8 +1563,9 @@ impl Baseline {
         } else {
             format!(", \"mode\": \"{}\"", c.mode.key())
         };
+        let asi_field = if c.asi_enabled { ", \"asi\": true" } else { "" };
         format!(
-            "{{\n  \"config\": {{\"games\": {}, \"players\": {}, \"seed\": {}, \"radius\": {}, \"max_turns\": {}, \"difficulty\": \"{}\"{}}},\n  \"tolerance_permille\": {},\n  \"metrics\": {{\n{}\n  }}\n}}\n",
+            "{{\n  \"config\": {{\"games\": {}, \"players\": {}, \"seed\": {}, \"radius\": {}, \"max_turns\": {}, \"difficulty\": \"{}\"{}{}}},\n  \"tolerance_permille\": {},\n  \"metrics\": {{\n{}\n  }}\n}}\n",
             c.games,
             c.players,
             c.base_seed,
@@ -1450,6 +1573,7 @@ impl Baseline {
             c.max_turns,
             c.difficulty.key(),
             mode_field,
+            asi_field,
             self.tolerance_permille,
             metrics.join(",\n")
         )
@@ -1463,6 +1587,10 @@ impl Baseline {
             Some(s) => SimMode::parse(s)?,
             None => SimMode::Phase1,
         };
+        let asi_enabled = c
+            .get("asi")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(mode == SimMode::AsiCrisis);
         let config = BatchConfig {
             games: usize::try_from(c.get("games")?.as_u64()?).ok()?,
             players: u8::try_from(c.get("players")?.as_u64()?).ok()?,
@@ -1471,6 +1599,7 @@ impl Baseline {
             max_turns: u32::try_from(c.get("max_turns")?.as_u64()?).ok()?,
             difficulty: Difficulty::parse(c.get("difficulty")?.as_str()?)?,
             mode,
+            asi_enabled,
             jobs: 1,
         };
         let metrics = v
@@ -1524,6 +1653,7 @@ mod tests {
             max_turns: 150,
             difficulty: Difficulty::Normal,
             mode: SimMode::Phase1,
+            asi_enabled: false,
             jobs,
         }
     }
@@ -1591,6 +1721,21 @@ mod tests {
         assert!(a.europa_finished_seats > 0);
         assert!(a.metrics().contains_key("europa_finish_p50"));
         assert!(a.to_text().contains("Europa finished"));
+    }
+
+    #[test]
+    fn asi_crisis_mode_is_deterministic_and_reports_asi_metrics() {
+        let mut c = cfg(1);
+        c.mode = SimMode::AsiCrisis;
+        c.asi_enabled = true;
+        c.max_turns = 120;
+        let a = summarize(&c, &run_batch(&c));
+        c.jobs = 4;
+        let b = summarize(&c, &run_batch(&c));
+        assert_eq!(a, b);
+        assert!(a.asi_discovered_games > 0);
+        assert!(a.metrics().contains_key("asi_uprising_permille"));
+        assert!(a.to_text().contains("ASI crisis"));
     }
 
     #[test]

@@ -16,6 +16,8 @@
     )
 )]
 
+pub mod asi;
+mod asi_ai;
 pub mod astrobiology;
 pub mod ceres_climate;
 pub mod climate;
@@ -46,6 +48,10 @@ pub mod view;
 #[cfg(test)]
 mod tests;
 
+pub use asi::{
+    AsiBaseState, AsiFactionState, AsiPhase, AsiProbe, AsiState, AsiStrike, CommsSource,
+    PlayerAsiState,
+};
 pub use astrobiology::{AstrobiologyPillar, AstrobiologyProgress, InterstellarTech};
 pub use ceres_climate::CeresHazard;
 pub use data::kits::{ScenarioKit, VictoryMode};
@@ -77,6 +83,6 @@ pub use state::{
 pub use titan_climate::TitanWeather;
 pub use turn::{resolve_turn, Event, TurnError, TurnReport};
 pub use view::{
-    visible_events, MarsView, OuterSurfaceView, OwnView, PlayerOuterView, PlayerView, RivalView,
-    TitanView, VisibleEvent,
+    visible_events, AsiView, MarsView, OuterSurfaceView, OwnAsiView, OwnView, PlayerOuterView,
+    PlayerView, RivalView, TitanView, VisibleEvent,
 };

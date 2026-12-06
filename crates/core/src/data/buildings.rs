@@ -7,7 +7,7 @@ use crate::resources::{ResourceKind as R, Stock};
 use crate::state::StructureKind as K;
 
 /// Kinds a player can order on the Moon, in code order.
-pub const BUILDABLE: [K; 12] = [
+pub const BUILDABLE: [K; 14] = [
     K::Outpost,
     K::Habitat,
     K::SolarArray,
@@ -20,10 +20,12 @@ pub const BUILDABLE: [K; 12] = [
     K::Launchpad,
     K::MassDriver,
     K::Shipyard,
+    K::ComputeCore,
+    K::PointDefense,
 ];
 
 /// Kinds a player can order on Mars, in code order.
-pub const MARS_BUILDABLE: [K; 12] = [
+pub const MARS_BUILDABLE: [K; 14] = [
     K::Outpost,
     K::Habitat,
     K::SolarArray,
@@ -36,10 +38,12 @@ pub const MARS_BUILDABLE: [K; 12] = [
     K::Reactor,
     K::MarsLaunchpad,
     K::AtmoProcessor,
+    K::ComputeCore,
+    K::PointDefense,
 ];
 
 /// Kinds a player can order on Titan, in code order (SolarArray is excluded under DenseHaze).
-pub const TITAN_BUILDABLE: [K; 14] = [
+pub const TITAN_BUILDABLE: [K; 16] = [
     K::Outpost,
     K::Habitat,
     K::IceMiner,
@@ -54,10 +58,12 @@ pub const TITAN_BUILDABLE: [K; 14] = [
     K::AeroHub,
     K::OceanDrill,
     K::TitanSpaceport,
+    K::ComputeCore,
+    K::PointDefense,
 ];
 
 /// Kinds a player can order on Ceres, in code order.
-pub const CERES_BUILDABLE: [K; 13] = [
+pub const CERES_BUILDABLE: [K; 15] = [
     K::Outpost,
     K::Habitat,
     K::SolarArray,
@@ -71,10 +77,12 @@ pub const CERES_BUILDABLE: [K; 13] = [
     K::OrganicClayLab,
     K::SolarConcentrator,
     K::BeltDrydock,
+    K::ComputeCore,
+    K::PointDefense,
 ];
 
 /// Kinds a player can order on Europa, in code order (`SolarArray` is excluded under `JovianDim`).
-pub const EUROPA_BUILDABLE: [K; 13] = [
+pub const EUROPA_BUILDABLE: [K; 15] = [
     K::Outpost,
     K::IceMiner,
     K::Electrolyzer,
@@ -88,10 +96,12 @@ pub const EUROPA_BUILDABLE: [K; 13] = [
     K::CryobotDock,
     K::AstroBioLab,
     K::JovianLaunchpad,
+    K::ComputeCore,
+    K::PointDefense,
 ];
 
 /// All structure kinds that can stand on a surface map (the founding Base plus buildable kinds).
-pub const ALL: [K; 40] = [
+pub const ALL: [K; 42] = [
     K::Base,
     K::Outpost,
     K::Habitat,
@@ -132,7 +142,14 @@ pub const ALL: [K; 40] = [
     K::CryoCalderaTap,
     K::KuiperBeacon,
     K::InterstellarDrydock,
+    K::ComputeCore,
+    K::PointDefense,
 ];
+
+/// Whether `kind` is an ASI-era structure (requires `asi_enabled` in `GameSetup`).
+pub const fn is_asi_structure(kind: K) -> bool {
+    matches!(kind, K::ComputeCore | K::PointDefense)
+}
 
 /// Whether a player may order this kind (the founding Base cannot be built).
 pub const fn is_orderable(kind: K) -> bool {
@@ -156,6 +173,8 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::Launchpad
                 | K::MassDriver
                 | K::Shipyard
+                | K::ComputeCore
+                | K::PointDefense
         ),
         LayerId::Mars => matches!(
             kind,
@@ -171,6 +190,8 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::Reactor
                 | K::MarsLaunchpad
                 | K::AtmoProcessor
+                | K::ComputeCore
+                | K::PointDefense
         ),
         LayerId::Titan => matches!(
             kind,
@@ -188,6 +209,8 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::AeroHub
                 | K::OceanDrill
                 | K::TitanSpaceport
+                | K::ComputeCore
+                | K::PointDefense
         ),
         LayerId::Ceres => matches!(
             kind,
@@ -204,6 +227,8 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::OrganicClayLab
                 | K::SolarConcentrator
                 | K::BeltDrydock
+                | K::ComputeCore
+                | K::PointDefense
         ),
         LayerId::Europa => matches!(
             kind,
@@ -220,6 +245,8 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::CryobotDock
                 | K::AstroBioLab
                 | K::JovianLaunchpad
+                | K::ComputeCore
+                | K::PointDefense
         ),
         LayerId::Pluto => matches!(
             kind,
@@ -235,6 +262,8 @@ pub const fn available_on(kind: K, layer: LayerId) -> bool {
                 | K::CryoCalderaTap
                 | K::KuiperBeacon
                 | K::InterstellarDrydock
+                | K::ComputeCore
+                | K::PointDefense
         ),
         LayerId::Orbit => false,
     }
@@ -289,6 +318,8 @@ pub const fn cost(kind: K) -> Stock {
             .with(R::Hydrocarbons, 100)
             .with(R::Propellant, 130)
             .with(R::BioData, 80),
+        K::ComputeCore => Stock::ZERO.with(R::Minerals, 140).with(R::Credits, 160),
+        K::PointDefense => Stock::ZERO.with(R::Minerals, 90).with(R::Credits, 110),
     }
 }
 
@@ -313,7 +344,8 @@ pub const fn build_turns(kind: K) -> u8 {
         | K::RadiolysisCollector
         | K::TidalHarness
         | K::AstroBioLab
-        | K::GlacierExtractor => 2,
+        | K::GlacierExtractor
+        | K::PointDefense => 2,
         K::He3Extractor
         | K::Factory
         | K::Launchpad
@@ -327,7 +359,8 @@ pub const fn build_turns(kind: K) -> u8 {
         | K::CryobotDock
         | K::JovianLaunchpad
         | K::CryoCalderaTap
-        | K::KuiperBeacon => 3,
+        | K::KuiperBeacon
+        | K::ComputeCore => 3,
         K::InterstellarDrydock => 8,
         K::Shipyard => 5,
         K::MassDriver => 6,
@@ -388,7 +421,9 @@ pub const fn output(kind: K) -> Stock {
         | K::MarsLaunchpad
         | K::AtmoProcessor
         | K::TitanSpaceport
-        | K::JovianLaunchpad => Stock::ZERO,
+        | K::JovianLaunchpad
+        | K::ComputeCore
+        | K::PointDefense => Stock::ZERO,
     }
 }
 
@@ -437,6 +472,8 @@ pub const fn upkeep(kind: K) -> Stock {
         K::CryoCalderaTap => Stock::ZERO.with(R::Energy, 4),
         K::KuiperBeacon => Stock::ZERO.with(R::Energy, 4),
         K::InterstellarDrydock => Stock::ZERO.with(R::Energy, 8),
+        K::ComputeCore => Stock::ZERO.with(R::Energy, 8).with(R::Water, 2),
+        K::PointDefense => Stock::ZERO.with(R::Energy, 4),
         K::Outpost
         | K::SolarArray
         | K::GeothermalPlant
@@ -482,6 +519,11 @@ pub fn allowed_on(kind: K, tile: &Tile) -> bool {
         K::OceanDrill => has(DepositKind::CryoVent),
         K::OrganicClayLab => has(DepositKind::OrganicClay),
         K::TidalHarness => has(DepositKind::LineaeCrack),
+        K::ComputeCore => matches!(tile.terrain, Terrain::Plain | Terrain::Highland),
+        K::PointDefense => matches!(
+            tile.terrain,
+            Terrain::Plain | Terrain::Highland | Terrain::CraterRim
+        ),
         _ => true,
     }
 }

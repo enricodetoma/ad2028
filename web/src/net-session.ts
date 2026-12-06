@@ -56,6 +56,7 @@ export interface HostSessionOptions {
   seed: string;
   radius: number;
   victoryMode?: VictoryModeKey;
+  asiEnabled?: boolean;
   teams?: (number | null)[];
   /** Called after every resolved turn with the engine save (autosave). */
   onSave?(save: string): void;
@@ -141,11 +142,13 @@ export class HostSession implements GameSession {
       players: this.o.seatCount,
       seats,
       ...(this.o.victoryMode ? { victory_mode: this.o.victoryMode } : {}),
+      ...(this.o.asiEnabled || this.o.victoryMode === 'asi_crisis' ? { asi_enabled: true } : {}),
       ...(this.o.victoryMode === 'mars_scenario' ? { kit: 'mars_start' } : {}),
       ...(this.o.victoryMode === 'titan_scenario' ? { kit: 'titan_start' } : {}),
       ...(this.o.victoryMode === 'ceres_scenario' ? { kit: 'ceres_start' } : {}),
       ...(this.o.victoryMode === 'europa_scenario' ? { kit: 'europa_start' } : {}),
       ...(this.o.victoryMode === 'pluto_scenario' ? { kit: 'pluto_start' } : {}),
+      ...(this.o.victoryMode === 'asi_crisis' ? { kit: 'asi_crisis' } : {}),
       ...(this.o.teams ? { teams: this.o.teams } : this.teamsFromLobby()),
     };
     this.coordinator = new HostCoordinator({

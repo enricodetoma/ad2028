@@ -94,11 +94,13 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) {
                 .count(),
         )
         .unwrap_or(0);
-        let gain = processors
+        let raw_gain = processors
             .saturating_mul(tables::ATMO_PER_PROCESSOR)
             .saturating_mul(atmo_pm)
             / 1000
             + mirrors.saturating_mul(tables::ATMO_PER_MIRROR);
+        let asi_pm = crate::asi::science_permille(state, id, Some(crate::layer::LayerId::Mars));
+        let gain = raw_gain.saturating_mul(asi_pm) / 1000;
         if gain > 0 {
             if let Some(p) = state.players.get_mut(pi) {
                 p.mars_goals.atmo_contributed = p.mars_goals.atmo_contributed.saturating_add(gain);

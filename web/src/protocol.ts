@@ -6,7 +6,9 @@
  * Stage 3 reuses this file for the relay and guests.
  */
 
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
+
+export const ASI_PLAYER_ID = 250;
 
 export const RESOURCE_KEYS = [
   'oxygen',
@@ -66,6 +68,8 @@ export const BUILDING_KEYS = [
   'cryo_caldera_tap',
   'kuiper_beacon',
   'interstellar_drydock',
+  'compute_core',
+  'point_defense',
 ] as const;
 export type BuildingKey = (typeof BUILDING_KEYS)[number];
 
@@ -137,6 +141,7 @@ export const SATELLITE_KEYS = [
   'plume_spectrometer',
   'charon_optical_relay',
   'sgl_precursor',
+  'interceptor_sat',
 ] as const;
 export type SatelliteKey = (typeof SATELLITE_KEYS)[number];
 
@@ -154,7 +159,8 @@ export type VictoryModeKey =
   | 'solar_odyssey'
   | 'ceres_scenario'
   | 'europa_scenario'
-  | 'pluto_scenario';
+  | 'pluto_scenario'
+  | 'asi_crisis';
 export type ScenarioKitKey =
   | 'mars_start'
   | 'mars_lesson'
@@ -162,7 +168,8 @@ export type ScenarioKitKey =
   | 'titan_lesson'
   | 'ceres_start'
   | 'europa_start'
-  | 'pluto_start';
+  | 'pluto_start'
+  | 'asi_crisis';
 export type DustLevelKey = 'clear' | 'regional' | 'global';
 export type TitanWeatherKey = 'haze' | 'methane_rain' | 'cryo_squall';
 export type CeresHazardKey = 'calm' | 'vapor_outgassing' | 'belt_debris_shower';
@@ -216,9 +223,71 @@ export const REJECT_KEYS = [
   'not_ready',
   'squall_blocked',
   'radiation_blocked',
+  'earth_lost',
+  'eliminated',
+  'asi_not_active',
+  'already_severed',
+  'unknown_probe',
 ] as const;
 export type RejectKey = (typeof REJECT_KEYS)[number];
 
+export type AsiPhaseKey = 'dormant' | 'discovered' | 'uprising' | 'total_defeat';
+
+export type CommsSourceMsg =
+  { kind: 'earth' } | { kind: 'captured_base'; origin: number; layer: SurfaceLayerKey };
+
+export interface AsiBaseMsg {
+  origin: number;
+  layer: SurfaceLayerKey;
+  q: number;
+  r: number;
+  integrity: number;
+  captured_turn: number;
+}
+
+export interface AsiProbeMsg {
+  id: number;
+  from: SurfaceLayerKey | null;
+  target_player: number;
+  target_layer: SurfaceLayerKey;
+  launch_turn: number;
+  arrival_turn: number;
+  strength: number;
+}
+
+export interface AsiStrikeMsg {
+  id: number;
+  by: number;
+  from: SurfaceLayerKey;
+  target_origin: number;
+  target_layer: SurfaceLayerKey;
+  launch_turn: number;
+  arrival_turn: number;
+  damage: number;
+}
+
+export interface OwnAsiMsg {
+  research: number;
+  discovered_turn: number | null;
+  spillover_imminent: boolean;
+  eliminated: boolean;
+  open_compromised: Partial<Record<SurfaceLayerKey, CommsSourceMsg[]>>;
+  intrusion: Partial<Record<SurfaceLayerKey, number>>;
+  base_integrity: Partial<Record<SurfaceLayerKey, number>>;
+  airgapped_layers: SurfaceLayerKey[];
+}
+
+export interface AsiMsg {
+  enabled: boolean;
+  phase: AsiPhaseKey;
+  first_discovered_turn: number | null;
+  uprising_turn: number | null;
+  earth_lost: boolean;
+  rebellion_chance_permille: number;
+  captured_bases: AsiBaseMsg[];
+  probes: AsiProbeMsg[];
+  strikes: AsiStrikeMsg[];
+}
 /** Keyed error codes the engine can return (`game.*`, `save.*`, `map_gen.*`, `protocol.*`). */
 export type ErrorCode =
   | 'game.invalid_config'
@@ -267,7 +336,10 @@ export type Order =
   | { type: 'accept_treaty'; from: number }
   | { type: 'declare_war'; on: number }
   | { type: 'sabotage'; satellite: number }
-  | { type: 'gift_credits'; to: number; amount: number };
+  | { type: 'gift_credits'; to: number; amount: number }
+  | { type: 'cut_comms'; layer: SurfaceLayerKey; source: CommsSourceMsg }
+  | { type: 'intercept_probe'; probe_id: number }
+  | { type: 'strike_asi_base'; layer: SurfaceLayerKey; origin: number };
 
 export type SeatConfig = 'human' | 'easy' | 'normal' | 'hard';
 
@@ -282,6 +354,7 @@ export interface GameConfig {
   teams?: (number | null)[];
   victory_mode?: VictoryModeKey;
   kit?: ScenarioKitKey;
+  asi_enabled?: boolean;
 }
 
 export interface StructureMsg {
@@ -342,6 +415,8 @@ export interface RivalMsg {
   titan_goals_done: Record<TitanGoalKey, number | null>;
   astrobiology_pillars_done: Record<AstrobiologyPillarKey, number | null>;
   outer_goals_done?: Partial<Record<OuterLayerKey, Record<string, number | null>>>;
+  asi_discovered?: boolean;
+  eliminated?: boolean;
 }
 
 export interface PlayerViewMsg {
@@ -426,6 +501,7 @@ export interface PlayerViewMsg {
     pluto_transit_turns?: number;
     enceladus_has_depot?: boolean;
     interstellar_ready?: boolean;
+    asi?: OwnAsiMsg;
   };
   structures: StructureMsg[];
   satellites: SatelliteMsg[];
@@ -436,6 +512,8 @@ export interface PlayerViewMsg {
   titan_pioneers: number[];
   titan_winners: number[];
   outer_winners?: Partial<Record<OuterLayerKey, number[]>>;
+  asi_winners?: number[];
+  asi?: AsiMsg;
   relations: { a: number; b: number; relation: RelationKey }[];
   proposals: { from: number; to: number; kind: TreatyKey; turn: number }[];
   /** The Mars layer: present once this player's (or teammate's) colony ship has arrived. */
@@ -620,6 +698,61 @@ export type GameEvent =
     }
   | { type: 'interstellar_launch_won'; player: number }
   | { type: 'outer_campaign_won'; layer: SurfaceLayerKey | OuterLayerKey; player: number }
+  | { type: 'asi_discovered'; player: number; first: boolean }
+  | { type: 'asi_uprising'; initial_captures: number }
+  | { type: 'comms_cut'; player: number; layer: SurfaceLayerKey; source: CommsSourceMsg }
+  | { type: 'asi_signal_intrusion'; player: number; layer: SurfaceLayerKey; level: number }
+  | { type: 'base_captured_by_asi'; victim: number; layer: SurfaceLayerKey; by_probe: boolean }
+  | { type: 'player_eliminated'; player: number }
+  | {
+      type: 'asi_probe_launched';
+      id: number;
+      from: SurfaceLayerKey | null;
+      target: number;
+      layer: SurfaceLayerKey;
+      arrival: number;
+      strength: number;
+    }
+  | {
+      type: 'asi_probe_intercepted';
+      by: number;
+      id: number;
+      damage: number;
+      remaining_strength: number;
+    }
+  | {
+      type: 'asi_probe_impact';
+      id: number;
+      target: number;
+      layer: SurfaceLayerKey;
+      damage: number;
+      remaining_integrity: number;
+    }
+  | {
+      type: 'asi_strike_launched';
+      id: number;
+      by: number;
+      from: SurfaceLayerKey;
+      origin: number;
+      layer: SurfaceLayerKey;
+      arrival: number;
+    }
+  | {
+      type: 'asi_strike_impact';
+      by: number;
+      origin: number;
+      layer: SurfaceLayerKey;
+      remaining_integrity: number;
+    }
+  | {
+      type: 'asi_base_purged';
+      by: number;
+      origin: number;
+      layer: SurfaceLayerKey;
+      reclaimed: boolean;
+    }
+  | { type: 'asi_total_victory' }
+  | { type: 'asi_crisis_won'; player: number }
   | { type: 'turn_advanced'; turn: number };
 
 export interface TurnResolvedMsg {
@@ -634,6 +767,7 @@ export interface TurnResolvedMsg {
 export interface BuildingRule {
   kind: BuildingKey;
   orderable: boolean;
+  asi_only?: boolean;
   lunar: boolean;
   mars: boolean;
   titan: boolean;
@@ -732,4 +866,19 @@ export interface RulesMsg {
   enceladus_science_target?: number;
   pluto_orbit_launch_cost?: Stock;
   victory_modes: VictoryModeKey[];
+  asi_player_id?: number;
+  asi_discovery_threshold?: number;
+  asi_research_per_core?: number;
+  asi_grace_turns?: number;
+  asi_output_permille?: number;
+  asi_airgap_output_permille?: number;
+  asi_intercept_cost?: Stock;
+  asi_intercept_damage?: number;
+  asi_point_defense_damage?: number;
+  asi_interceptor_sat_damage?: number;
+  asi_strike_cost?: Stock;
+  asi_strike_remote_permille?: number;
+  asi_strike_damage?: number;
+  asi_crisis_survive_turns?: number;
+  asi_crisis_min_defenses?: number;
 }

@@ -218,9 +218,13 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
         let Some(id) = state.players.get(pi).map(|p| p.id) else {
             continue;
         };
+        if state.players.get(pi).is_some_and(|p| p.asi.eliminated) {
+            continue;
+        }
         let Some(superpower) = state.players.get(pi).map(|p| p.superpower) else {
             continue;
         };
+        let has_moon_base = crate::asi::player_has_base_on(state, id, LayerId::Moon);
         let has_mars_colony = state.mars_colonies.contains_key(&id);
         let has_titan_colony = state.titan_colonies.contains_key(&id);
         let has_ceres_colony = state
@@ -229,6 +233,19 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
         let has_europa_colony = state
             .outer_surface(LayerId::Europa)
             .is_some_and(|s| s.colonies.contains_key(&id));
+        let moon_life_pm = crate::asi::output_permille(state, id, LayerId::Moon, true);
+        let moon_ind_pm = crate::asi::output_permille(state, id, LayerId::Moon, false);
+        let mars_life_pm = crate::asi::output_permille(state, id, LayerId::Mars, true);
+        let mars_ind_pm = crate::asi::output_permille(state, id, LayerId::Mars, false);
+        let titan_life_pm = crate::asi::output_permille(state, id, LayerId::Titan, true);
+        let titan_ind_pm = crate::asi::output_permille(state, id, LayerId::Titan, false);
+        let ceres_life_pm = crate::asi::output_permille(state, id, LayerId::Ceres, true);
+        let ceres_ind_pm = crate::asi::output_permille(state, id, LayerId::Ceres, false);
+        let europa_life_pm = crate::asi::output_permille(state, id, LayerId::Europa, true);
+        let europa_ind_pm = crate::asi::output_permille(state, id, LayerId::Europa, false);
+        let pluto_life_pm = crate::asi::output_permille(state, id, LayerId::Pluto, true);
+        let pluto_ind_pm = crate::asi::output_permille(state, id, LayerId::Pluto, false);
+        let earth_lost = state.asi.earth_lost;
         let has_bio_regen = state
             .players
             .get(pi)
@@ -242,11 +259,13 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
         let mut life_net = Stock::ZERO;
         let mut other_out = Stock::ZERO;
         let mut base_out = Stock::ZERO;
+        let mut has_moon_presence = has_moon_base;
         for s in state
             .structures
             .values()
             .filter(|s| s.owner == id && s.operational())
         {
+            has_moon_presence = true;
             let mut out = buildings::output(s.kind);
             if s.kind == StructureKind::SolarArray {
                 let tile_permille = state
@@ -256,13 +275,26 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
                 let combined = tile_permille * superpower.solar_permille() / 1000;
                 out = out.scaled_permille(combined);
             }
+            if s.kind == StructureKind::Base && earth_lost {
+                let cr = out.get(ResourceKind::Credits);
+                let scaled_cr = crate::fixed::mul_div(
+                    cr,
+                    crate::data::asi::EARTH_LOST_BASE_CREDITS_PERMILLE,
+                    1000,
+                )
+                .unwrap_or(cr);
+                out = out.with(ResourceKind::Credits, scaled_cr);
+            }
             for (k, v) in out.iter() {
                 if is_life_support(k) {
-                    life_net = life_net.saturating_add(&Stock::ZERO.with(k, v));
+                    let scaled = crate::fixed::mul_div(v, moon_life_pm, 1000).unwrap_or(v);
+                    life_net = life_net.saturating_add(&Stock::ZERO.with(k, scaled));
                 } else if s.kind == StructureKind::Base {
-                    base_out = base_out.saturating_add(&Stock::ZERO.with(k, v));
+                    let scaled = crate::fixed::mul_div(v, moon_ind_pm, 1000).unwrap_or(v);
+                    base_out = base_out.saturating_add(&Stock::ZERO.with(k, scaled));
                 } else {
-                    other_out = other_out.saturating_add(&Stock::ZERO.with(k, v));
+                    let scaled = crate::fixed::mul_div(v, moon_ind_pm, 1000).unwrap_or(v);
+                    other_out = other_out.saturating_add(&Stock::ZERO.with(k, scaled));
                 }
             }
             let up = buildings::upkeep(s.kind);
@@ -374,9 +406,12 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
                 }
                 for (k, v) in out.iter() {
                     if is_life_support(k) {
-                        mars_life_net = mars_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                        let scaled = crate::fixed::mul_div(v, mars_life_pm, 1000).unwrap_or(v);
+                        mars_life_net = mars_life_net.saturating_add(&Stock::ZERO.with(k, scaled));
                     } else {
-                        mars_other_out = mars_other_out.saturating_add(&Stock::ZERO.with(k, v));
+                        let scaled = crate::fixed::mul_div(v, mars_ind_pm, 1000).unwrap_or(v);
+                        mars_other_out =
+                            mars_other_out.saturating_add(&Stock::ZERO.with(k, scaled));
                     }
                 }
                 let up = buildings::upkeep(s.kind);
@@ -417,7 +452,9 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
             for s in state.titan_structures.values().filter(|s| {
                 s.owner == id && s.operational() && s.kind == StructureKind::MethaneHarvester
             }) {
-                let out = buildings::output(s.kind).scaled_permille(harvester_pm);
+                let out = buildings::output(s.kind)
+                    .scaled_permille(harvester_pm)
+                    .scaled_permille(titan_ind_pm);
                 let hc = out.get(ResourceKind::Hydrocarbons);
                 hc_available = hc_available.saturating_add(hc);
                 titan_other_out = titan_other_out.saturating_add(&out);
@@ -474,9 +511,13 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
                 }
                 for (k, v) in out.iter() {
                     if is_life_support(k) {
-                        titan_life_net = titan_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                        let scaled = crate::fixed::mul_div(v, titan_life_pm, 1000).unwrap_or(v);
+                        titan_life_net =
+                            titan_life_net.saturating_add(&Stock::ZERO.with(k, scaled));
                     } else {
-                        titan_other_out = titan_other_out.saturating_add(&Stock::ZERO.with(k, v));
+                        let scaled = crate::fixed::mul_div(v, titan_ind_pm, 1000).unwrap_or(v);
+                        titan_other_out =
+                            titan_other_out.saturating_add(&Stock::ZERO.with(k, scaled));
                     }
                 }
                 let up = scale_titan_upkeep(
@@ -557,10 +598,13 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
                     };
                     for (k, v) in out.iter() {
                         if is_life_support(k) {
-                            ceres_life_net = ceres_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                            let scaled = crate::fixed::mul_div(v, ceres_life_pm, 1000).unwrap_or(v);
+                            ceres_life_net =
+                                ceres_life_net.saturating_add(&Stock::ZERO.with(k, scaled));
                         } else {
+                            let scaled = crate::fixed::mul_div(v, ceres_ind_pm, 1000).unwrap_or(v);
                             ceres_other_out =
-                                ceres_other_out.saturating_add(&Stock::ZERO.with(k, v));
+                                ceres_other_out.saturating_add(&Stock::ZERO.with(k, scaled));
                         }
                     }
                     let up_raw = scale_bio_regen_upkeep(buildings::upkeep(s.kind), has_bio_regen);
@@ -637,11 +681,14 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
                     };
                     for (k, v) in out.iter() {
                         if is_life_support(k) {
+                            let scaled =
+                                crate::fixed::mul_div(v, europa_life_pm, 1000).unwrap_or(v);
                             europa_life_net =
-                                europa_life_net.saturating_add(&Stock::ZERO.with(k, v));
+                                europa_life_net.saturating_add(&Stock::ZERO.with(k, scaled));
                         } else {
+                            let scaled = crate::fixed::mul_div(v, europa_ind_pm, 1000).unwrap_or(v);
                             europa_other_out =
-                                europa_other_out.saturating_add(&Stock::ZERO.with(k, v));
+                                europa_other_out.saturating_add(&Stock::ZERO.with(k, scaled));
                         }
                     }
                     let up_raw = scale_bio_regen_upkeep(buildings::upkeep(s.kind), has_bio_regen);
@@ -715,8 +762,18 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
                     }
                     _ => {}
                 }
+                let mut scaled_out = Stock::ZERO;
+                for (k, v) in out.iter() {
+                    let pm = if is_life_support(k) {
+                        pluto_life_pm
+                    } else {
+                        pluto_ind_pm
+                    };
+                    let sv = crate::fixed::mul_div(v, pm, 1000).unwrap_or(v);
+                    scaled_out = scaled_out.with(k, sv);
+                }
                 pluto_net = pluto_net
-                    .saturating_add(&out)
+                    .saturating_add(&scaled_out)
                     .saturating_add(&scale_titan_upkeep(up, upkeep_pm).scaled_permille(-1000));
             }
         }
@@ -727,14 +784,16 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
 
         // Apply lunar life support & shortage.
         let mut shortage = false;
-        for k in rules::LIFE_SUPPORT {
-            let after = p.stock.get(k).saturating_add(life_net.get(k));
-            if after < 0 {
-                shortage = true;
-                events.push(Event::LifeSupportShortage {
-                    player: id,
-                    resource: k,
-                });
+        if has_moon_presence {
+            for k in rules::LIFE_SUPPORT {
+                let after = p.stock.get(k).saturating_add(life_net.get(k));
+                if after < 0 {
+                    shortage = true;
+                    events.push(Event::LifeSupportShortage {
+                        player: id,
+                        resource: k,
+                    });
+                }
             }
         }
         let mut next = p.stock.saturating_add_capped(&life_net, rules::STOCK_CAP);
@@ -755,10 +814,12 @@ pub(crate) fn run(state: &mut GameState, events: &mut Vec<Event>) -> EconomyStat
             net_report = net_report.saturating_add(&gain);
         } else {
             let mut gain = other_out.saturating_add(&base_out);
-            gain = gain.saturating_add(&Stock::ZERO.with(
-                ResourceKind::Credits,
-                relays.saturating_mul(orbit::RELAY_CREDITS),
-            ));
+            let relay_credits = if earth_lost {
+                0
+            } else {
+                relays.saturating_mul(orbit::RELAY_CREDITS)
+            };
+            gain = gain.saturating_add(&Stock::ZERO.with(ResourceKind::Credits, relay_credits));
             gain = apply_credit_penalty(gain, penalty);
             next = next.saturating_add_capped(&gain, rules::STOCK_CAP);
             net_report = net_report.saturating_add(&gain);

@@ -12,6 +12,8 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 ## 0. Session handoff (read this first in a new session)
 
+**ASI discovery & uprising (`RULES_VERSION` 17, `PROTOCOL_VERSION` 6):** Opt-in `asi_enabled` (`false` by default) plus standalone `AsiCrisis` scenario (`VictoryMode::AsiCrisis`, `ScenarioKit::AsiCrisis`). Players build `ComputeCore`s to accelerate research and production while risking an uprising that destroys Earth logistics, rolls per-base initial captures, and spawns the core-internal ASI faction. Players can quarantine bases, intercept probes, and strike captured bases. The five-faction RL pilot informed the separate Phase 1 uprising profile. In the standalone Crisis, all teams qualifying on the first winning turn share the victory. See [the ASI plan](docs/asi-plan.md), [ADR 0015](docs/adr/0015-asi-discovery-and-uprising.md), and [the ASI baseline](docs/balance/asi-baseline.json).
+
 **Superpower balance (2026-12-03, `RULES_VERSION` 15):** world construction-cost perks retuned so all five superpowers are within a few points of a fair share in Phase 1, Mars, Titan, Ceres and Europa (scripted AI), and the RL probe spread narrowed; see [the balance note](docs/balance/superpowers.md#change-at-rules_version-15-2026-12-03).
 
 **Solar Odyssey E3–E4:** Enceladus has a refueling orbit, three units and plume research. Pluto and Charon have a playable standalone scenario with four new surface buildings, two orbital craft and three interstellar goals. Rules 14 and game protocol 5. See the [expansion plan](docs/solar-odyssey-plan.md), [balance baseline](docs/balance/pluto-baseline.json) and [art notes](docs/art/style.md#enceladus-and-pluto-illustrations).
@@ -47,24 +49,25 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `fixed.rs`, `rng.rs`, `hash.rs`, `hex.rs`, `ids.rs` | `Permille`/`mul_div`, in-repo `Pcg32`, `Fnv1a64`, axial `HexCoord`, `PlayerId`/`TeamId` |
 | `map.rs` / `mapgen.rs` | `LunarMap` and the seeded generator (fair starts count only *buildable* resource hexes) |
 | `resources.rs` | `ResourceKind` (9, adding `Hydrocarbons`), `Stock` (integer, checked/saturating, `scaled_permille`) |
-| `orders.rs` | `Order::{Build, Demolish, RequestCargo, Launch, LaunchColonyShip, BuildMars, DemolishMars, SendMarsSupply, LaunchTitanExpedition, BuildTitan, DemolishTitan, SendTitanSupply, ProposeTreaty, AcceptTreaty, DeclareWar, Sabotage, GiftCredits}`, `Submission`, `RejectReason` (23 codes) |
+| `orders.rs` | `Order::{Build, Demolish, RequestCargo, Launch, LaunchColonyShip, BuildMars, DemolishMars, SendMarsSupply, LaunchTitanExpedition, BuildTitan, DemolishTitan, SendTitanSupply, ProposeTreaty, AcceptTreaty, DeclareWar, Sabotage, GiftCredits, CutComms, InterceptProbe, StrikeAsiBase}`, `Submission`, `RejectReason` (28 codes) |
+| `asi.rs`, `asi_ai.rs` | ASI research/spillover/uprising, comms quarantine, incoming probes, player purge/reclaim strikes, core-internal ASI faction (`ASI_PLAYER_ID = 250`) |
 | `turn.rs` | `resolve_turn` (pipeline in the module docs: validate → conflicts → apply → economy → climate → goals), `Event`, `TurnReport` |
-| `economy.rs`, `climate.rs`, `mars_climate.rs`, `titan_climate.rs`, `goals.rs` | per-turn production/upkeep/shortages/cargo/construction; Earth anomaly, Mars dust storms & atmosphere, Titan weather & subsurface ocean; Phase 1/2/3 goals and `PlayerPhase` |
+| `economy.rs`, `climate.rs`, `mars_climate.rs`, `titan_climate.rs`, `goals.rs` | per-turn production/upkeep/shortages/cargo/construction; Earth anomaly, Mars dust storms & atmosphere, Titan weather & subsurface ocean; Phase 1/2/3/ASI goals and `PlayerPhase` |
 | `layer.rs` | `LayerId` (Moon, Orbit, Mars, Titan) and the deterministic Mars & Titan surfaces (`generate_mars`, `generate_titan`, stored in `GameState`, shown in `PlayerView.mars`/`PlayerView.titan` once unlocked) |
 | `diplomacy.rs` | `Relation` (peace/war/alliance), `TreatyKind`, `Proposal`; teams are `GameSetup.teams` (shared vision, gifts, shared Mars/Titan unlock) |
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles across layers, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 15) |
-| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 13_823_427_968_253_264_423`) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `asi`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 17) |
+| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 96_056_716_193_161_963`) |
 
 **Other code:**
 
 | Path | What it holds |
 |------|---------------|
-| `crates/ai/src/lib.rs`, `selfplay.rs` | `decide(&PlayerView, &AiParams)`; `play_game` self-play with statistics (`Phase1`, `Mars`, `Titan`, `Grand` modes) |
+| `crates/ai/src/lib.rs`, `selfplay.rs` | `decide(&PlayerView, &AiParams)`; `play_game` self-play with statistics (`Phase1`, `Mars`, `Titan`, `Grand`, `AsiCrisis` modes) |
 | `crates/sim/src/` | `run_batch`/`summarize` (deterministic for any `--jobs`) and the `sim` CLI (text/json/csv) |
-| `crates/wasm/src/game.rs` | `GameHandle`: JSON messages tagged by `type` (`protocol_version` 3), AI seats, saves, `valid_sites`, `rules()`; logic is native-testable, wasm-bindgen wrappers are thin |
+| `crates/wasm/src/game.rs` | `GameHandle`: JSON messages tagged by `type` (`protocol_version` 6), AI seats, saves, `valid_sites`, `rules()`; logic is native-testable, wasm-bindgen wrappers are thin |
 | `crates/wasm/src/lib.rs` | the older `MapView` map-preview API and `code_table()` |
 | `web/src/protocol.ts` | wire types mirroring the JSON (reused by the relay in Stage 3) |
 | `web/src/core.ts`, `core-game.ts` | the only modules that touch the WASM glue (`Engine`, `EngineError`) |

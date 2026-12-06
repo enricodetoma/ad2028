@@ -109,3 +109,48 @@ def test_expert_actions_are_legal_and_bc_runs() -> None:
     state = torch.load(summary["checkpoint"], map_location="cpu", weights_only=True)
     model = SpatialActorCritic(radius=12, conv_channels=8, scalar_hidden=16)
     model.load_state_dict(state["model"])
+
+
+def test_asi_disabled_masks_asi_actions_and_buildings() -> None:
+    spec = EnvSpec(num_envs=1, radius=12, max_turns=20, asi_enabled=False, asi_crisis=False)
+    vec = Ad2028VecEnv(spec)
+    m, sc, mk = vec.reset([42])
+    assert m.shape[1] == 35
+    assert sc.shape[1] == 116
+    h = vec.num_hexes
+    spatial = _rust.NUM_SPATIAL_CHANNELS * h
+    for ch in (12, 13):
+        assert not mk[0, ch * h : (ch + 1) * h].any()
+    for off in (4, 7, 8, 9):
+        assert mk[0, spatial + off] == False  # noqa: E712
+
+
+def test_asi_crisis_env_steps_and_model_forward() -> None:
+    spec = EnvSpec(
+        num_envs=2,
+        radius=12,
+        max_turns=35,
+        opponent_difficulty="normal",
+        expert_difficulty="normal",
+        asi_enabled=True,
+        asi_crisis=True,
+    )
+    vec = Ad2028VecEnv(spec)
+    m, sc, mk = vec.reset([42, 43])
+    assert sc[0, 91] == 1.0  # asi.enabled flag
+    model = SpatialActorCritic(radius=12, conv_channels=16, scalar_hidden=32)
+
+    val_rej = 0
+    for _ in range(90):
+        acts = vec.expert_actions()
+        assert all(mk[i, acts[i]] for i in range(2))
+        with torch.no_grad():
+            a_t, lp, ent, val = model.get_action_and_value(
+                torch.from_numpy(m), torch.from_numpy(sc), torch.from_numpy(mk)
+            )
+            assert torch.isfinite(lp).all() and torch.isfinite(ent).all() and torch.isfinite(val).all()
+            assert all(mk[i, int(a_t[i].item())] for i in range(2))
+        m, sc, mk, _, _, _, _, infos = vec.step(acts, auto_reset=True)
+        for info in infos:
+            val_rej += int(info["validation_rejections"])
+    assert val_rej == 0

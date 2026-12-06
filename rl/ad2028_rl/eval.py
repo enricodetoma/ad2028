@@ -29,6 +29,8 @@ BUILD_NAMES = [
     "launchpad",
     "mass_driver",
     "shipyard",
+    "compute_core",
+    "point_defense",
 ]
 
 
@@ -112,6 +114,25 @@ def summarize_episodes(episodes: list[dict[str, Any]]) -> dict[str, Any]:
             sum(e["validation_rejections"] for e in episodes)
         )
         out["conflict_rejections_total"] = int(sum(e["conflict_rejections"] for e in episodes))
+        if "asi_uprising" in episodes[0]:
+            out["asi_discovered_rate"] = round(
+                float(np.mean([1.0 if e.get("asi_discovered") else 0.0 for e in episodes])), 4
+            )
+            out["asi_uprising_rate"] = round(
+                float(np.mean([1.0 if e.get("asi_uprising") else 0.0 for e in episodes])), 4
+            )
+            out["asi_total_defeat_rate"] = round(
+                float(np.mean([1.0 if e.get("asi_total_defeat") else 0.0 for e in episodes])), 4
+            )
+            out["asi_crisis_win_rate"] = round(
+                float(np.mean([1.0 if e.get("asi_crisis_won") else 0.0 for e in episodes])), 4
+            )
+            out["asi_bases_purged_mean"] = round(
+                float(np.mean([e.get("asi_bases_purged", 0) for e in episodes])), 2
+            )
+            out["asi_probes_intercepted_mean"] = round(
+                float(np.mean([e.get("asi_probes_intercepted", 0) for e in episodes])), 2
+            )
     return out
 
 
@@ -215,6 +236,8 @@ def main() -> None:
     p.add_argument("--num-envs", type=int, default=8)
     p.add_argument("--agent-sp", type=str, default="usa")
     p.add_argument("--opp-sp", type=str, default="usa")
+    p.add_argument("--asi-enabled", action="store_true")
+    p.add_argument("--asi-crisis", action="store_true")
     p.add_argument("--out-json", type=str, default=None)
     p.add_argument("--out-md", type=str, default=None)
     p.add_argument(
@@ -232,6 +255,8 @@ def main() -> None:
         agent_superpower=args.agent_sp,
         opponent_superpower=args.opp_sp,
         opponent_difficulty=args.opponent,
+        asi_enabled=bool(args.asi_enabled or args.asi_crisis),
+        asi_crisis=bool(args.asi_crisis),
     )
     if args.checkpoint:
         ckpt = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
@@ -244,6 +269,10 @@ def main() -> None:
             agent_superpower=args.agent_sp or saved_env["agent_superpower"],
             opponent_superpower=args.opp_sp or saved_env["opponent_superpower"],
             opponent_difficulty=args.opponent,
+            asi_enabled=bool(
+                args.asi_enabled or args.asi_crisis or saved_env.get("asi_enabled", False)
+            ),
+            asi_crisis=bool(args.asi_crisis or saved_env.get("asi_crisis", False)),
         )
         model = SpatialActorCritic(
             radius=spec.radius,
@@ -263,6 +292,8 @@ def main() -> None:
         seat1_superpower=spec.opponent_superpower,
         seat0_difficulty=args.scripted_baseline,
         seat1_difficulty=args.opponent,
+        asi_enabled=spec.asi_enabled,
+        asi_crisis=spec.asi_crisis,
     )
 
     report = {

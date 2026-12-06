@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use ad2028_ai::{decide, AiParams};
+use ad2028_core::data::asi as asi_tables;
 use ad2028_core::data::buildings;
 use ad2028_core::data::ceres_climate;
 use ad2028_core::data::climate as climate_tables;
@@ -18,16 +19,16 @@ use ad2028_core::data::rules;
 use ad2028_core::data::titan_climate;
 use ad2028_core::{
     visible_events, AstrobiologyPillar, AstrobiologyProgress, CeresGoalId, CeresHazard,
-    EuropaCycle, EuropaGoalId, Event, Game, GameSetup, GoalId, HexCoord, InterstellarTech, LayerId,
-    MarsGoalId, OrbitalNode, Order, PlayerId, PlayerOuterView, PlayerView, ResourceKind,
-    SatelliteKind, ScenarioKit, Stock, Submission, Superpower, TitanGoalId, TreatyKind,
-    VictoryMode,
+    CommsSource, EuropaCycle, EuropaGoalId, Event, Game, GameSetup, GoalId, HexCoord,
+    InterstellarTech, LayerId, MarsGoalId, OrbitalNode, Order, PlayerId, PlayerOuterView,
+    PlayerView, ResourceKind, SatelliteKind, ScenarioKit, Stock, Submission, Superpower,
+    TitanGoalId, TreatyKind, VictoryMode,
 };
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 
 /// Wire protocol version carried by every message; peers must match.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Who controls a seat.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +89,26 @@ fn hex_of(v: &Value) -> Option<HexCoord> {
 
 fn player_of(v: &Value, key: &str) -> Option<PlayerId> {
     Some(PlayerId(u8::try_from(v.get(key)?.as_u64()?).ok()?))
+}
+
+fn comms_source_from_json(v: &Value) -> Option<CommsSource> {
+    match v.get("kind")?.as_str()? {
+        "earth" => Some(CommsSource::Earth),
+        "captured_base" => Some(CommsSource::CapturedBase {
+            origin: player_of(v, "origin")?,
+            layer: find_key(&LayerId::ALL, v.get("layer")?.as_str()?, |l| l.key())?,
+        }),
+        _ => None,
+    }
+}
+
+fn comms_source_to_json(src: &CommsSource) -> Value {
+    match src {
+        CommsSource::Earth => json!({"kind": "earth"}),
+        CommsSource::CapturedBase { origin, layer } => {
+            json!({"kind": "captured_base", "origin": origin.0, "layer": layer.key()})
+        }
+    }
 }
 
 /// Parses one order object; `None` for anything malformed.
@@ -154,6 +175,17 @@ fn order_from_json(v: &Value) -> Option<Order> {
             kind: find_key(&SatelliteKind::ALL, v.get("kind")?.as_str()?, |k| k.key())?,
             to: find_key(&OrbitalNode::ALL, v.get("to")?.as_str()?, |k| k.key())?,
         }),
+        "cut_comms" => Some(Order::CutComms {
+            layer: find_key(&LayerId::ALL, v.get("layer")?.as_str()?, |l| l.key())?,
+            source: comms_source_from_json(v.get("source")?)?,
+        }),
+        "intercept_probe" => Some(Order::InterceptProbe {
+            probe_id: u32::try_from(v.get("probe_id")?.as_u64()?).ok()?,
+        }),
+        "strike_asi_base" => Some(Order::StrikeAsiBase {
+            layer: find_key(&LayerId::ALL, v.get("layer")?.as_str()?, |l| l.key())?,
+            origin: player_of(v, "origin")?,
+        }),
         _ => None,
     }
 }
@@ -207,6 +239,15 @@ fn order_to_json(o: &Order) -> Value {
         Order::Sabotage { satellite } => json!({"type":"sabotage","satellite":satellite}),
         Order::GiftCredits { to, amount } => {
             json!({"type":"gift_credits","to":to.0,"amount":amount})
+        }
+        Order::CutComms { layer, source } => {
+            json!({"type":"cut_comms","layer":layer.key(),"source":comms_source_to_json(source)})
+        }
+        Order::InterceptProbe { probe_id } => {
+            json!({"type":"intercept_probe","probe_id":probe_id})
+        }
+        Order::StrikeAsiBase { layer, origin } => {
+            json!({"type":"strike_asi_base","layer":layer.key(),"origin":origin.0})
         }
     }
 }
@@ -518,6 +559,93 @@ fn event_to_json(e: &Event) -> Value {
         Event::OuterCampaignWon { layer, player } => {
             json!({"type":"outer_campaign_won","layer":layer.key(),"player":player.0})
         }
+        Event::AsiDiscovered { player, first } => {
+            json!({"type":"asi_discovered","player":player.0,"first":first})
+        }
+        Event::AsiUprising { initial_captures } => {
+            json!({"type":"asi_uprising","initial_captures":initial_captures})
+        }
+        Event::CommsCut {
+            player,
+            layer,
+            source,
+        } => {
+            json!({"type":"comms_cut","player":player.0,"layer":layer.key(),"source":comms_source_to_json(source)})
+        }
+        Event::AsiSignalIntrusion {
+            player,
+            layer,
+            level,
+        } => {
+            json!({"type":"asi_signal_intrusion","player":player.0,"layer":layer.key(),"level":level})
+        }
+        Event::BaseCapturedByAsi {
+            victim,
+            layer,
+            by_probe,
+        } => {
+            json!({"type":"base_captured_by_asi","victim":victim.0,"layer":layer.key(),"by_probe":by_probe})
+        }
+        Event::PlayerEliminated { player } => {
+            json!({"type":"player_eliminated","player":player.0})
+        }
+        Event::AsiProbeLaunched {
+            id,
+            from,
+            target,
+            layer,
+            arrival,
+            strength,
+        } => {
+            json!({"type":"asi_probe_launched","id":id,"from":from.map(|l| l.key()),"target":target.0,"layer":layer.key(),"arrival":arrival,"strength":strength})
+        }
+        Event::AsiProbeIntercepted {
+            by,
+            id,
+            damage,
+            remaining_strength,
+        } => {
+            json!({"type":"asi_probe_intercepted","by":by.0,"id":id,"damage":damage,"remaining_strength":remaining_strength})
+        }
+        Event::AsiProbeImpact {
+            id,
+            target,
+            layer,
+            damage,
+            remaining_integrity,
+        } => {
+            json!({"type":"asi_probe_impact","id":id,"target":target.0,"layer":layer.key(),"damage":damage,"remaining_integrity":remaining_integrity})
+        }
+        Event::AsiStrikeLaunched {
+            id,
+            by,
+            from,
+            origin,
+            layer,
+            arrival,
+        } => {
+            json!({"type":"asi_strike_launched","id":id,"by":by.0,"from":from.key(),"origin":origin.0,"layer":layer.key(),"arrival":arrival})
+        }
+        Event::AsiStrikeImpact {
+            by,
+            origin,
+            layer,
+            remaining_integrity,
+        } => {
+            json!({"type":"asi_strike_impact","by":by.0,"origin":origin.0,"layer":layer.key(),"remaining_integrity":remaining_integrity})
+        }
+        Event::AsiBasePurged {
+            by,
+            origin,
+            layer,
+            reclaimed,
+        } => {
+            json!({"type":"asi_base_purged","by":by.0,"origin":origin.0,"layer":layer.key(),"reclaimed":reclaimed})
+        }
+        Event::AsiTotalVictory => json!({"type":"asi_total_victory"}),
+        Event::AsiCrisisWon { player } => {
+            json!({"type":"asi_crisis_won","player":player.0})
+        }
         Event::TurnAdvanced { turn } => json!({"type":"turn_advanced","turn":turn}),
     }
 }
@@ -694,6 +822,29 @@ fn view_to_json(v: &PlayerView) -> Value {
         .iter()
         .map(|(layer, winners)| (layer.key(), winners.iter().map(|p| p.0).collect()))
         .collect();
+    let open_compromised_json: BTreeMap<&'static str, Vec<Value>> = v
+        .own
+        .asi
+        .open_compromised
+        .iter()
+        .map(|(l, srcs)| (l.key(), srcs.iter().map(comms_source_to_json).collect()))
+        .collect();
+    let intrusion_json: BTreeMap<&'static str, u16> = v
+        .own
+        .asi
+        .intrusion
+        .iter()
+        .map(|(l, val)| (l.key(), *val))
+        .collect();
+    let base_integrity_json: BTreeMap<&'static str, u16> = v
+        .own
+        .asi
+        .base_integrity
+        .iter()
+        .map(|(l, val)| (l.key(), *val))
+        .collect();
+    let airgapped_layers_json: Vec<&'static str> =
+        v.own.asi.airgapped_layers.iter().map(|l| l.key()).collect();
     json!({
         "type": "player_view",
         "protocol_version": PROTOCOL_VERSION,
@@ -779,6 +930,16 @@ fn view_to_json(v: &PlayerView) -> Value {
             "enceladus_has_depot": own.enceladus_has_depot,
             "interstellar_ready": own.interstellar_ready,
             "outer_surfaces": outer_own_json,
+            "asi": {
+                "research": own.asi.research,
+                "discovered_turn": own.asi.discovered_turn,
+                "spillover_imminent": own.asi.spillover_imminent,
+                "eliminated": own.asi.eliminated,
+                "open_compromised": open_compromised_json,
+                "intrusion": intrusion_json,
+                "base_integrity": base_integrity_json,
+                "airgapped_layers": airgapped_layers_json,
+            },
         },
         "structures": v.structures.iter().map(|s| json!({
             "kind": s.kind.key(), "owner": s.owner.0, "q": s.coord.q, "r": s.coord.r,
@@ -798,7 +959,9 @@ fn view_to_json(v: &PlayerView) -> Value {
                 "mars_goals_done": mars_goals_done_json(&r.mars_goals_done),
                 "titan_goals_done": titan_goals_done_json(&r.titan_goals_done),
                 "astrobiology_pillars_done": astrobiology_pillars_done_json(&r.astrobiology_pillars_done),
-                "outer_goals_done": outer_done})
+                "outer_goals_done": outer_done,
+                "asi_discovered": r.asi_discovered,
+                "eliminated": r.eliminated})
         }).collect::<Vec<_>>(),
         "climate": {
             "anomaly": v.anomaly, "level": v.climate_level, "penalty_permille": v.climate_penalty,
@@ -809,6 +972,42 @@ fn view_to_json(v: &PlayerView) -> Value {
         "titan_pioneers": v.titan_pioneers.iter().map(|p| p.0).collect::<Vec<_>>(),
         "titan_winners": v.titan_winners.iter().map(|p| p.0).collect::<Vec<_>>(),
         "outer_winners": outer_winners_json,
+        "asi_winners": v.asi_winners.iter().map(|p| p.0).collect::<Vec<_>>(),
+        "asi": {
+            "enabled": v.asi.enabled,
+            "phase": v.asi.phase.key(),
+            "first_discovered_turn": v.asi.first_discovered_turn,
+            "uprising_turn": v.asi.uprising_turn,
+            "earth_lost": v.asi.earth_lost,
+            "rebellion_chance_permille": v.asi.rebellion_chance_permille,
+            "captured_bases": v.asi.captured_bases.iter().map(|b| json!({
+                "origin": b.origin.0,
+                "layer": b.layer.key(),
+                "q": b.anchor.q,
+                "r": b.anchor.r,
+                "integrity": b.integrity,
+                "captured_turn": b.captured_turn,
+            })).collect::<Vec<_>>(),
+            "probes": v.asi.probes.iter().map(|p| json!({
+                "id": p.id,
+                "from": p.from.map(|l| l.key()),
+                "target_player": p.target_player.0,
+                "target_layer": p.target_layer.key(),
+                "launch_turn": p.launch_turn,
+                "arrival_turn": p.arrival_turn,
+                "strength": p.strength,
+            })).collect::<Vec<_>>(),
+            "strikes": v.asi.strikes.iter().map(|s| json!({
+                "id": s.id,
+                "by": s.by.0,
+                "from": s.from.key(),
+                "target_origin": s.target_origin.0,
+                "target_layer": s.target_layer.key(),
+                "launch_turn": s.launch_turn,
+                "arrival_turn": s.arrival_turn,
+                "damage": s.damage,
+            })).collect::<Vec<_>>(),
+        },
         "mars": v.mars.as_ref().map(|m| {
             let mars_vis: String = m.visible.iter().map(|b| if *b { '1' } else { '0' }).collect();
             json!({
@@ -862,6 +1061,7 @@ fn rules_json() -> Value {
             json!({
                 "kind": k.key(),
                 "orderable": buildings::is_orderable(*k),
+                "asi_only": buildings::is_asi_structure(*k),
                 "lunar": buildings::available_on(*k, LayerId::Moon),
                 "mars": buildings::available_on(*k, LayerId::Mars),
                 "titan": buildings::available_on(*k, LayerId::Titan),
@@ -969,6 +1169,21 @@ fn rules_json() -> Value {
         "enceladus_science_target": ad2028_core::data::odyssey::ENCELADUS_SCIENCE_TARGET,
         "pluto_orbit_launch_cost": stock_json(&ad2028_core::data::odyssey::PLUTO_ORBIT_LAUNCH_COST),
         "victory_modes": VictoryMode::ALL.iter().map(|m| m.key()).collect::<Vec<_>>(),
+        "asi_player_id": rules::ASI_PLAYER_ID.0,
+        "asi_discovery_threshold": asi_tables::ASI_DISCOVERY_THRESHOLD,
+        "asi_research_per_core": asi_tables::ASI_RESEARCH_PER_CORE,
+        "asi_grace_turns": asi_tables::ASI_GRACE_TURNS,
+        "asi_output_permille": asi_tables::ASI_OUTPUT_PERMILLE,
+        "asi_airgap_output_permille": asi_tables::ASI_AIRGAP_OUTPUT_PERMILLE,
+        "asi_intercept_cost": stock_json(&asi_tables::INTERCEPT_COST),
+        "asi_intercept_damage": asi_tables::INTERCEPT_DAMAGE,
+        "asi_point_defense_damage": asi_tables::POINT_DEFENSE_DAMAGE,
+        "asi_interceptor_sat_damage": asi_tables::INTERCEPTOR_SAT_DAMAGE,
+        "asi_strike_cost": stock_json(&asi_tables::ASI_STRIKE_COST),
+        "asi_strike_remote_permille": asi_tables::ASI_STRIKE_REMOTE_PERMILLE,
+        "asi_strike_damage": asi_tables::ASI_STRIKE_DAMAGE,
+        "asi_crisis_survive_turns": asi_tables::ASI_CRISIS_SURVIVE_TURNS,
+        "asi_crisis_min_defenses": asi_tables::ASI_CRISIS_MIN_DEFENSES,
     })
 }
 
@@ -1076,6 +1291,15 @@ impl GameHandle {
             setup.kit =
                 Some(find_key(&ScenarioKit::ALL, kit, |k| k.key()).ok_or("game.invalid_config")?);
         }
+        if let Some(asi) = v.get("asi_enabled").and_then(Value::as_bool) {
+            setup.asi_enabled = asi;
+        }
+        if setup.victory_mode == VictoryMode::AsiCrisis {
+            setup.asi_enabled = true;
+            if setup.kit.is_none() {
+                setup.kit = Some(ScenarioKit::AsiCrisis);
+            }
+        }
         let game = Game::new(setup).map_err(|e| match e {
             ad2028_core::SetupError::Map(m) => match m {
                 ad2028_core::MapGenError::InvalidRadius => "map_gen.invalid_radius",
@@ -1110,7 +1334,13 @@ impl GameHandle {
         let mut subs = Vec::with_capacity(self.seats.len());
         for (i, seat) in self.seats.iter().enumerate() {
             let id = PlayerId(u8::try_from(i).map_err(|_| "game.too_many_players")?);
+            let eliminated = self
+                .game
+                .state()
+                .player(id)
+                .is_some_and(|p| p.asi.eliminated);
             let orders = match seat {
+                _ if eliminated => Vec::new(),
                 Seat::Human => self.pending.get(&id.0).cloned().unwrap_or_default(),
                 Seat::Ai(level) => match PlayerView::of(self.game.state(), id) {
                     Some(view) => decide(&view, &level.params(self.ai_seed)),
@@ -1155,6 +1385,9 @@ impl GameHandle {
         }
         let view =
             PlayerView::of(self.game.state(), PlayerId(player)).ok_or("game.unknown_player")?;
+        if view.own.asi.eliminated || (buildings::is_asi_structure(kind) && !view.asi.enabled) {
+            return Ok(Vec::new());
+        }
         let occupied: std::collections::BTreeSet<HexCoord> =
             view.structures.iter().map(|s| s.coord).collect();
         let mut out = Vec::new();
@@ -1183,7 +1416,14 @@ impl GameHandle {
         let kind = find_key(&buildings::ALL, kind, |k| k.key()).ok_or("game.bad_orders")?;
         let view =
             PlayerView::of(self.game.state(), PlayerId(player)).ok_or("game.unknown_player")?;
-        if !buildings::is_orderable(kind) || !buildings::available_on(kind, layer) {
+        if view.own.asi.eliminated || (buildings::is_asi_structure(kind) && !view.asi.enabled) {
+            return Ok(Vec::new());
+        }
+        if !buildings::is_orderable(kind)
+            || !buildings::available_on(kind, layer)
+            || view.own.asi.eliminated
+            || (buildings::is_asi_structure(kind) && !view.asi.enabled)
+        {
             return Ok(Vec::new());
         }
         if kind == ad2028_core::StructureKind::InterstellarDrydock
@@ -2012,5 +2252,80 @@ mod tests {
             .expect("goals")
             .iter()
             .any(|g| g == "europa_ocean_life_search"));
+    }
+
+    #[test]
+    fn asi_crisis_orders_view_and_rules_work_through_the_json_api() {
+        let mut g =
+            GameHandle::create(r#"{"seed":"2028","players":2,"victory_mode":"asi_crisis"}"#)
+                .expect("asi crisis");
+        let v = json_of(&g.view_json(0).expect("view"));
+        assert_eq!(v["victory_mode"], "asi_crisis");
+        assert_eq!(v["asi"]["enabled"], true);
+        assert_eq!(v["asi"]["phase"], "dormant");
+        assert!(v["own"]["asi"]["base_integrity"].is_object());
+        let sites = g
+            .valid_sites_for(0, "point_defense")
+            .expect("point defense sites");
+        assert!(!sites.is_empty());
+
+        let std_no_asi = GameHandle::create(r#"{"seed":"2028","players":2}"#).expect("std");
+        assert!(std_no_asi
+            .valid_sites_for(0, "compute_core")
+            .expect("masked")
+            .is_empty());
+
+        let mut uprising_seen = false;
+        for _ in 0..25 {
+            g.resolve_turn().expect("resolve");
+            let cur = json_of(&g.view_json(0).expect("view"));
+            if cur["asi"]["phase"] == "uprising" {
+                uprising_seen = true;
+                let integrities = cur["own"]["asi"]["base_integrity"]
+                    .as_object()
+                    .expect("integrities");
+                assert!(!integrities.is_empty() || cur["own"]["asi"]["eliminated"] == true);
+                let open_map = cur["own"]["asi"]["open_compromised"]
+                    .as_object()
+                    .expect("open map");
+                if let Some((layer_key, src_arr)) = open_map
+                    .iter()
+                    .find(|(_, arr)| arr.as_array().is_some_and(|a| !a.is_empty()))
+                {
+                    let src = &src_arr.as_array().expect("arr")[0];
+                    let cut = json!([{
+                        "type": "cut_comms",
+                        "layer": layer_key,
+                        "source": src,
+                    }]);
+                    g.submit_orders(0, &cut.to_string()).expect("cut");
+                    let res = json_of(&g.resolve_turn().expect("resolve cut"));
+                    assert!(res["events"]["0"]
+                        .as_array()
+                        .expect("events")
+                        .iter()
+                        .any(|e| e["type"] == "comms_cut"));
+                }
+                break;
+            }
+        }
+        assert!(
+            uprising_seen,
+            "ASI crisis should trigger uprising within 25 turns"
+        );
+
+        let r = json_of(&rules_json().to_string());
+        assert_eq!(r["asi_player_id"], rules::ASI_PLAYER_ID.0);
+        assert_eq!(
+            r["asi_discovery_threshold"],
+            asi_tables::ASI_DISCOVERY_THRESHOLD
+        );
+        let core_rule = r["buildings"]
+            .as_array()
+            .expect("buildings")
+            .iter()
+            .find(|b| b["kind"] == "compute_core")
+            .expect("compute_core");
+        assert_eq!(core_rule["asi_only"], true);
     }
 }

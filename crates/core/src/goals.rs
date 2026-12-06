@@ -390,6 +390,9 @@ impl TitanGoalProgress {
 
 /// Evaluates Phase 1, Phase 2, and Phase 3 goals at the end of a turn and handles phase transitions.
 pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
+    if state.asi.phase == crate::asi::AsiPhase::TotalDefeat {
+        return;
+    }
     let turn = state.turn;
     let n_players = state.players.len();
     let global_atmo = state.mars_atmosphere;
@@ -401,6 +404,10 @@ pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
         let Some(id) = state.players.get(pi).map(|p| p.id) else {
             continue;
         };
+        if state.players.get(pi).is_some_and(|p| p.asi.eliminated) {
+            continue;
+        }
+        let has_moon_base = crate::asi::player_has_base_on(state, id, LayerId::Moon);
         let md = state
             .structures
             .values()
@@ -568,7 +575,7 @@ pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
             }
             continue;
         }
-        if p.phase != PlayerPhase::Phase1 {
+        if p.phase != PlayerPhase::Phase1 || !has_moon_base {
             continue;
         }
 
@@ -992,5 +999,75 @@ pub(crate) fn evaluate(state: &mut GameState, events: &mut Vec<Event>) {
             winners.sort();
             state.outer_winners.insert(LayerId::Europa, winners);
         }
+    }
+
+    // Standalone ASI Crisis victory (`VictoryMode::AsiCrisis`).
+    if state.victory_mode == VictoryMode::AsiCrisis
+        && state.asi.phase == crate::asi::AsiPhase::Uprising
+        && state.asi_winners.is_empty()
+        && state
+            .asi
+            .uprising_turn
+            .is_some_and(|u| turn >= u.saturating_add(crate::data::asi::ASI_CRISIS_SURVIVE_TURNS))
+        && state
+            .asi
+            .faction
+            .as_ref()
+            .is_some_and(|f| f.captured_bases.is_empty())
+    {
+        let mut teams: Vec<_> = state.players.iter().map(|p| p.team).collect();
+        teams.sort();
+        teams.dedup();
+        for team in teams {
+            let members: Vec<_> = state.players.iter().filter(|p| p.team == team).collect();
+            let eligible = !members.is_empty()
+                && members.iter().all(|m| !m.asi.eliminated)
+                && members.iter().all(|m| {
+                    let bases = crate::asi::player_base_layers(state, m.id);
+                    if bases.is_empty() {
+                        return false;
+                    }
+                    let all_airgapped = bases
+                        .iter()
+                        .all(|&l| crate::asi::is_layer_airgapped(state, m.id, l));
+                    if !all_airgapped {
+                        return false;
+                    }
+                    let mut defs: usize = state
+                        .satellites
+                        .values()
+                        .filter(|s| {
+                            s.owner == m.id
+                                && s.kind == SatelliteKind::InterceptorSat
+                                && s.arrival_turn <= turn
+                        })
+                        .count();
+                    for &l in &bases {
+                        if let Some(structs) = crate::asi::surface_structures(state, l) {
+                            defs = defs.saturating_add(
+                                structs
+                                    .values()
+                                    .filter(|s| {
+                                        s.owner == m.id
+                                            && s.kind == StructureKind::PointDefense
+                                            && s.operational()
+                                    })
+                                    .count(),
+                            );
+                        }
+                    }
+                    defs >= crate::data::asi::ASI_CRISIS_MIN_DEFENSES
+                });
+            if eligible {
+                state.asi_winners.extend(members.iter().map(|m| m.id));
+            }
+        }
+        state.asi_winners.sort();
+        events.extend(
+            state
+                .asi_winners
+                .iter()
+                .map(|&player| Event::AsiCrisisWon { player }),
+        );
     }
 }

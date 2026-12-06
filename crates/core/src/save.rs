@@ -13,6 +13,7 @@
 //! hash <u64>
 //! ```
 
+use crate::asi::CommsSource;
 use crate::data::kits::{ScenarioKit, VictoryMode};
 use crate::data::orbit::{OrbitalNode, SatelliteKind};
 use crate::data::rules;
@@ -104,9 +105,10 @@ impl Game {
             out.push_str(&format!(" {}", t.unwrap_or(255)));
         }
         out.push_str(&format!(
-            " {} {}\n",
+            " {} {} {}\n",
             self.setup.victory_mode.code(),
-            self.setup.kit.map_or(255, ScenarioKit::code)
+            self.setup.kit.map_or(255, ScenarioKit::code),
+            u8::from(self.setup.asi_enabled)
         ));
         for turn in &self.history {
             out.push_str("t\n");
@@ -206,6 +208,15 @@ fn encode_order(o: &Order) -> String {
         Order::DeclareWar { on } => format!("W{}", on.0),
         Order::Sabotage { satellite } => format!("S{satellite}"),
         Order::GiftCredits { to, amount } => format!("G{},{amount}", to.0),
+        Order::CutComms { layer, source } => match source {
+            CommsSource::Earth => format!("Q{},0,0,0", layer.code()),
+            CommsSource::CapturedBase {
+                origin,
+                layer: src_layer,
+            } => format!("Q{},1,{},{}", layer.code(), origin.0, src_layer.code()),
+        },
+        Order::InterceptProbe { probe_id } => format!("H{probe_id}"),
+        Order::StrikeAsiBase { layer, origin } => format!("O{},{}", layer.code(), origin.0),
     }
 }
 
@@ -283,6 +294,25 @@ fn parse_order(tok: &str) -> Option<Order> {
             to: PlayerId(u8::try_from(n(0)?).ok()?),
             amount: n(1)?,
         }),
+        ("Q", 4) => {
+            let layer = LayerId::from_code(u8::try_from(n(0)?).ok()?)?;
+            let src = match n(1)? {
+                0 => CommsSource::Earth,
+                1 => CommsSource::CapturedBase {
+                    origin: PlayerId(u8::try_from(n(2)?).ok()?),
+                    layer: LayerId::from_code(u8::try_from(n(3)?).ok()?)?,
+                },
+                _ => return None,
+            };
+            Some(Order::CutComms { layer, source: src })
+        }
+        ("H", 1) => Some(Order::InterceptProbe {
+            probe_id: u32::try_from(n(0)?).ok()?,
+        }),
+        ("O", 2) => Some(Order::StrikeAsiBase {
+            layer: LayerId::from_code(u8::try_from(n(0)?).ok()?)?,
+            origin: PlayerId(u8::try_from(n(1)?).ok()?),
+        }),
         _ => None,
     }
 }
@@ -322,6 +352,12 @@ fn parse_setup(line: &str) -> Result<GameSetup, SaveError> {
     } else {
         Some(ScenarioKit::from_code(kit_code).ok_or(SaveError::BadFormat)?)
     };
+    let asi_flag = u8::try_from(num()?).map_err(|_| SaveError::BadFormat)?;
+    let asi_enabled = match asi_flag {
+        0 => false,
+        1 => true,
+        _ => return Err(SaveError::BadFormat),
+    };
     Ok(GameSetup {
         seed,
         radius,
@@ -330,6 +366,7 @@ fn parse_setup(line: &str) -> Result<GameSetup, SaveError> {
         teams,
         victory_mode,
         kit,
+        asi_enabled,
     })
 }
 
@@ -679,5 +716,39 @@ mod tests {
         let saved = g.save();
         let loaded = Game::load(&saved).expect("load");
         assert_eq!(loaded.state(), g.state());
+    }
+
+    #[test]
+    fn asi_crisis_and_orders_round_trip_identically() {
+        let orders = [
+            Order::CutComms {
+                layer: LayerId::Moon,
+                source: CommsSource::Earth,
+            },
+            Order::CutComms {
+                layer: LayerId::Mars,
+                source: CommsSource::CapturedBase {
+                    origin: PlayerId(1),
+                    layer: LayerId::Moon,
+                },
+            },
+            Order::InterceptProbe { probe_id: 42 },
+            Order::StrikeAsiBase {
+                layer: LayerId::Moon,
+                origin: PlayerId(1),
+            },
+        ];
+        for o in orders {
+            let tok = encode_order(&o);
+            assert_eq!(parse_order(&tok), Some(o), "token {tok}");
+        }
+        let mut g = Game::new(GameSetup::asi_crisis(2028, 2)).expect("asi crisis");
+        for _ in 0..12 {
+            g.resolve(&[]).expect("turn");
+        }
+        let saved = g.save();
+        let loaded = Game::load(&saved).expect("load");
+        assert_eq!(loaded.state(), g.state());
+        assert_eq!(loaded.state().state_hash(), g.state().state_hash());
     }
 }

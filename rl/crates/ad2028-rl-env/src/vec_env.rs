@@ -64,7 +64,10 @@ impl RustVecEnv {
 
     /// Scripted-demonstrator action for every environment (see [`SingleEnv::expert_action`]).
     pub fn expert_actions(&mut self) -> Vec<usize> {
-        self.envs.par_iter_mut().map(SingleEnv::expert_action).collect()
+        self.envs
+            .par_iter_mut()
+            .map(SingleEnv::expert_action)
+            .collect()
     }
 
     /// Resets all environments with explicit seeds (length `num_envs`).
@@ -86,7 +89,8 @@ impl RustVecEnv {
             .zip(scalar_out.par_chunks_mut(SCALAR_DIM))
             .zip(mask_out.par_chunks_mut(act_stride))
             .for_each(|((((env, &seed), m), sc), mk)| {
-                env.reset(seed).expect("reset with valid radius must succeed");
+                env.reset(seed)
+                    .expect("reset with valid radius must succeed");
                 env.write_obs_and_mask(m, sc, mk);
             });
     }

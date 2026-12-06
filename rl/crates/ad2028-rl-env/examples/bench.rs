@@ -38,7 +38,8 @@ fn main() {
                 .enumerate()
                 .filter_map(|(idx, &ok)| ok.then_some(idx))
                 .collect();
-            actions[i] = legal[rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
+            actions[i] =
+                legal[rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
         }
         vec.step(&actions, true, &mut map, &mut scalar, &mut mask);
     }
@@ -54,7 +55,8 @@ fn main() {
                 .enumerate()
                 .filter_map(|(idx, &ok)| ok.then_some(idx))
                 .collect();
-            actions[i] = legal[rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
+            actions[i] =
+                legal[rng.below(std::num::NonZeroU32::new(legal.len() as u32).unwrap()) as usize];
         }
         let batch = vec.step(&actions, true, &mut map, &mut scalar, &mut mask);
         for (_, st) in batch.finished_episodes {

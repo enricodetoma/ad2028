@@ -82,6 +82,7 @@ export class HostCoordinator {
   private resolving = false;
   private statusPending = false;
   private readonly teams = new Map<number, number>();
+  private readonly eliminated = new Set<number>();
   private readonly lastPing = new Map<number, number>();
   private readonly pingCbs: ((from: number, q: number, r: number) => void)[] = [];
   private readonly listeners: ((r: Resolution) => void)[] = [];
@@ -148,6 +149,7 @@ export class HostCoordinator {
     this.rules = await call<RulesMsg>(this.o.transport, { op: 'rules' });
     this.online.add(0);
     this.turn = 1;
+    this.eliminated.clear();
     this.armTimer();
     for (const seat of this.o.guestSeats) {
       if (this.online.has(seat)) await this.sendStart(seat);
@@ -162,6 +164,11 @@ export class HostCoordinator {
     this.online.add(0);
     const v = await this.view(0);
     this.turn = v.turn;
+    this.eliminated.clear();
+    if (v.own.asi?.eliminated) this.eliminated.add(0);
+    for (const r of v.rivals) {
+      if (r.eliminated) this.eliminated.add(r.id);
+    }
     this.submitted.clear();
     this.armTimer();
     return v;
@@ -172,8 +179,11 @@ export class HostCoordinator {
   }
 
   private required(): Set<number> {
-    const req = new Set<number>([0]);
-    for (const s of this.online) if (!this.aiTaken.has(s)) req.add(s);
+    const req = new Set<number>();
+    if (!this.eliminated.has(0)) req.add(0);
+    for (const s of this.online) {
+      if (!this.aiTaken.has(s) && !this.eliminated.has(s)) req.add(s);
+    }
     return req;
   }
 
@@ -344,16 +354,21 @@ export class HostCoordinator {
       const result = await call<TurnResolvedMsg>(this.o.transport, { op: 'resolve' });
       this.submitted.clear();
       this.turn = result.turn;
+      for (const ev of result.events['0'] ?? []) {
+        if (ev.type === 'player_eliminated') this.eliminated.add(ev.player);
+      }
       this.armTimer();
       for (const seat of this.online) {
         if (seat === 0) continue;
+        const v = await this.view(seat);
+        if (v.own.asi?.eliminated) this.eliminated.add(seat);
         this.o.send(seat, {
           type: 'turn_resolved',
           protocol_version: PROTOCOL_VERSION,
           resolved: result.resolved,
           turn: result.turn,
           events: result.events[String(seat)] ?? [],
-          view: await this.view(seat),
+          view: v,
           deadline: this.deadline,
         });
       }

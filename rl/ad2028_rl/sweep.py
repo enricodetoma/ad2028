@@ -63,6 +63,8 @@ def main() -> None:
             seat1_superpower=args.fixed_opponent_sp,
             seat0_difficulty=base_env.opponent_difficulty,
             seat1_difficulty=base_env.opponent_difficulty,
+            asi_enabled=base_env.asi_enabled,
+            asi_crisis=base_env.asi_crisis,
         )
         rows.append(
             {

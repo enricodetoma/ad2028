@@ -22,7 +22,7 @@ HTTP: `POST /api/rooms {seats}` → `201 {room, host_token}` (origin allow-list,
 Tokens are 128-bit random hex; the relay stores only SHA-256 hashes. Frame caps: guests 64 KiB, host 1 MiB. Rate limits: guests 30 msg/s
 (burst 60), host 300 msg/s (burst 600). A room without its host for 7 days is deleted.
 
-## 2. Game messages (`web/src/net-protocol.ts`, `PROTOCOL_VERSION = 5`)
+## 2. Game messages (`web/src/net-protocol.ts`, `PROTOCOL_VERSION = 6`)
 
 Carried as the `payload` string. Guests never run the core; they receive only their own filtered `PlayerView` and the events of that seat.
 
@@ -46,3 +46,16 @@ The view and event JSON are produced by `crates/wasm/src/game.rs` and typed in `
 ### Enceladus and Pluto (game protocol 5)
 
 Enceladus uses the existing `launch` order with the `enceladus_refuel` node. Pluto uses `build_surface`, `demolish_surface`, `launch_expedition` and `send_supply` with `pluto`. Its local orbital node is `charon_l1`. The filtered view keeps Pluto in `outer_surfaces` after arrival. Own-view fields include the effective Pluto ship cost and transit time, depot availability and interstellar departure readiness. `launch_interstellar_expedition` emits `interstellar_launch_won` on successful departure, with the winning team recorded in `outer_winners.pluto`.
+
+### ASI discovery and crisis (game protocol 6)
+
+Opt-in via `asi_enabled: true` in setup, or enabled automatically by `victory_mode: "asi_crisis"` (`kit: "asi_crisis"`). Adds surface structures `compute_core` and `point_defense`, orbital unit `interceptor_sat`, reject keys `earth_lost`, `eliminated`, `asi_not_active`, `already_severed`, and `unknown_probe`, and orders:
+
+- `cut_comms { layer, source }` (`source`: `{ kind: "earth" } | { kind: "captured_base", origin, layer }`)
+- `intercept_probe { probe_id }`
+- `strike_asi_base { layer, origin }`
+
+Reserved `ASI_PLAYER_ID` (`250`) owns captured hubs and launched probes. `PlayerView` adds `own.asi` (`research`, `discovered_turn`, `spillover_imminent`, `eliminated`, `open_compromised`, `intrusion`, `base_integrity`, `airgapped_layers`), `rivals[].{ asi_discovered, eliminated }`, `asi` (`enabled`, `phase`, `first_discovered_turn`, `uprising_turn`, `earth_lost`, `rebellion_chance_permille`, `captured_bases`, `probes`, `strikes`, containment status), and `asi_winners`. Rules (`rules()`) expose the ASI threshold, output modifiers, intercept/strike costs, and containment parameters. The 14 ASI events are `asi_discovered`, `asi_uprising`, `comms_cut`, `asi_signal_intrusion`, `base_captured_by_asi`, `player_eliminated`, `asi_probe_launched`, `asi_probe_intercepted`, `asi_probe_impact`, `asi_strike_launched`, `asi_strike_impact`, `asi_base_purged`, `asi_total_victory`, and `asi_crisis_won`.
+
+`asi_winners` lists the seats of every team that qualified on the first winning turn, sorted
+by player ID. The turn emits one `asi_crisis_won` event per winning seat in that order.

@@ -12,6 +12,7 @@ import { describeEvent, isLogged, severity, summarizeTurn } from './events';
 import type { MessageKey, Translator } from './i18n';
 import { MapViewController } from './map-view';
 import {
+  ASI_PLAYER_ID,
   ASTROBIOLOGY_PILLAR_KEYS,
   BUILDING_KEYS,
   LIFE_SUPPORT_KEYS,
@@ -20,6 +21,7 @@ import {
   SATELLITE_KEYS,
   type BuildingKey,
   type CeresHazardKey,
+  type CommsSourceMsg,
   type EuropaCycleKey,
   type GameEvent,
   type NodeKey,
@@ -705,6 +707,7 @@ export class GameScreen {
     this.renderTurnBar();
     this.renderBanners(v);
     this.renderColony(v, rules);
+    this.renderAsi(v, rules);
     this.renderGoals(v, rules);
     this.renderRivals(v);
     this.renderDiplomacy(v, rules);
@@ -720,9 +723,18 @@ export class GameScreen {
   }
 
   private name(id: number): string {
+    if (id === ASI_PLAYER_ID) return this.tr.t('player.asi');
     return id === this.view?.viewer
       ? this.tr.t('player.you')
       : this.tr.t('player.name', { n: id + 1 });
+  }
+
+  private commsSourceName(src: CommsSourceMsg): string {
+    if (src.kind === 'earth') return this.tr.t('asi.source_earth');
+    return this.tr.t('asi.source_captured_base', {
+      player: this.name(src.origin),
+      layer: this.tr.t(`layer.${src.layer}`),
+    });
   }
 
   private fmtStock(stock: Stock): string {
@@ -819,6 +831,32 @@ export class GameScreen {
 
   private renderBanners(v: PlayerViewMsg): void {
     const box = byId('victory');
+    box.className = 'banner ok';
+    if (v.asi?.phase === 'total_defeat') {
+      box.className = 'banner bad';
+      box.hidden = false;
+      put(
+        box,
+        h('strong', {}, this.tr.t('victory.asi_total_defeat_title')),
+        h('span', {}, ` ${this.tr.t('victory.asi_total_defeat_body')}`),
+      );
+      return;
+    }
+    const asiWinners = v.asi_winners ?? [];
+    if (asiWinners.length > 0 && v.victory_mode === 'asi_crisis') {
+      box.hidden = false;
+      const winners = new Intl.ListFormat(this.tr.locale).format(
+        asiWinners.map((id) => this.name(id)),
+      );
+      const body =
+        asiWinners.length === 1 ? 'victory.asi_crisis_body' : 'victory.asi_crisis_shared';
+      put(
+        box,
+        h('strong', {}, this.tr.t('victory.asi_crisis_title')),
+        h('span', {}, ` ${this.tr.t(body, { winner: winners })}`),
+      );
+      return;
+    }
     const plutoWinners = v.outer_winners?.pluto ?? [];
     if (plutoWinners.length > 0) {
       box.hidden = false;
@@ -846,7 +884,8 @@ export class GameScreen {
       v.victory_mode !== 'mars_scenario' &&
       v.victory_mode !== 'titan_scenario' &&
       v.victory_mode !== 'ceres_scenario' &&
-      v.victory_mode !== 'europa_scenario';
+      v.victory_mode !== 'europa_scenario' &&
+      v.victory_mode !== 'asi_crisis';
     box.hidden = !wonCeres && !wonEuropa && !wonTitan && !wonMars && !phase2Done && !phase1Done;
     if (wonEuropa) {
       put(
@@ -1284,6 +1323,8 @@ export class GameScreen {
         v.titan_pioneers.includes(r.id) &&
           h('strong', {}, ` · ${this.tr.t('rival.saturnian_pioneer')}`),
         v.titan_winners.includes(r.id) && h('strong', {}, ` · ${this.tr.t('rival.titan_winner')}`),
+        r.asi_discovered && h('strong', {}, ` · ${this.tr.t('rival.asi_discovered')}`),
+        r.eliminated && h('strong', {}, ` · ${this.tr.t('rival.eliminated')}`),
       );
     });
     put(
@@ -1625,8 +1666,17 @@ export class GameScreen {
     const kinds = BUILDING_KEYS.filter((k) => {
       if (k === 'base') return false;
       const rule = rules.buildings.find((b) => b.kind === k);
+      if (rule?.asi_only && !v.asi?.enabled) return false;
       return rule ? Boolean(rule[layer === 'moon' ? 'lunar' : layer]) : false;
     });
+    if (v.own.asi?.eliminated) {
+      put(
+        byId('panel-build'),
+        h('h2', {}, this.tr.t('panel.build')),
+        h('p', { class: 'error' }, this.tr.t('asi.eliminated_banner')),
+      );
+      return;
+    }
     const buttons = kinds.map((k) => {
       const rule = rules.buildings.find((b) => b.kind === k);
       const sampleOrder: Order =
@@ -1915,7 +1965,10 @@ export class GameScreen {
                 v.own.astrobiology.unlocked_techs.includes('sgl_exoplanet_lock'),
             )
           : SATELLITE_KEYS.filter(
-              (kind) => !enceladusCraft.includes(kind) && !charonCraft.includes(kind),
+              (kind) =>
+                !enceladusCraft.includes(kind) &&
+                !charonCraft.includes(kind) &&
+                (kind !== 'interceptor_sat' || Boolean(v.asi?.enabled)),
             );
     if (!compatible.includes(this.launchKind)) this.launchKind = compatible[0] ?? 'solar_shade';
     const nodes = rules.nodes
@@ -2278,10 +2331,20 @@ export class GameScreen {
       h('hr', {}),
       h(
         'button',
-        { type: 'button', onclick: () => this.queue({ type: 'request_cargo' }) },
+        {
+          type: 'button',
+          disabled: Boolean(v.asi?.earth_lost) || Boolean(v.own.asi?.eliminated),
+          onclick: () => this.queue({ type: 'request_cargo' }),
+        },
         this.tr.t('cargo.request'),
       ),
-      h('p', { class: 'small muted' }, this.tr.t('cargo.hint', { turns: rules.cargo_delay })),
+      h(
+        'p',
+        { class: 'small muted' },
+        v.asi?.earth_lost
+          ? this.tr.t('asi.cargo_disabled_earth_lost')
+          : this.tr.t('cargo.hint', { turns: rules.cargo_delay }),
+      ),
       ...due.map((d) => h('p', { class: 'small' }, this.tr.t('cargo.in_flight', { turn: d }))),
       v.mars !== null && h('hr', {}),
       v.mars !== null &&
@@ -2456,7 +2519,207 @@ export class GameScreen {
           satellite: this.tr.t(`satellite.${o.kind}.name`),
           node: this.tr.t(`orbit.${o.to}.name`),
         });
+      case 'cut_comms':
+        return this.tr.t('draft.cut_comms', {
+          layer: this.tr.t(`layer.${o.layer}`),
+          source: this.commsSourceName(o.source),
+        });
+      case 'intercept_probe':
+        return this.tr.t('draft.intercept_probe', { id: o.probe_id });
+      case 'strike_asi_base':
+        return this.tr.t('draft.strike_asi_base', {
+          layer: this.tr.t(`layer.${o.layer}`),
+          origin: this.name(o.origin),
+        });
     }
+  }
+
+  private renderAsi(v: PlayerViewMsg, rules: RulesMsg): void {
+    const panel = byId('panel-asi');
+    const asi = v.asi;
+    const own = v.own.asi;
+    if (!asi?.enabled || !own) {
+      panel.hidden = true;
+      return;
+    }
+    panel.hidden = false;
+    const threshold = rules.asi_discovery_threshold ?? 100;
+    const left = budgetAfter(v, rules, this.draft);
+    const sameSrc = (a: CommsSourceMsg, b: CommsSourceMsg) =>
+      a.kind === b.kind &&
+      (a.kind === 'earth' ||
+        (b.kind === 'captured_base' && a.origin === b.origin && a.layer === b.layer));
+
+    const layerRows = (Object.keys(own.base_integrity) as SurfaceLayerKey[]).map((layer) => {
+      const integ = own.base_integrity[layer] ?? 0;
+      const intr = own.intrusion[layer] ?? 0;
+      const open = own.open_compromised[layer] ?? [];
+      const airgapped = own.airgapped_layers.includes(layer);
+      const pending = open.filter(
+        (src) =>
+          !this.draft.some(
+            (o) => o.type === 'cut_comms' && o.layer === layer && sameSrc(o.source, src),
+          ),
+      );
+      return h(
+        'div',
+        { class: 'asi-card' },
+        h(
+          'div',
+          { class: 'asi-row' },
+          h('strong', {}, this.tr.t(`layer.${layer}`)),
+          h(
+            'span',
+            { class: 'small muted' },
+            this.tr.t('asi.base_status', { integrity: integ, intrusion: intr }),
+          ),
+        ),
+        airgapped
+          ? h('p', { class: 'small muted' }, this.tr.t('asi.airgapped'))
+          : h(
+              'div',
+              { class: 'asi-row' },
+              h('span', { class: 'small' }, open.map((s) => this.commsSourceName(s)).join(', ')),
+              !own.eliminated &&
+                pending.length > 0 &&
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    class: 'secondary',
+                    onclick: () => {
+                      for (const source of pending) {
+                        this.queue({ type: 'cut_comms', layer, source });
+                      }
+                    },
+                  },
+                  this.tr.t('asi.airgap_btn'),
+                ),
+            ),
+      );
+    });
+
+    const probeRows = asi.probes
+      .filter((p) => p.target_player === v.viewer || !own.eliminated)
+      .map((p) => {
+        const interceptCost = rules.asi_intercept_cost;
+        const canAfford = interceptCost ? covers(left, interceptCost) : true;
+        return h(
+          'div',
+          { class: 'asi-card' },
+          h(
+            'div',
+            { class: 'asi-row' },
+            h(
+              'span',
+              { class: 'small' },
+              this.tr.t('asi.probe_row', {
+                target: this.name(p.target_player),
+                layer: this.tr.t(`layer.${p.target_layer}`),
+                strength: p.strength,
+                turn: p.arrival_turn,
+              }),
+            ),
+            !own.eliminated &&
+              asi.phase === 'uprising' &&
+              h(
+                'button',
+                {
+                  type: 'button',
+                  class: canAfford ? 'secondary' : 'secondary unaffordable',
+                  onclick: () => this.queue({ type: 'intercept_probe', probe_id: p.id }),
+                },
+                this.tr.t('asi.intercept_btn'),
+              ),
+          ),
+        );
+      });
+
+    const baseRows = asi.captured_bases.map((b) => {
+      const willReclaim = own.base_integrity[b.layer] === undefined;
+      const queued = this.draft.some(
+        (o) => o.type === 'strike_asi_base' && o.layer === b.layer && o.origin === b.origin,
+      );
+      const strikeOrder: Order = { type: 'strike_asi_base', layer: b.layer, origin: b.origin };
+      const strikeCost = orderCost(v, rules, strikeOrder);
+      const canAfford = covers(left, strikeCost);
+      return h(
+        'div',
+        { class: 'asi-card' },
+        h(
+          'div',
+          { class: 'asi-row' },
+          h(
+            'span',
+            { class: 'small' },
+            this.tr.t('asi.captured_row', {
+              origin: this.name(b.origin),
+              layer: this.tr.t(`layer.${b.layer}`),
+              integrity: b.integrity,
+            }),
+          ),
+          !own.eliminated &&
+            asi.phase === 'uprising' &&
+            !queued &&
+            h(
+              'button',
+              {
+                type: 'button',
+                class: canAfford ? 'secondary' : 'secondary unaffordable',
+                onclick: () => this.queue(strikeOrder),
+              },
+              this.tr.t(willReclaim ? 'asi.reclaim_btn' : 'asi.purge_btn'),
+            ),
+        ),
+      );
+    });
+
+    const surviveTarget = rules.asi_crisis_survive_turns ?? 15;
+    const containmentText =
+      v.victory_mode === 'asi_crisis' && asi.phase === 'uprising' && asi.uprising_turn !== null
+        ? asi.captured_bases.length === 0
+          ? this.tr.t('asi.containment_clean', {
+              turns: Math.max(0, v.turn - asi.uprising_turn),
+              target: surviveTarget,
+              defenses: rules.asi_crisis_min_defenses ?? 2,
+            })
+          : this.tr.t('asi.containment_blocked', { count: asi.captured_bases.length })
+        : undefined;
+
+    put(
+      panel,
+      h('h2', {}, this.tr.t('panel.asi')),
+      h(
+        'p',
+        { class: 'small muted' },
+        this.tr.t('asi.phase_line', { phase: this.tr.t(`asi.phase.${asi.phase}`) }),
+        asi.phase === 'discovered' && asi.rebellion_chance_permille > 0
+          ? ` · ${this.tr.t('asi.risk_rate', { pct: (asi.rebellion_chance_permille / 10).toFixed(1) })}`
+          : '',
+      ),
+      own.discovered_turn === null &&
+        asi.phase !== 'uprising' &&
+        asi.phase !== 'total_defeat' &&
+        h(
+          'p',
+          { class: 'small' },
+          this.tr.t('asi.research_progress', { current: own.research, target: threshold }),
+        ),
+      own.spillover_imminent &&
+        own.discovered_turn === null &&
+        h('p', { class: 'small muted' }, this.tr.t('asi.spillover_hint')),
+      asi.earth_lost &&
+        h('p', { class: 'error', role: 'alert' }, this.tr.t('asi.earth_lost_banner')),
+      own.eliminated &&
+        h('p', { class: 'error', role: 'alert' }, this.tr.t('asi.eliminated_banner')),
+      containmentText !== undefined && h('p', { class: 'small' }, containmentText),
+      layerRows.length > 0 && h('h3', {}, this.tr.t('asi.quarantine_title')),
+      ...layerRows,
+      probeRows.length > 0 && h('h3', {}, this.tr.t('asi.probes_title')),
+      ...probeRows,
+      baseRows.length > 0 && h('h3', {}, this.tr.t('asi.captured_title')),
+      ...baseRows,
+    );
   }
 
   private renderDraft(v: PlayerViewMsg, rules: RulesMsg): void {

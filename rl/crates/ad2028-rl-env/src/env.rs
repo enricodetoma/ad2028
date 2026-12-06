@@ -5,11 +5,11 @@ use ad2028_core::data::buildings::BUILDABLE;
 use ad2028_core::data::mapgen::DEFAULT_RADIUS;
 use ad2028_core::data::rules;
 use ad2028_core::{
-    Event, Game, GameSetup, GoalId, HexCoord, Order, PlayerId, PlayerPhase, PlayerView,
+    AsiPhase, Event, Game, GameSetup, GoalId, HexCoord, Order, PlayerId, PlayerPhase, PlayerView,
     RejectReason, ResourceKind, SetupError, Submission, Superpower, VictoryMode,
 };
 
-use crate::actions::{decode_action, AgentAction, NUM_BUILD_KINDS};
+use crate::actions::{decode_action_for_view, AgentAction, NUM_BUILD_KINDS};
 use crate::obs::{write_map_obs, write_scalar_obs};
 use crate::plan::TurnPlan;
 
@@ -104,6 +104,10 @@ pub struct EnvConfig {
     pub stop_on_opponent_finish: bool,
     /// Scripted AI used as the demonstrator for [`SingleEnv::expert_action`] (behaviour cloning).
     pub expert_difficulty: OpponentDifficulty,
+    /// Enable the opt-in ASI discovery & uprising mechanic (also forced on when `asi_crisis` is true).
+    pub asi_enabled: bool,
+    /// Use the standalone `VictoryMode::AsiCrisis` scenario instead of `Phase1Only`.
+    pub asi_crisis: bool,
 }
 
 impl Default for EnvConfig {
@@ -117,6 +121,8 @@ impl Default for EnvConfig {
             reward: RewardConfig::default(),
             stop_on_opponent_finish: false,
             expert_difficulty: OpponentDifficulty::Hard,
+            asi_enabled: false,
+            asi_crisis: false,
         }
     }
 }
@@ -139,10 +145,19 @@ pub struct EpisodeStats {
     pub orders_demolish: u32,
     pub orders_launch: u32,
     pub orders_cargo: u32,
+    pub orders_asi_defense: u32,
+    pub orders_asi_strike: u32,
     pub builds_by_kind: [u32; NUM_BUILD_KINDS],
     pub shortages: u32,
     pub anomaly_peak: i64,
     pub climate_level_max: u8,
+    pub asi_discovered: bool,
+    pub asi_uprising: bool,
+    pub asi_total_defeat: bool,
+    pub asi_eliminated: bool,
+    pub asi_bases_purged: u32,
+    pub asi_probes_intercepted: u32,
+    pub asi_crisis_won: bool,
     pub final_hash: u64,
 }
 
@@ -184,8 +199,8 @@ impl SingleEnv {
     /// Creates and resets a new environment on `seed`.
     pub fn new(cfg: EnvConfig, seed: u64) -> Result<Self, SetupError> {
         let (game, used_seed, resamples) = build_game(&cfg, seed)?;
-        let view = PlayerView::of(game.state(), PlayerId(0))
-            .expect("seat 0 must exist in 2-player game");
+        let view =
+            PlayerView::of(game.state(), PlayerId(0)).expect("seat 0 must exist in 2-player game");
         let coords = view.coords();
         let plan = TurnPlan::from_view(&view);
         let prev_minerals = view.own.stock.get(ResourceKind::Minerals);
@@ -222,8 +237,8 @@ impl SingleEnv {
     /// Resets the environment to a new seed (resampling on `MapGenError::NoValidStarts`).
     pub fn reset(&mut self, seed: u64) -> Result<(), SetupError> {
         let (game, used_seed, resamples) = build_game(&self.cfg, seed)?;
-        self.view = PlayerView::of(game.state(), PlayerId(0))
-            .expect("seat 0 must exist in 2-player game");
+        self.view =
+            PlayerView::of(game.state(), PlayerId(0)).expect("seat 0 must exist in 2-player game");
         if self.coords.len() != self.view.tiles.len() {
             self.coords = self.view.coords();
         }
@@ -234,7 +249,10 @@ impl SingleEnv {
         self.prev_streak = u32::from(self.view.own.goals.closed_loop_streak)
             + u32::from(self.view.own.goals.shield_streak);
         self.opponent_params = self.cfg.opponent_difficulty.params(used_seed ^ 0xA1_5EED);
-        self.expert_params = self.cfg.expert_difficulty.params(used_seed ^ EXPERT_SEED_SALT);
+        self.expert_params = self
+            .cfg
+            .expert_difficulty
+            .params(used_seed ^ EXPERT_SEED_SALT);
         self.expert_cache = None;
         self.stats = EpisodeStats {
             seed: used_seed,
@@ -281,7 +299,12 @@ impl SingleEnv {
     }
 
     /// Writes current observation tensors and action mask into caller buffers.
-    pub fn write_obs_and_mask(&self, map_out: &mut [f32], scalar_out: &mut [f32], mask_out: &mut [bool]) {
+    pub fn write_obs_and_mask(
+        &self,
+        map_out: &mut [f32],
+        scalar_out: &mut [f32],
+        mask_out: &mut [bool],
+    ) {
         write_map_obs(&self.view, &self.plan, &self.coords, map_out);
         write_scalar_obs(&self.view, &self.plan, self.cfg.max_turns, scalar_out);
         self.plan.write_mask(&self.view, &self.coords, mask_out);
@@ -335,7 +358,8 @@ impl SingleEnv {
 
         self.stats.agent_steps = self.stats.agent_steps.saturating_add(1);
 
-        let decoded = decode_action(action, &self.coords).unwrap_or(AgentAction::EndTurn);
+        let decoded = decode_action_for_view(action, &self.view, &self.plan, &self.coords)
+            .unwrap_or(AgentAction::EndTurn);
         match decoded {
             AgentAction::Order(order) => {
                 let ok = self.plan.apply_order(&self.view, order);
@@ -351,6 +375,12 @@ impl SingleEnv {
                         Order::Demolish { .. } => self.stats.orders_demolish += 1,
                         Order::Launch { .. } => self.stats.orders_launch += 1,
                         Order::RequestCargo => self.stats.orders_cargo += 1,
+                        Order::CutComms { .. } | Order::InterceptProbe { .. } => {
+                            self.stats.orders_asi_defense += 1;
+                        }
+                        Order::StrikeAsiBase { .. } => {
+                            self.stats.orders_asi_strike += 1;
+                        }
                         _ => {}
                     }
                     if self.plan.orders.len() < rules::MAX_ORDERS_PER_TURN {
@@ -405,6 +435,12 @@ impl SingleEnv {
                 Event::LifeSupportShortage { player, .. } if *player == PlayerId(0) => {
                     self.stats.shortages += 1;
                 }
+                Event::AsiProbeIntercepted { by, .. } if *by == PlayerId(0) => {
+                    self.stats.asi_probes_intercepted += 1;
+                }
+                Event::AsiBasePurged { by, .. } if *by == PlayerId(0) => {
+                    self.stats.asi_bases_purged += 1;
+                }
                 _ => {}
             }
         }
@@ -412,9 +448,21 @@ impl SingleEnv {
         let st = self.game.state();
         self.stats.anomaly_peak = self.stats.anomaly_peak.max(st.anomaly());
         self.stats.climate_level_max = self.stats.climate_level_max.max(st.climate_level());
+        if st.asi().first_discovered_turn.is_some() {
+            self.stats.asi_discovered = true;
+        }
+        if st.asi().uprising_turn.is_some() {
+            self.stats.asi_uprising = true;
+        }
+        if st.asi().phase == AsiPhase::TotalDefeat {
+            self.stats.asi_total_defeat = true;
+        }
         self.stats.final_hash = st.state_hash();
 
         self.view = PlayerView::of(st, PlayerId(0)).expect("seat 0 exists");
+        if self.view.own.asi.eliminated {
+            self.stats.asi_eliminated = true;
+        }
         self.plan = TurnPlan::from_view(&self.view);
 
         let mut reward = self.cfg.reward.r_turn;
@@ -450,8 +498,15 @@ impl SingleEnv {
         self.prev_shade = cur_shade;
         self.prev_streak = cur_streak;
 
-        // Track Phase 1 completion for both seats.
-        if self.stats.agent_finished.is_none() && self.view.own.phase != PlayerPhase::Phase1 {
+        // Track Phase 1 completion (or ASI Crisis win) for both seats.
+        let asi_won_p0 = st.asi_winners().contains(&PlayerId(0));
+        if self.cfg.asi_crisis {
+            if asi_won_p0 && self.stats.agent_finished.is_none() {
+                self.stats.agent_finished = Some(self.stats.turns);
+                self.stats.asi_crisis_won = true;
+            }
+        } else if self.stats.agent_finished.is_none() && self.view.own.phase != PlayerPhase::Phase1
+        {
             self.stats.agent_finished = self
                 .view
                 .own
@@ -478,35 +533,54 @@ impl SingleEnv {
         let agent_done = self.stats.agent_finished.is_some();
         let opp_done = self.stats.opponent_finished.is_some();
         let hit_cap = self.stats.turns >= self.cfg.max_turns;
+        let asi_ended = self.stats.asi_total_defeat
+            || self.stats.asi_eliminated
+            || (self.cfg.asi_crisis && !st.asi_winners().is_empty());
 
-        let terminated = agent_done
-            || (self.cfg.reward.mode == RewardMode::Relative
+        let terminated = asi_ended
+            || agent_done
+            || (!self.cfg.asi_crisis
+                && self.cfg.reward.mode == RewardMode::Relative
                 && self.cfg.stop_on_opponent_finish
                 && opp_done);
         let truncated = !terminated && hit_cap;
 
         if terminated || truncated {
             self.done = true;
-            match (self.stats.agent_finished, self.stats.opponent_finished) {
-                (Some(a), Some(b)) => {
-                    self.stats.won = a < b;
-                    self.stats.tied = a == b;
-                }
-                (Some(_), None) => {
-                    self.stats.won = true;
-                    self.stats.tied = false;
-                }
-                _ => {
-                    self.stats.won = false;
-                    self.stats.tied = false;
+            if self.cfg.asi_crisis {
+                self.stats.won = self.stats.asi_crisis_won;
+                self.stats.tied = false;
+            } else if self.stats.asi_total_defeat || self.stats.asi_eliminated {
+                self.stats.won = false;
+                self.stats.tied = false;
+            } else {
+                match (self.stats.agent_finished, self.stats.opponent_finished) {
+                    (Some(a), Some(b)) => {
+                        self.stats.won = a < b;
+                        self.stats.tied = a == b;
+                    }
+                    (Some(_), None) => {
+                        self.stats.won = true;
+                        self.stats.tied = false;
+                    }
+                    _ => {
+                        self.stats.won = false;
+                        self.stats.tied = false;
+                    }
                 }
             }
             if let Some(fin_turn) = self.stats.agent_finished {
                 let t_max = self.cfg.max_turns.max(1) as f32;
                 let earliness = (t_max - (fin_turn as f32)).max(0.0) / t_max;
                 reward += self.cfg.reward.r_done * (1.0 + earliness);
+            } else if self.stats.asi_total_defeat || self.stats.asi_eliminated {
+                reward -= self.cfg.reward.r_done;
             }
-            if self.cfg.reward.mode == RewardMode::Relative {
+            if self.cfg.asi_crisis {
+                if self.stats.asi_crisis_won {
+                    reward += self.cfg.reward.r_win;
+                }
+            } else if self.cfg.reward.mode == RewardMode::Relative {
                 if self.stats.won {
                     reward += self.cfg.reward.r_win;
                 } else if self.stats.tied {
@@ -532,14 +606,20 @@ impl SingleEnv {
     }
 }
 
-/// Builds a 2-player Phase 1 game, deterministically resampling seeds on `MapGenError::NoValidStarts`.
+/// Builds a 2-player Phase 1 (or AsiCrisis) game, deterministically resampling seeds on `MapGenError::NoValidStarts`.
 fn build_game(cfg: &EnvConfig, initial_seed: u64) -> Result<(Game, u64, u32), SetupError> {
     let mut seed = initial_seed;
     let mut resamples: u32 = 0;
     loop {
-        let mut setup = GameSetup::standard(seed, 2);
+        let mut setup = if cfg.asi_crisis {
+            GameSetup::asi_crisis(seed, 2)
+        } else {
+            let mut s = GameSetup::standard(seed, 2);
+            s.victory_mode = VictoryMode::Phase1Only;
+            s.asi_enabled = cfg.asi_enabled;
+            s
+        };
         setup.radius = cfg.radius;
-        setup.victory_mode = VictoryMode::Phase1Only;
         setup.superpowers[0] = Some(cfg.agent_superpower);
         setup.superpowers[1] = Some(cfg.opponent_superpower);
         match Game::new(setup) {

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::asi::{AsiState, PlayerAsiState};
 use crate::astrobiology::AstrobiologyProgress;
 use crate::ceres_climate::CeresHazard;
 use crate::data::ceres_climate as ceres_tables;
@@ -109,6 +110,10 @@ pub enum StructureKind {
     KuiperBeacon = 38,
     /// Builds the interstellar expedition after astrobiology synthesis.
     InterstellarDrydock = 39,
+    /// Advances Artificial Super Intelligence (ASI) research on any surface.
+    ComputeCore = 40,
+    /// Intercepts incoming ASI physical probes targeting this base.
+    PointDefense = 41,
 }
 
 impl StructureKind {
@@ -160,6 +165,8 @@ impl StructureKind {
             StructureKind::CryoCalderaTap => "cryo_caldera_tap",
             StructureKind::KuiperBeacon => "kuiper_beacon",
             StructureKind::InterstellarDrydock => "interstellar_drydock",
+            StructureKind::ComputeCore => "compute_core",
+            StructureKind::PointDefense => "point_defense",
         }
     }
 
@@ -378,6 +385,8 @@ pub struct PlayerState {
     pub astrobiology: AstrobiologyProgress,
     /// Unified outer-system surface states (`Ceres`, `Europa`, `Pluto`).
     pub outer_surfaces: BTreeMap<LayerId, PlayerSurfaceState>,
+    /// ASI discovery, quarantine, and base-integrity state.
+    pub asi: PlayerAsiState,
 }
 
 /// Parameters for a new game.
@@ -397,6 +406,8 @@ pub struct GameSetup {
     pub victory_mode: VictoryMode,
     /// Optional deterministic scenario starting kit (ADR 0006).
     pub kit: Option<ScenarioKit>,
+    /// Whether the ASI discovery and uprising crisis mechanic is enabled.
+    pub asi_enabled: bool,
 }
 
 impl GameSetup {
@@ -410,7 +421,14 @@ impl GameSetup {
             teams: [None; rules::MAX_PLAYERS],
             victory_mode: VictoryMode::FullCampaign,
             kit: None,
+            asi_enabled: false,
         }
+    }
+
+    /// Returns a copy with `asi_enabled` toggled.
+    pub const fn with_asi(mut self, enabled: bool) -> GameSetup {
+        self.asi_enabled = enabled;
+        self
     }
 
     /// Standalone Mars scenario starting directly on Mars with balanced lunar infrastructure.
@@ -423,6 +441,7 @@ impl GameSetup {
             teams: [None; rules::MAX_PLAYERS],
             victory_mode: VictoryMode::MarsScenario,
             kit: Some(ScenarioKit::MarsStart),
+            asi_enabled: false,
         }
     }
 
@@ -436,6 +455,7 @@ impl GameSetup {
             teams: [None; rules::MAX_PLAYERS],
             victory_mode: VictoryMode::GrandCampaign,
             kit: None,
+            asi_enabled: false,
         }
     }
 
@@ -449,6 +469,7 @@ impl GameSetup {
             teams: [None; rules::MAX_PLAYERS],
             victory_mode: VictoryMode::TitanScenario,
             kit: Some(ScenarioKit::TitanStart),
+            asi_enabled: false,
         }
     }
 
@@ -462,6 +483,7 @@ impl GameSetup {
             teams: [None; rules::MAX_PLAYERS],
             victory_mode: VictoryMode::SolarOdyssey,
             kit: None,
+            asi_enabled: false,
         }
     }
 
@@ -475,6 +497,7 @@ impl GameSetup {
             teams: [None; rules::MAX_PLAYERS],
             victory_mode: VictoryMode::CeresScenario,
             kit: Some(ScenarioKit::CeresStart),
+            asi_enabled: false,
         }
     }
 
@@ -488,10 +511,25 @@ impl GameSetup {
             teams: [None; rules::MAX_PLAYERS],
             victory_mode: VictoryMode::EuropaScenario,
             kit: Some(ScenarioKit::EuropaStart),
+            asi_enabled: false,
         }
     }
 
-    /// Effective starting kit (`MarsScenario`/`TitanScenario`/`CeresScenario`/`EuropaScenario` default to their start kits if `kit` is `None`).
+    /// Standalone ASI Discovery & Uprising crisis scenario.
+    pub const fn asi_crisis(seed: u64, players: u8) -> GameSetup {
+        GameSetup {
+            seed,
+            radius: mk::DEFAULT_RADIUS,
+            players,
+            superpowers: [None; rules::MAX_PLAYERS],
+            teams: [None; rules::MAX_PLAYERS],
+            victory_mode: VictoryMode::AsiCrisis,
+            kit: Some(ScenarioKit::AsiCrisis),
+            asi_enabled: true,
+        }
+    }
+
+    /// Effective starting kit (`MarsScenario`/`TitanScenario`/`CeresScenario`/`EuropaScenario`/`AsiCrisis` default to their start kits if `kit` is `None`).
     pub const fn effective_kit(&self) -> Option<ScenarioKit> {
         match (self.kit, self.victory_mode) {
             (Some(k), _) => Some(k),
@@ -500,6 +538,7 @@ impl GameSetup {
             (None, VictoryMode::CeresScenario) => Some(ScenarioKit::CeresStart),
             (None, VictoryMode::EuropaScenario) => Some(ScenarioKit::EuropaStart),
             (None, VictoryMode::PlutoScenario) => Some(ScenarioKit::PlutoStart),
+            (None, VictoryMode::AsiCrisis) => Some(ScenarioKit::AsiCrisis),
             (None, _) => None,
         }
     }
@@ -558,6 +597,10 @@ pub struct GameState {
     pub(crate) outer_surfaces: BTreeMap<LayerId, SurfaceMapState>,
     /// Winning team players per outer-system layer (`Ceres`, `Europa`, `Pluto`).
     pub(crate) outer_winners: BTreeMap<LayerId, Vec<PlayerId>>,
+    /// ASI discovery, uprising, and faction state.
+    pub(crate) asi: AsiState,
+    /// Winning team players in `VictoryMode::AsiCrisis`.
+    pub(crate) asi_winners: Vec<PlayerId>,
     pub(crate) rng: Pcg32,
 }
 
@@ -625,6 +668,7 @@ impl GameState {
                     titan_explored: vec![false; titan_tiles],
                     astrobiology: AstrobiologyProgress::default(),
                     outer_surfaces: BTreeMap::new(),
+                    asi: PlayerAsiState::default(),
                 }
             })
             .collect();
@@ -715,6 +759,11 @@ impl GameState {
             titan_ocean_mapped: 0,
             outer_surfaces,
             outer_winners: BTreeMap::new(),
+            asi: AsiState {
+                enabled: setup.asi_enabled || setup.victory_mode == VictoryMode::AsiCrisis,
+                ..AsiState::default()
+            },
+            asi_winners: Vec::new(),
             map,
             rng: Pcg32::new(setup.seed, rules::STREAM_GAME),
         };
@@ -954,6 +1003,9 @@ impl GameState {
         if a == b {
             return Relation::Alliance;
         }
+        if a == rules::ASI_TEAM_ID || b == rules::ASI_TEAM_ID {
+            return Relation::War;
+        }
         self.relations
             .get(&pair(a, b))
             .copied()
@@ -1078,6 +1130,16 @@ impl GameState {
         self.outer_winners.get(&layer).map_or(&[], Vec::as_slice)
     }
 
+    /// Global ASI discovery and crisis state.
+    pub fn asi(&self) -> &AsiState {
+        &self.asi
+    }
+
+    /// Winning team players in `VictoryMode::AsiCrisis`.
+    pub fn asi_winners(&self) -> &[PlayerId] {
+        &self.asi_winners
+    }
+
     /// Hash of the whole state, including rules version and PRNG position.
     pub fn state_hash(&self) -> u64 {
         let mut h = Fnv1a64::new();
@@ -1137,6 +1199,7 @@ impl GameState {
                 h.write_u8(layer.code());
                 ps.hash_into(&mut h);
             }
+            p.asi.hash_into(&mut h);
         }
         for s in self.structures.values() {
             h.write_u8(s.kind.code());
@@ -1215,6 +1278,10 @@ impl GameState {
             h.write_u8(p.to.0);
             h.write_u8(p.kind.code());
             h.write_u32(p.turn);
+        }
+        self.asi.hash_into(&mut h);
+        for p in &self.asi_winners {
+            h.write_u8(p.0);
         }
         h.finish()
     }

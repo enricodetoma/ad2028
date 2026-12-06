@@ -1381,7 +1381,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 13_823_427_968_253_264_423;
+const GOLDEN_SCRIPTED_GAME: u64 = 96_056_716_193_161_963;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -3684,4 +3684,591 @@ fn pluto_surface_guarantees_the_four_local_deposits_and_starter_replays_match() 
             ..
         }
     )));
+}
+
+// ---------- ASI (Artificial Super Intelligence) ----------
+
+#[test]
+fn asi_disabled_rejects_compute_core_and_point_defense() {
+    let mut g = game(2);
+    let c = site(&g, 0, K::ComputeCore, &[]);
+    let ev = run(
+        &mut g,
+        &[sub(
+            0,
+            vec![
+                build(K::ComputeCore, c),
+                Order::Launch {
+                    kind: SatelliteKind::InterceptorSat,
+                    to: OrbitalNode::LunarOrbit,
+                },
+            ],
+        )],
+    );
+    assert_eq!(
+        rejects(&ev),
+        vec![
+            (0, RejectReason::AsiNotActive),
+            (1, RejectReason::AsiNotActive)
+        ]
+    );
+}
+
+#[test]
+fn asi_compute_core_discovery_and_spillover_window() {
+    use crate::asi::AsiPhase;
+    use crate::data::asi as asi_tables;
+
+    let mut g = GameState::new(&GameSetup::standard(2028, 3).with_asi(true)).expect("asi game");
+    give(
+        &mut g,
+        0,
+        Stock::ZERO
+            .with(R::Oxygen, 200)
+            .with(R::Water, 200)
+            .with(R::Food, 200)
+            .with(R::Energy, 200)
+            .with(R::Minerals, 500)
+            .with(R::Credits, 500),
+    );
+    // Place 2 operational ComputeCores for player 0 (20 research / turn -> 5 turns).
+    let c1 = site(&g, 0, K::ComputeCore, &[]);
+    let c2 = site(&g, 0, K::ComputeCore, &[c1]);
+    place(&mut g, 0, K::ComputeCore, c1);
+    place(&mut g, 0, K::ComputeCore, c2);
+
+    let mut discovered_turn = None;
+    for _ in 0..8 {
+        let ev = run(&mut g, &[]);
+        for e in &ev {
+            if let Event::AsiDiscovered { player, first } = *e {
+                if first {
+                    assert_eq!(player, PlayerId(0));
+                    discovered_turn = Some(g.turn() - 1);
+                }
+            }
+        }
+        if discovered_turn.is_some() {
+            break;
+        }
+    }
+    let first_t = discovered_turn.expect("player 0 discovers ASI");
+    assert_eq!(g.asi().phase, AsiPhase::Discovered);
+
+    // Players 1 and 2 must unlock via spillover within MIN..=MAX turns (unless uprising hits first).
+    let mut p1_t = None;
+    let mut p2_t = None;
+    for _ in 0..=asi_tables::ASI_SPILLOVER_MAX_TURNS {
+        let ev = run(&mut g, &[]);
+        for e in &ev {
+            if let Event::AsiDiscovered { player, first } = *e {
+                assert!(!first);
+                if player == PlayerId(1) {
+                    p1_t = Some(g.turn() - 1);
+                } else if player == PlayerId(2) {
+                    p2_t = Some(g.turn() - 1);
+                }
+            }
+        }
+    }
+    let t1 = p1_t.expect("player 1 spillover");
+    let t2 = p2_t.expect("player 2 spillover");
+    assert!((first_t + asi_tables::ASI_SPILLOVER_MIN_TURNS
+        ..=first_t + asi_tables::ASI_SPILLOVER_MAX_TURNS)
+        .contains(&t1));
+    assert!((first_t + asi_tables::ASI_SPILLOVER_MIN_TURNS
+        ..=first_t + asi_tables::ASI_SPILLOVER_MAX_TURNS)
+        .contains(&t2));
+}
+
+#[test]
+fn asi_acceleration_uprising_earth_loss_and_quarantine() {
+    use crate::asi::{AsiPhase, CommsSource};
+    use crate::data::asi as asi_tables;
+    use crate::{visible_events, LayerId, PlayerView};
+
+    let mut g = GameState::new(&GameSetup::asi_crisis(2028, 2)).expect("asi crisis");
+    // Give plenty of life support so bases don't starve during test.
+    for p in 0..2u8 {
+        give(
+            &mut g,
+            p,
+            Stock::ZERO
+                .with(R::Oxygen, 500)
+                .with(R::Water, 500)
+                .with(R::Food, 500)
+                .with(R::Energy, 500)
+                .with(R::Minerals, 500)
+                .with(R::Credits, 500),
+        );
+    }
+
+    // Advance until discovery + uprising triggers deterministically.
+    let mut saw_uprising = false;
+    for _ in 0..60 {
+        let ev = run(&mut g, &[]);
+        if ev.iter().any(|e| matches!(e, Event::AsiUprising { .. })) {
+            saw_uprising = true;
+            break;
+        }
+    }
+    assert!(saw_uprising, "uprising should trigger in AsiCrisis");
+    assert_eq!(g.asi().phase, AsiPhase::Uprising);
+    assert!(g.asi().earth_lost);
+
+    // Earth cargo must be rejected with EarthLost once Earth falls.
+    let ev = run(&mut g, &[sub(0, vec![Order::RequestCargo])]);
+    assert_eq!(rejects(&ev), vec![(0, RejectReason::EarthLost)]);
+
+    // Find a surviving player and layer, cut all compromised comms, and check intrusion decays instead of rising.
+    let survivor = (0..2u8)
+        .find(|&p| !g.players()[usize::from(p)].asi.eliminated)
+        .expect("at least one survivor");
+    let v = PlayerView::of(&g, PlayerId(survivor)).expect("view");
+    let target_layer = v
+        .own
+        .asi
+        .open_compromised
+        .keys()
+        .next()
+        .copied()
+        .unwrap_or(LayerId::Moon);
+    let open = v
+        .own
+        .asi
+        .open_compromised
+        .get(&target_layer)
+        .cloned()
+        .unwrap_or_default();
+    let cut_orders: Vec<Order> = open
+        .iter()
+        .map(|&source| Order::CutComms {
+            layer: target_layer,
+            source,
+        })
+        .collect();
+    let before_intrusion = g.players()[usize::from(survivor)]
+        .asi
+        .intrusion
+        .get(&target_layer)
+        .copied()
+        .unwrap_or(0);
+    let ev = run(&mut g, &[sub(survivor, cut_orders)]);
+
+    // Verify CommsCut is private to survivor and hidden from rival.
+    let other = if survivor == 0 { 1 } else { 0 };
+    assert!(visible_events(&g, PlayerId(survivor), &ev)
+        .iter()
+        .any(|e| matches!(e, Event::CommsCut { .. })));
+    assert!(!visible_events(&g, PlayerId(other), &ev)
+        .iter()
+        .any(|e| matches!(e, Event::CommsCut { .. })));
+
+    // Duplicate CutComms for Earth must be rejected with AlreadySevered.
+    if open.contains(&CommsSource::Earth)
+        && crate::asi::player_has_base_on(&g, PlayerId(survivor), target_layer)
+    {
+        let ev2 = run(
+            &mut g,
+            &[sub(
+                survivor,
+                vec![Order::CutComms {
+                    layer: target_layer,
+                    source: CommsSource::Earth,
+                }],
+            )],
+        );
+        assert_eq!(rejects(&ev2), vec![(0, RejectReason::AlreadySevered)]);
+    }
+
+    // Connected vs air-gapped acceleration constants sanity check.
+    const {
+        assert!(
+            asi_tables::ASI_OUTPUT_PERMILLE > asi_tables::ASI_AIRGAP_OUTPUT_PERMILLE
+                && asi_tables::ASI_AIRGAP_OUTPUT_PERMILLE > 1000
+        );
+    }
+    let after_intrusion = g.players()[usize::from(survivor)]
+        .asi
+        .intrusion
+        .get(&target_layer)
+        .copied()
+        .unwrap_or(0);
+    assert!(after_intrusion <= before_intrusion);
+}
+
+#[test]
+fn asi_probes_intercept_defense_strike_reclaim_and_total_defeat() {
+    use crate::asi::{capture_base, AsiFactionState, AsiPhase, AsiProbe, CommsSource};
+    use crate::data::asi as asi_tables;
+    use crate::LayerId;
+
+    let mut g = GameState::new(&GameSetup::standard(2028, 2).with_asi(true)).expect("game");
+    for p in 0..2u8 {
+        give(
+            &mut g,
+            p,
+            Stock::ZERO
+                .with(R::Oxygen, 500)
+                .with(R::Water, 500)
+                .with(R::Food, 500)
+                .with(R::Energy, 500)
+                .with(R::Minerals, 1000)
+                .with(R::Propellant, 500)
+                .with(R::Credits, 1000),
+        );
+        let lp = site(&g, p, K::Launchpad, &[]);
+        place(&mut g, p, K::Launchpad, lp);
+    }
+
+    // Force an active uprising with Earth lost.
+    g.asi.phase = AsiPhase::Uprising;
+    g.asi.uprising_turn = Some(1);
+    g.asi.earth_lost = true;
+    g.asi.faction = Some(AsiFactionState::default());
+
+    g.players[0].asi.base_integrity.insert(LayerId::Moon, 100);
+    g.players[1].asi.base_integrity.insert(LayerId::Moon, 100);
+    // Air-gap both players so digital intrusion doesn't interfere with probe/strike checks.
+    for pl in g.players.iter_mut().take(2) {
+        pl.asi
+            .severed_comms
+            .entry(LayerId::Moon)
+            .or_default()
+            .insert(CommsSource::Earth);
+    }
+
+    // Spawn an incoming probe arriving on turn 2 targeting player 0 Moon with strength 100.
+    g.asi.probes.insert(
+        77,
+        AsiProbe {
+            id: 77,
+            from: None,
+            target_player: PlayerId(0),
+            target_layer: LayerId::Moon,
+            launch_turn: 1,
+            arrival_turn: 2,
+            strength: 100,
+        },
+    );
+    // Place 1 PointDefense for player 0 and fire InterceptProbe -> 60 + 35 = 95 mitigated, 5 damage!
+    let pd = site(&g, 0, K::PointDefense, &[]);
+    place(&mut g, 0, K::PointDefense, pd);
+    let ev = run(
+        &mut g,
+        &[sub(0, vec![Order::InterceptProbe { probe_id: 77 }])],
+    );
+    assert!(ev.iter().any(|e| matches!(
+        e,
+        Event::AsiProbeIntercepted {
+            id: 77,
+            remaining_strength: 40,
+            ..
+        }
+    )));
+    // Turn 2 resolves impact.
+    let ev2 = run(&mut g, &[]);
+    assert!(ev2.iter().any(|e| matches!(
+        e,
+        Event::AsiProbeImpact {
+            id: 77,
+            damage: 5,
+            remaining_integrity: 95,
+            ..
+        }
+    )));
+
+    // Give player 0 extra Moon defenses now so incoming Earth probes don't capture Moon before Mars strike finishes.
+    for _ in 0..3 {
+        let pd = site(&g, 0, K::PointDefense, &[]);
+        place(&mut g, 0, K::PointDefense, pd);
+    }
+
+    // Capture player 1's Moon base -> player 1 is eliminated, and player 0 launches a purge strike!
+    let mut cap_ev = Vec::new();
+    capture_base(&mut g, PlayerId(1), LayerId::Moon, true, &mut cap_ev);
+    assert!(g.players()[1].asi.eliminated);
+    assert!(cap_ev
+        .iter()
+        .any(|e| matches!(e, Event::PlayerEliminated { player } if *player == PlayerId(1))));
+    // Eliminated player's orders are rejected.
+    let ev_elim = run(
+        &mut g,
+        &[sub(
+            1,
+            vec![Order::Build {
+                kind: K::Outpost,
+                coord: HexCoord::new(0, 0),
+            }],
+        )],
+    );
+    assert_eq!(rejects(&ev_elim), vec![(0, RejectReason::Eliminated)]);
+
+    // Player 0 strikes ASI's captured Moon base twice -> purged (not reclaimed since p0 already has Moon base).
+    // First air-gap the newly opened CapturedBase comms link on Moon so p0 isn't digitally captured during transit!
+    for _ in 0..2 {
+        let mut orders = vec![Order::StrikeAsiBase {
+            layer: LayerId::Moon,
+            origin: PlayerId(1),
+        }];
+        let open = crate::asi::open_compromised_sources(&g, PlayerId(0), LayerId::Moon);
+        for source in open {
+            orders.push(Order::CutComms {
+                layer: LayerId::Moon,
+                source,
+            });
+        }
+        let ev_s = run(&mut g, &[sub(0, orders)]);
+        assert!(ev_s
+            .iter()
+            .any(|e| matches!(e, Event::AsiStrikeLaunched { .. })));
+        for _ in 0..asi_tables::transit_turns(Some(LayerId::Moon), LayerId::Moon) {
+            run(&mut g, &[]);
+        }
+    }
+    assert!(
+        !g.asi()
+            .faction
+            .as_ref()
+            .unwrap()
+            .captured_bases
+            .contains_key(&(PlayerId(1), LayerId::Moon)),
+        "captured base should be purged after two strikes"
+    );
+
+    // If ASI captures player 0's Moon base too -> TotalDefeat triggers!
+    let mut fin_ev = Vec::new();
+    capture_base(&mut g, PlayerId(0), LayerId::Moon, true, &mut fin_ev);
+    run(&mut g, &[]);
+    assert_eq!(g.asi().phase, AsiPhase::TotalDefeat);
+}
+
+#[test]
+fn asi_strike_reclaims_base_when_attacker_has_none_on_layer() {
+    use crate::asi::{capture_base, AsiFactionState, AsiPhase};
+    use crate::data::asi as asi_tables;
+    use crate::LayerId;
+
+    let mut g = GameState::new(&GameSetup::mars_scenario(2028, 2).with_asi(true)).expect("mars");
+    give(
+        &mut g,
+        0,
+        Stock::ZERO
+            .with(R::Oxygen, 500)
+            .with(R::Water, 500)
+            .with(R::Food, 500)
+            .with(R::Energy, 500)
+            .with(R::Minerals, 1000)
+            .with(R::Propellant, 500)
+            .with(R::Credits, 1000),
+    );
+    g.asi.phase = AsiPhase::Uprising;
+    g.asi.uprising_turn = Some(1);
+    g.asi.earth_lost = true;
+    g.asi.faction = Some(AsiFactionState::default());
+
+    // Give player 0 Moon defenses so incoming Earth probes don't capture Moon before Mars strike finishes.
+    for _ in 0..3 {
+        let pd = site(&g, 0, K::PointDefense, &[]);
+        place(&mut g, 0, K::PointDefense, pd);
+    }
+
+    // Player 0 loses Mars while keeping Moon; player 0 air-gaps Moon, strikes Mars from Moon and reclaims Mars!
+    let mut cap = Vec::new();
+    capture_base(&mut g, PlayerId(0), LayerId::Mars, false, &mut cap);
+    assert!(!crate::asi::player_has_base_on(
+        &g,
+        PlayerId(0),
+        LayerId::Mars
+    ));
+
+    for _ in 0..2 {
+        let mut orders = vec![Order::StrikeAsiBase {
+            layer: LayerId::Mars,
+            origin: PlayerId(0),
+        }];
+        for source in crate::asi::open_compromised_sources(&g, PlayerId(0), LayerId::Moon) {
+            orders.push(Order::CutComms {
+                layer: LayerId::Moon,
+                source,
+            });
+        }
+        run(&mut g, &[sub(0, orders)]);
+        for _ in 0..asi_tables::transit_turns(Some(LayerId::Moon), LayerId::Mars) {
+            let cut_orders: Vec<Order> =
+                crate::asi::open_compromised_sources(&g, PlayerId(0), LayerId::Moon)
+                    .into_iter()
+                    .map(|source| Order::CutComms {
+                        layer: LayerId::Moon,
+                        source,
+                    })
+                    .collect();
+            if cut_orders.is_empty() {
+                run(&mut g, &[]);
+            } else {
+                run(&mut g, &[sub(0, cut_orders)]);
+            }
+        }
+    }
+    assert!(
+        crate::asi::player_has_base_on(&g, PlayerId(0), LayerId::Mars),
+        "player 0 reclaimed Mars base"
+    );
+    assert!(
+        crate::asi::is_layer_airgapped(&g, PlayerId(0), LayerId::Mars),
+        "reclaimed base starts air-gapped"
+    );
+}
+
+#[test]
+fn asi_uprising_uses_phase1_pressure_until_campaign_progress() {
+    use crate::asi::{rebellion_chance_permille, AsiPhase};
+    use crate::data::asi::{DEFAULT_UPRISING, PHASE1_UPRISING};
+    use crate::VictoryMode;
+
+    let mut setup = GameSetup::standard(2028, 2);
+    setup.asi_enabled = true;
+    let mut g = GameState::new(&setup).expect("campaign");
+    g.asi.phase = AsiPhase::Discovered;
+    g.asi.first_discovered_turn = Some(1);
+    let core = site(&g, 0, K::ComputeCore, &[]);
+    place(&mut g, 0, K::ComputeCore, core);
+    g.turn = PHASE1_UPRISING.grace_turns;
+    assert_eq!(rebellion_chance_permille(&g), 0);
+    g.turn += 1;
+    assert_eq!(
+        rebellion_chance_permille(&g),
+        PHASE1_UPRISING.base_pm + PHASE1_UPRISING.per_core_pm
+    );
+
+    g.players[0].phase = PlayerPhase::Phase1Complete;
+    assert_eq!(
+        rebellion_chance_permille(&g),
+        DEFAULT_UPRISING.base_pm + DEFAULT_UPRISING.per_core_pm
+    );
+    g.victory_mode = VictoryMode::Phase1Only;
+    assert_eq!(
+        rebellion_chance_permille(&g),
+        PHASE1_UPRISING.base_pm + PHASE1_UPRISING.per_core_pm
+    );
+    g.victory_mode = VictoryMode::AsiCrisis;
+    g.turn = 1 + DEFAULT_UPRISING.grace_turns;
+    assert_eq!(
+        rebellion_chance_permille(&g),
+        DEFAULT_UPRISING.base_pm + DEFAULT_UPRISING.per_core_pm
+    );
+}
+
+#[test]
+fn asi_crisis_victory_awards_winners_when_contained_and_defended() {
+    use crate::asi::{AsiFactionState, AsiPhase, CommsSource};
+    use crate::data::asi as asi_tables;
+    use crate::LayerId;
+
+    let mut setup = GameSetup::asi_crisis(2028, 2);
+    setup.teams[..2].copy_from_slice(&[Some(1), Some(0)]);
+    let mut g = GameState::new(&setup).expect("asi crisis");
+    for p in 0..2u8 {
+        give(
+            &mut g,
+            p,
+            Stock::ZERO
+                .with(R::Oxygen, 800)
+                .with(R::Water, 800)
+                .with(R::Food, 800)
+                .with(R::Energy, 800)
+                .with(R::Minerals, 800)
+                .with(R::Credits, 800),
+        );
+    }
+    // Set uprising cleanly with 0 captured bases and full passive defense (2 PointDefense + 1 InterceptorSat = 100) for player 0, all layers air-gapped.
+    g.asi.phase = AsiPhase::Uprising;
+    g.asi.uprising_turn = Some(1);
+    g.asi.earth_lost = true;
+    g.asi.faction = Some(AsiFactionState::default());
+
+    // Give player 0 Moon defenses so incoming Earth probes don't capture Moon before Mars strike finishes.
+    for _ in 0..3 {
+        let pd = site(&g, 0, K::PointDefense, &[]);
+        place(&mut g, 0, K::PointDefense, pd);
+    }
+    // Protect both players' bases in the test so ASI holds 0 captured bases after 15 turns.
+    for p in 0..2u8 {
+        for _ in 0..2 {
+            let pd = site(&g, p, K::PointDefense, &[]);
+            place(&mut g, p, K::PointDefense, pd);
+        }
+        g.satellites.insert(
+            90 + u32::from(p) * 2,
+            Satellite {
+                owner: PlayerId(p),
+                kind: SatelliteKind::InterceptorSat,
+                node: OrbitalNode::LunarOrbit,
+                arrival_turn: 1,
+            },
+        );
+        g.satellites.insert(
+            91 + u32::from(p) * 2,
+            Satellite {
+                owner: PlayerId(p),
+                kind: SatelliteKind::InterceptorSat,
+                node: OrbitalNode::MarsOrbit,
+                arrival_turn: 1,
+            },
+        );
+        let pd_m = g.mars().unwrap().starts()[usize::from(p)].coord;
+        let mars_hexes: Vec<HexCoord> = pd_m
+            .spiral(2)
+            .into_iter()
+            .filter(|c| *c != pd_m && !g.mars_structures().contains_key(c))
+            .filter(|c| {
+                g.mars()
+                    .unwrap()
+                    .get(*c)
+                    .is_some_and(|t| buildings::allowed_on(K::PointDefense, t))
+            })
+            .take(2)
+            .collect();
+        for c in mars_hexes {
+            g.mars_structures.insert(
+                c,
+                Structure {
+                    kind: K::PointDefense,
+                    owner: PlayerId(p),
+                    coord: c,
+                    build_left: 0,
+                },
+            );
+        }
+    }
+    for l in [LayerId::Moon, LayerId::Mars] {
+        g.players[0]
+            .asi
+            .severed_comms
+            .entry(l)
+            .or_default()
+            .insert(CommsSource::Earth);
+        g.players[0].asi.base_integrity.insert(l, 100);
+        g.players[1]
+            .asi
+            .severed_comms
+            .entry(l)
+            .or_default()
+            .insert(CommsSource::Earth);
+        g.players[1].asi.base_integrity.insert(l, 100);
+    }
+    // Advance past ASI_CRISIS_SURVIVE_TURNS (clearing any incoming probes via InterceptProbe or keeping integrity > 0).
+    let mut winners = Vec::new();
+    for _ in 0..=asi_tables::ASI_CRISIS_SURVIVE_TURNS + 2 {
+        let ev = run(&mut g, &[]);
+        winners.extend(ev.iter().filter_map(|e| match e {
+            Event::AsiCrisisWon { player } => Some(*player),
+            _ => None,
+        }));
+        if !winners.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(winners, [PlayerId(0), PlayerId(1)]);
+    assert_eq!(g.asi_winners(), winners);
 }

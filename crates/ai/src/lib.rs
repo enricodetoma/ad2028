@@ -27,6 +27,7 @@ pub mod selfplay;
 
 use std::collections::BTreeSet;
 
+use ad2028_core::data::asi as asi_tables;
 use ad2028_core::data::buildings;
 use ad2028_core::data::climate as climate_tables;
 use ad2028_core::data::orbit::{self, OrbitalNode, SatelliteKind};
@@ -34,9 +35,9 @@ use ad2028_core::data::rules;
 use ad2028_core::data::titan_climate as titan_tables;
 use ad2028_core::goals::PlayerPhase;
 use ad2028_core::{
-    CeresGoalId, CeresHazard, DustLevel, EuropaCycle, EuropaGoalId, HexCoord, InterstellarTech,
-    LayerId, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock, StructureKind as K,
-    TitanGoalId, TitanWeather, VictoryMode,
+    AsiPhase, CeresGoalId, CeresHazard, DustLevel, EuropaCycle, EuropaGoalId, HexCoord,
+    InterstellarTech, LayerId, Light, Order, Pcg32, PlayerView, ResourceKind as R, Stock,
+    StructureKind as K, TitanGoalId, TitanWeather, VictoryMode,
 };
 
 /// Tunables of the AI. They change decision quality only, never rules, costs or vision.
@@ -188,6 +189,8 @@ struct Plan<'a> {
     base: HexCoord,
     orders: Vec<Order>,
     builds: usize,
+    lunar_launches_used: usize,
+    mars_launches_used: usize,
 }
 
 impl<'a> Plan<'a> {
@@ -212,6 +215,8 @@ impl<'a> Plan<'a> {
             base,
             orders: Vec::new(),
             builds: 0,
+            lunar_launches_used: 0,
+            mars_launches_used: 0,
         }
     }
 
@@ -444,19 +449,25 @@ fn producer_for(resource: R) -> K {
 
 /// Decides one turn of orders for the viewer of `view`.
 pub fn decide(view: &PlayerView, params: &AiParams) -> Vec<Order> {
-    if view.turn <= params.opening_delay {
+    if view.own.asi.eliminated || view.asi.phase == AsiPhase::TotalDefeat {
+        return Vec::new();
+    }
+    if view.turn <= params.opening_delay && view.asi.phase != AsiPhase::Uprising {
         return Vec::new();
     }
     let mut rng = Pcg32::new(
         params.seed ^ (u64::from(view.turn) << 8) ^ u64::from(view.viewer.0),
         0x4149,
     );
-    if rng.chance(params.idle_permille, 1000) {
+    if view.asi.phase != AsiPhase::Uprising && rng.chance(params.idle_permille, 1000) {
         return Vec::new();
     }
     let mut plan = Plan::new(view);
     plan.strict_range = params.phase1_rush;
 
+    if view.asi.enabled {
+        asi_crisis_orders(&mut plan, params);
+    }
     if view.victory_mode == VictoryMode::PlutoScenario {
         pluto(&mut plan, params);
         return plan.orders;
@@ -492,7 +503,7 @@ fn diplomacy(plan: &mut Plan<'_>, params: &AiParams) {
 }
 
 fn emergency_cargo(plan: &mut Plan<'_>, params: &AiParams) {
-    if !params.emergency_cargo {
+    if !params.emergency_cargo || plan.view.asi.earth_lost {
         return;
     }
     if plan.view.own.cargo_due.is_empty() {
@@ -512,7 +523,7 @@ fn emergency_cargo(plan: &mut Plan<'_>, params: &AiParams) {
 fn launches(plan: &mut Plan<'_>, params: &AiParams) {
     let md = plan.operational(K::MassDriver) * orbit::MASS_DRIVER_CAPACITY as usize;
     let lp = plan.operational(K::Launchpad) * orbit::LAUNCHPAD_CAPACITY as usize;
-    let mut capacity = md + lp;
+    let mut capacity = (md + lp).saturating_sub(plan.lunar_launches_used);
     if capacity == 0 || plan.operational(K::Factory) == 0 {
         return;
     }
@@ -622,7 +633,8 @@ fn launches(plan: &mut Plan<'_>, params: &AiParams) {
             | SatelliteKind::EnceladusRefuelDepot
             | SatelliteKind::PlumeSpectrometer
             | SatelliteKind::CharonOpticalRelay
-            | SatelliteKind::SglPrecursor => {}
+            | SatelliteKind::SglPrecursor
+            | SatelliteKind::InterceptorSat => {}
         }
     }
 
@@ -2650,6 +2662,22 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
     {
         plan.extend_towards(K::RegolithMine);
     }
+    // 2b. In ASI-enabled games, build 1 ComputeCore once basic mines and energy are up.
+    if plan.view.asi.enabled
+        && plan.view.asi.phase != AsiPhase::Uprising
+        && plan.view.own.asi.discovered_turn.is_none()
+        && plan.builds < max_builds
+        && (params.max_builds >= 2 || plan.view.victory_mode == VictoryMode::AsiCrisis)
+        && plan.count(K::RegolithMine) >= 2
+        && plan.count(K::ComputeCore) < 1
+    {
+        let net = plan.projected_net();
+        let upkeep = buildings::upkeep(K::ComputeCore);
+        if net.get(R::Energy) >= upkeep.get(R::Energy) && net.get(R::Water) >= upkeep.get(R::Water)
+        {
+            plan.place(K::ComputeCore);
+        }
+    }
     // 3. Lunar goal-driven build order (plus 1 He-3 extractor once Shipyard is built).
     let order = if rush { RUSH_ORDER } else { BUILD_ORDER };
     for (kind, target) in order {
@@ -2715,5 +2743,531 @@ fn builds(plan: &mut Plan<'_>, params: &AiParams) {
         if net.get(R::Energy) >= buildings::upkeep(K::He3Extractor).get(R::Energy) {
             plan.place(K::He3Extractor);
         }
+    }
+}
+
+/// ASI crisis response: immediate comms quarantine (`CutComms`), probe interception,
+/// passive point-defense/interceptor buildup, and offensive counter-strikes against captured bases.
+fn asi_crisis_orders(plan: &mut Plan<'_>, params: &AiParams) {
+    let view = plan.view;
+    if view.asi.phase != AsiPhase::Uprising {
+        return;
+    }
+    let me = view.viewer;
+
+    // 1. Highest priority: sever every open compromised link on surviving bases.
+    for (layer, sources) in &view.own.asi.open_compromised {
+        for source in sources {
+            plan.orders.push(Order::CutComms {
+                layer: *layer,
+                source: *source,
+            });
+        }
+    }
+
+    // Compute per-layer operational launcher capacity remaining this turn.
+    let mut moon_left = plan.operational(K::MassDriver) * orbit::MASS_DRIVER_CAPACITY as usize
+        + plan.operational(K::Launchpad) * orbit::LAUNCHPAD_CAPACITY as usize;
+    let mut mars_left = view.mars.as_ref().map_or(0, |m| {
+        m.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::MarsLaunchpad && s.operational())
+            .count()
+    });
+    let mut titan_left = view.titan.as_ref().map_or(0, |t| {
+        t.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::TitanSpaceport && s.operational())
+            .count()
+            * orbit::TITAN_SPACEPORT_CAPACITY as usize
+    });
+    let mut ceres_left = view.outer_surfaces.get(&LayerId::Ceres).map_or(0, |c| {
+        c.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::BeltDrydock && s.operational())
+            .count()
+            * orbit::BELT_DRYDOCK_CAPACITY as usize
+    });
+    let mut europa_left = view.outer_surfaces.get(&LayerId::Europa).map_or(0, |e| {
+        e.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::JovianLaunchpad && s.operational())
+            .count()
+            * orbit::JOVIAN_LAUNCHPAD_CAPACITY as usize
+    });
+    let mut pluto_left = view.outer_surfaces.get(&LayerId::Pluto).map_or(0, |p| {
+        p.structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::KuiperBeacon && s.operational())
+            .count()
+    });
+
+    let peek_launcher = |prefer: LayerId,
+                         moon_l: usize,
+                         mars_l: usize,
+                         titan_l: usize,
+                         ceres_l: usize,
+                         europa_l: usize,
+                         pluto_l: usize|
+     -> Option<LayerId> {
+        let has = |l: LayerId| match l {
+            LayerId::Moon => moon_l > 0,
+            LayerId::Mars => mars_l > 0,
+            LayerId::Titan => titan_l > 0,
+            LayerId::Ceres => ceres_l > 0,
+            LayerId::Europa => europa_l > 0,
+            LayerId::Pluto => pluto_l > 0,
+            LayerId::Orbit => false,
+        };
+        if has(prefer) {
+            return Some(prefer);
+        }
+        [
+            LayerId::Moon,
+            LayerId::Mars,
+            LayerId::Titan,
+            LayerId::Ceres,
+            LayerId::Europa,
+            LayerId::Pluto,
+        ]
+        .into_iter()
+        .find(|&l| has(l))
+    };
+
+    let consume_launcher = |from: LayerId,
+                            plan: &mut Plan<'_>,
+                            moon_l: &mut usize,
+                            mars_l: &mut usize,
+                            titan_l: &mut usize,
+                            ceres_l: &mut usize,
+                            europa_l: &mut usize,
+                            pluto_l: &mut usize| {
+        match from {
+            LayerId::Moon if *moon_l > 0 => {
+                *moon_l -= 1;
+                plan.lunar_launches_used += 1;
+            }
+            LayerId::Mars if *mars_l > 0 => {
+                *mars_l -= 1;
+                plan.mars_launches_used += 1;
+            }
+            LayerId::Titan if *titan_l > 0 => *titan_l -= 1,
+            LayerId::Ceres if *ceres_l > 0 => *ceres_l -= 1,
+            LayerId::Europa if *europa_l > 0 => *europa_l -= 1,
+            LayerId::Pluto if *pluto_l > 0 => *pluto_l -= 1,
+            _ => {}
+        }
+    };
+
+    let passive_defense_on = |layer: LayerId| -> u16 {
+        let pd_count = match layer {
+            LayerId::Moon => plan.operational(K::PointDefense),
+            LayerId::Mars => view.mars.as_ref().map_or(0, |m| {
+                m.structures
+                    .iter()
+                    .filter(|s| s.owner == me && s.kind == K::PointDefense && s.operational())
+                    .count()
+            }),
+            LayerId::Titan => view.titan.as_ref().map_or(0, |t| {
+                t.structures
+                    .iter()
+                    .filter(|s| s.owner == me && s.kind == K::PointDefense && s.operational())
+                    .count()
+            }),
+            _ => view.outer_surfaces.get(&layer).map_or(0, |o| {
+                o.structures
+                    .iter()
+                    .filter(|s| s.owner == me && s.kind == K::PointDefense && s.operational())
+                    .count()
+            }),
+        };
+        let node = match layer {
+            LayerId::Moon | LayerId::Orbit => OrbitalNode::LunarOrbit,
+            LayerId::Mars => OrbitalNode::MarsOrbit,
+            LayerId::Titan => OrbitalNode::TitanOrbit,
+            LayerId::Ceres => OrbitalNode::CeresOrbit,
+            LayerId::Europa => OrbitalNode::JovianFlyby,
+            LayerId::Pluto => OrbitalNode::CharonL1,
+        };
+        let sat_count = view
+            .satellites
+            .iter()
+            .filter(|(_, s)| {
+                s.kind == SatelliteKind::InterceptorSat && s.node == node && s.owner == me
+            })
+            .count();
+        let pd_dmg = u16::try_from(pd_count)
+            .unwrap_or(u16::MAX)
+            .saturating_mul(asi_tables::POINT_DEFENSE_DAMAGE);
+        let sat_dmg = u16::try_from(sat_count)
+            .unwrap_or(u16::MAX)
+            .saturating_mul(asi_tables::INTERCEPTOR_SAT_DAMAGE);
+        pd_dmg.saturating_add(sat_dmg)
+    };
+
+    // 2. Intercept incoming ASI probes targeting surviving own bases.
+    let mut threats: Vec<_> = view
+        .asi
+        .probes
+        .iter()
+        .filter(|p| {
+            p.target_player == me
+                && view.own.asi.base_integrity.contains_key(&p.target_layer)
+                && p.strength > passive_defense_on(p.target_layer)
+        })
+        .collect();
+    threats.sort_by_key(|p| (p.arrival_turn, std::cmp::Reverse(p.strength), p.id));
+
+    let energy_keep = Stock::ZERO.with(R::Energy, 15);
+    for probe in threats {
+        let Some(from) = peek_launcher(
+            probe.target_layer,
+            moon_left,
+            mars_left,
+            titan_left,
+            ceres_left,
+            europa_left,
+            pluto_left,
+        ) else {
+            break;
+        };
+        if !plan.affordable(&asi_tables::INTERCEPT_COST.saturating_add(&energy_keep)) {
+            break;
+        }
+        plan.spend(&asi_tables::INTERCEPT_COST);
+        plan.orders
+            .push(Order::InterceptProbe { probe_id: probe.id });
+        consume_launcher(
+            from,
+            plan,
+            &mut moon_left,
+            &mut mars_left,
+            &mut titan_left,
+            &mut ceres_left,
+            &mut europa_left,
+            &mut pluto_left,
+        );
+    }
+
+    // 3. Build up to 2 PointDefense on Moon (and up to 1 on Mars) and deploy InterceptorSats.
+    if view.own.asi.base_integrity.contains_key(&LayerId::Moon)
+        && plan.count(K::PointDefense) < 2
+        && plan.builds < params.max_builds.max(1)
+    {
+        let net = plan.projected_net();
+        if net.get(R::Energy) >= buildings::upkeep(K::PointDefense).get(R::Energy) + LIFE_MARGIN {
+            plan.place(K::PointDefense);
+        }
+    }
+    if let Some(mars) = view.mars.as_ref() {
+        let has_mars_colony = mars.colonies.iter().any(|(p, _)| *p == me);
+        let mars_pd = mars
+            .structures
+            .iter()
+            .filter(|s| s.owner == me && s.kind == K::PointDefense)
+            .count();
+        if has_mars_colony && mars_pd < 2 {
+            let cost = plan.mars_cost_of(K::PointDefense);
+            if plan.affordable(&cost) {
+                let mut taken: BTreeSet<HexCoord> = mars
+                    .structures
+                    .iter()
+                    .map(|s| s.coord)
+                    .chain(mars.colonies.iter().map(|(_, c)| *c))
+                    .collect();
+                let anchors: Vec<HexCoord> = mars
+                    .structures
+                    .iter()
+                    .filter(|s| s.owner == me)
+                    .map(|s| s.coord)
+                    .chain(
+                        mars.colonies
+                            .iter()
+                            .filter(|(p, _)| *p == me)
+                            .map(|(_, c)| *c),
+                    )
+                    .collect();
+                let mut site: Option<HexCoord> = None;
+                for a in &anchors {
+                    for c in a.spiral(rules::BUILD_MAX_RANGE) {
+                        if taken.contains(&c) {
+                            continue;
+                        }
+                        let ok = mars
+                            .tile_at(c)
+                            .is_some_and(|t| buildings::allowed_on(K::PointDefense, t));
+                        if ok && !site.is_some_and(|best| c >= best) {
+                            site = Some(c);
+                        }
+                    }
+                }
+                if let Some(coord) = site {
+                    taken.insert(coord);
+                    plan.spend(&cost);
+                    plan.orders.push(Order::BuildMars {
+                        kind: K::PointDefense,
+                        coord,
+                    });
+                }
+            }
+        }
+    }
+
+    // Launch an InterceptorSat at LunarOrbit / MarsOrbit if under-defended.
+    let sat_launch_check = |plan: &mut Plan<'_>,
+                            node: OrbitalNode,
+                            moon_l: &mut usize,
+                            mars_l: &mut usize| {
+        let existing = view
+            .satellites
+            .iter()
+            .filter(|(_, s)| {
+                s.owner == me && s.kind == SatelliteKind::InterceptorSat && s.node == node
+            })
+            .count();
+        let wanted = if params.max_builds >= 2 { 2 } else { 1 };
+        if existing >= wanted {
+            return;
+        }
+        let taken = view
+            .satellites
+            .iter()
+            .filter(|(_, s)| s.node == node)
+            .count()
+            + plan
+                .orders
+                .iter()
+                .filter(|o| matches!(o, Order::Launch { to, .. } if *to == node))
+                .count();
+        if u32::try_from(taken).unwrap_or(u32::MAX) >= node.slots() {
+            return;
+        }
+        if node == OrbitalNode::MarsOrbit && *mars_l > 0 {
+            let cost = SatelliteKind::InterceptorSat.cost().saturating_add(
+                &orbit::LAUNCHPAD_COST.scaled_permille(view.own.superpower.launch_cost_permille()),
+            );
+            if plan.affordable(&cost.saturating_add(&energy_keep)) {
+                plan.spend(&cost);
+                plan.orders.push(Order::Launch {
+                    kind: SatelliteKind::InterceptorSat,
+                    to: node,
+                });
+                *mars_l -= 1;
+                plan.mars_launches_used += 1;
+            }
+        } else if *moon_l > 0 && plan.operational(K::Factory) > 0 {
+            let md_avail = plan.operational(K::MassDriver) * orbit::MASS_DRIVER_CAPACITY as usize;
+            let use_md = md_avail > plan.lunar_launches_used;
+            let extra = if use_md {
+                orbit::MASS_DRIVER_COST
+            } else {
+                orbit::LAUNCHPAD_COST
+            }
+            .scaled_permille(view.own.superpower.launch_cost_permille());
+            let cost = SatelliteKind::InterceptorSat.cost().saturating_add(&extra);
+            if plan.affordable(&cost.saturating_add(&energy_keep)) {
+                plan.spend(&cost);
+                plan.orders.push(Order::Launch {
+                    kind: SatelliteKind::InterceptorSat,
+                    to: node,
+                });
+                *moon_l -= 1;
+                plan.lunar_launches_used += 1;
+            }
+        }
+    };
+    if view.own.asi.base_integrity.contains_key(&LayerId::Moon) {
+        sat_launch_check(
+            plan,
+            OrbitalNode::LunarOrbit,
+            &mut moon_left,
+            &mut mars_left,
+        );
+    }
+    if view.own.asi.base_integrity.contains_key(&LayerId::Mars) {
+        sat_launch_check(plan, OrbitalNode::MarsOrbit, &mut moon_left, &mut mars_left);
+    }
+
+    // 4. Offensive purge / reclaim strikes against ASI captured bases when spare launcher & resources exist.
+    if !view.asi.captured_bases.is_empty() {
+        let mut targets: Vec<_> = view.asi.captured_bases.iter().collect();
+        targets.sort_by_key(|b| {
+            let no_base_here = !view.own.asi.base_integrity.contains_key(&b.layer);
+            let same_layer_launcher = peek_launcher(
+                b.layer,
+                moon_left,
+                mars_left,
+                titan_left,
+                ceres_left,
+                europa_left,
+                pluto_left,
+            ) == Some(b.layer);
+            (
+                !no_base_here,
+                b.integrity,
+                !same_layer_launcher,
+                b.layer.code(),
+                b.origin,
+            )
+        });
+        if let Some(target) = targets.first() {
+            if let Some(from) = peek_launcher(
+                target.layer,
+                moon_left,
+                mars_left,
+                titan_left,
+                ceres_left,
+                europa_left,
+                pluto_left,
+            ) {
+                let cost = if from == target.layer {
+                    asi_tables::ASI_STRIKE_COST
+                } else {
+                    asi_tables::ASI_STRIKE_COST
+                        .scaled_permille(asi_tables::ASI_STRIKE_REMOTE_PERMILLE)
+                };
+                if plan.affordable(&cost.saturating_add(&energy_keep)) {
+                    plan.spend(&cost);
+                    plan.orders.push(Order::StrikeAsiBase {
+                        layer: target.layer,
+                        origin: target.origin,
+                    });
+                    consume_launcher(
+                        from,
+                        plan,
+                        &mut moon_left,
+                        &mut mars_left,
+                        &mut titan_left,
+                        &mut ceres_left,
+                        &mut europa_left,
+                        &mut pluto_left,
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ad2028_core::{AsiBaseState, AsiProbe, CommsSource, GameSetup, GameState, PlayerId};
+
+    #[test]
+    fn ai_cuts_comms_intercepts_and_strikes_during_asi_uprising() {
+        let setup = GameSetup::asi_crisis(42, 2);
+        let g = GameState::new(&setup).expect("asi crisis state");
+        let mut view = PlayerView::of(&g, PlayerId(0)).expect("view");
+        view.own.stock = view.own.stock.saturating_add(
+            &Stock::ZERO
+                .with(R::Minerals, 500)
+                .with(R::Propellant, 500)
+                .with(R::Credits, 600)
+                .with(R::Energy, 300),
+        );
+        view.asi.enabled = true;
+        view.asi.phase = AsiPhase::Uprising;
+        view.asi.earth_lost = true;
+        view.own
+            .asi
+            .open_compromised
+            .insert(LayerId::Moon, vec![CommsSource::Earth]);
+        view.own.asi.base_integrity.insert(LayerId::Moon, 100);
+        view.asi.probes.push(AsiProbe {
+            id: 11,
+            from: None,
+            target_player: PlayerId(0),
+            target_layer: LayerId::Moon,
+            launch_turn: 1,
+            arrival_turn: 3,
+            strength: 100,
+        });
+        view.asi.captured_bases.push(AsiBaseState {
+            origin: PlayerId(1),
+            layer: LayerId::Mars,
+            anchor: HexCoord::ORIGIN,
+            integrity: 100,
+            captured_turn: 1,
+        });
+
+        let orders = decide(&view, &AiParams::normal(1));
+        assert!(orders.contains(&Order::CutComms {
+            layer: LayerId::Moon,
+            source: CommsSource::Earth,
+        }));
+        assert!(orders.contains(&Order::InterceptProbe { probe_id: 11 }));
+        assert!(orders.contains(&Order::StrikeAsiBase {
+            layer: LayerId::Mars,
+            origin: PlayerId(1),
+        }));
+        assert!(!orders.contains(&Order::RequestCargo));
+    }
+
+    #[test]
+    fn ai_builds_compute_core_when_asi_enabled_and_returns_empty_when_eliminated() {
+        let setup = GameSetup::standard(17, 2).with_asi(true);
+        let g = GameState::new(&setup).expect("asi standard state");
+        let mut view = PlayerView::of(&g, PlayerId(0)).expect("view");
+        view.own.asi.eliminated = true;
+        assert!(decide(&view, &AiParams::hard(1)).is_empty());
+
+        let mut view_ok = PlayerView::of(&g, PlayerId(0)).expect("view");
+        view_ok.own.stock = view_ok.own.stock.saturating_add(
+            &Stock::ZERO
+                .with(R::Minerals, 600)
+                .with(R::Credits, 600)
+                .with(R::Energy, 200),
+        );
+        let mut plan = Plan::new(&view_ok);
+        let mut added = Vec::new();
+        for kind in [
+            K::RegolithMine,
+            K::RegolithMine,
+            K::Electrolyzer,
+            K::Greenhouse,
+        ] {
+            if let Some(c) = plan.best_site(kind) {
+                plan.own.push((kind, c, true));
+                plan.occupied.insert(c);
+                added.push(ad2028_core::Structure {
+                    kind,
+                    owner: PlayerId(0),
+                    coord: c,
+                    build_left: 0,
+                });
+            }
+        }
+        for _ in 0..8 {
+            let net = plan.projected_net();
+            let need = if net.get(R::Energy) < 16 {
+                Some(K::SolarArray)
+            } else if net.get(R::Water) < 8 {
+                Some(K::IceMiner)
+            } else {
+                None
+            };
+            let Some(kind) = need else { break };
+            let Some(c) = plan.best_site(kind) else { break };
+            plan.own.push((kind, c, true));
+            plan.occupied.insert(c);
+            added.push(ad2028_core::Structure {
+                kind,
+                owner: PlayerId(0),
+                coord: c,
+                build_left: 0,
+            });
+        }
+        view_ok.structures.extend(added);
+        let orders = decide(&view_ok, &AiParams::normal(1));
+        assert!(
+            orders.iter().any(|o| matches!(
+                o,
+                Order::Build {
+                    kind: K::ComputeCore,
+                    ..
+                }
+            )),
+            "expected ComputeCore build, got {orders:?}"
+        );
     }
 }

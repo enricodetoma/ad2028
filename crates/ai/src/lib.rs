@@ -175,8 +175,15 @@ const MAX_CERES_OUTPOSTS: usize = 8;
 
 /// Minimum projected net per turn the AI wants on each life-support resource.
 const LIFE_MARGIN: i64 = 2;
-/// Turns of deficit a Titan stock must cover before a consumer is placed without a new producer.
-const TITAN_STOCK_COVER_TURNS: i64 = 60;
+/// Turns of deficit a surface stock must cover before a consumer is placed without a new producer.
+const STOCK_COVER_TURNS: i64 = 60;
+
+/// Whether a build that pushes a life-support net negative may go ahead anyway: its producer has no
+/// reachable site (waiting would stall the goals for good) and the stock covers the deficit for
+/// `STOCK_COVER_TURNS`.
+fn life_deficit_covered(producer: Placed, stock: &Stock, after: &Stock, worst: R) -> bool {
+    producer == Placed::Blocked && stock.get(worst) + after.get(worst) * STOCK_COVER_TURNS >= 0
+}
 
 struct Plan<'a> {
     view: &'a PlayerView,
@@ -793,8 +800,24 @@ fn launch_jovian_flyby(plan: &mut Plan<'_>, params: &AiParams, energy_reserve: &
     let relay_target = 1usize;
     let extra = orbit::JOVIAN_LAUNCHPAD_LAUNCH_COST
         .scaled_permille(plan.view.own.superpower.launch_cost_permille());
+    // Every seat needs one Clipper at the flyby for the infrastructure goal, and the slots are fewer
+    // than five seats' full fleets. Extra craft leave one slot free per rival that has none yet, or
+    // the last seat to build a launchpad finds the flyby full and can never finish.
+    let rivals_without_clipper = plan
+        .view
+        .rivals
+        .iter()
+        .filter(|r| {
+            !plan.view.satellites.iter().any(|(_, s)| {
+                s.owner == r.id
+                    && s.kind == SatelliteKind::ClipperProbe
+                    && s.node == OrbitalNode::JovianFlyby
+            })
+        })
+        .count();
 
     while cap > 0 {
+        let first_clipper = clippers == 0;
         let kind = if clippers < clipper_target {
             SatelliteKind::ClipperProbe
         } else if relays < relay_target {
@@ -821,11 +844,25 @@ fn launch_jovian_flyby(plan: &mut Plan<'_>, params: &AiParams, energy_reserve: &
                     )
                 })
                 .count();
-        if u32::try_from(taken).unwrap_or(u32::MAX) >= OrbitalNode::JovianFlyby.slots() {
+        let reserved = if first_clipper {
+            0
+        } else {
+            rivals_without_clipper
+        };
+        if u32::try_from(taken.saturating_add(reserved)).unwrap_or(u32::MAX)
+            >= OrbitalNode::JovianFlyby.slots()
+        {
             break;
         }
         let cost = kind.cost().saturating_add(&extra);
-        if !plan.affordable(&cost.saturating_add(energy_reserve)) {
+        // The launch itself burns no Energy. The first Clipper skips the reserve: in the Europa
+        // scenario the lunar Energy stock often runs dry, and waiting would stall the goal for good.
+        let reserve = if first_clipper {
+            Stock::ZERO
+        } else {
+            *energy_reserve
+        };
+        if !plan.affordable(&cost.saturating_add(&reserve)) {
             break;
         }
         plan.spend(&cost);
@@ -1256,7 +1293,7 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
         let hc_net = after.get(R::Hydrocarbons);
         if buildings::upkeep(kind).get(R::Hydrocarbons) > 0
             && hc_net < 0
-            && plan.budget.get(R::Hydrocarbons) + hc_net * TITAN_STOCK_COVER_TURNS < 0
+            && plan.budget.get(R::Hydrocarbons) + hc_net * STOCK_COVER_TURNS < 0
             && try_place_titan(plan, &mut own, &mut taken, &mut placed, K::MethaneHarvester)
                 != Placed::Blocked
         {
@@ -1271,12 +1308,9 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
             if res == Placed::Blocked && worst == R::Energy && fix != K::RtgArray {
                 res = try_place_titan(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
             }
-            // With no reachable site for the producer, waiting would stall the goals for good; go ahead
-            // when the Titan life-support stock covers the deficit for a long while.
-            let covered = view.own.titan_life_stock.get(worst)
-                + after.get(worst) * TITAN_STOCK_COVER_TURNS
-                >= 0;
-            if res != Placed::Blocked || !covered || placed >= max_titan_builds {
+            if !life_deficit_covered(res, &view.own.titan_life_stock, &after, worst)
+                || placed >= max_titan_builds
+            {
                 return;
             }
         }
@@ -1919,11 +1953,15 @@ fn europa(plan: &mut Plan<'_>, params: &AiParams) {
             .find(|k| after.get(*k) < 0)
         {
             let fix = europa_producer_for(&own, &taken, worst);
-            let res = try_place_europa(plan, &mut own, &mut taken, &mut placed, fix);
+            let mut res = try_place_europa(plan, &mut own, &mut taken, &mut placed, fix);
             if res == Placed::Blocked && worst == R::Energy && fix != K::RtgArray {
-                try_place_europa(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
+                res = try_place_europa(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
             }
-            return;
+            if !life_deficit_covered(res, &europa_own.life_stock, &after, worst)
+                || placed >= max_europa_builds
+            {
+                return;
+            }
         }
         match try_place_europa(plan, &mut own, &mut taken, &mut placed, kind) {
             Placed::Wait => return,
@@ -2296,11 +2334,15 @@ fn ceres(plan: &mut Plan<'_>, params: &AiParams) {
             .find(|k| after.get(*k) < 0)
         {
             let fix = ceres_producer_for(&own, &taken, worst);
-            let res = try_place_ceres(plan, &mut own, &mut taken, &mut placed, fix);
+            let mut res = try_place_ceres(plan, &mut own, &mut taken, &mut placed, fix);
             if res == Placed::Blocked && worst == R::Energy && fix != K::RtgArray {
-                try_place_ceres(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
+                res = try_place_ceres(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
             }
-            return;
+            if !life_deficit_covered(res, &ceres_own.life_stock, &after, worst)
+                || placed >= max_ceres_builds
+            {
+                return;
+            }
         }
         match try_place_ceres(plan, &mut own, &mut taken, &mut placed, kind) {
             Placed::Wait => return,
@@ -2611,11 +2653,15 @@ fn mars(plan: &mut Plan<'_>, params: &AiParams) {
             .find(|k| after.get(*k) < 0)
         {
             let fix = mars_producer_for(&own, &taken, worst);
-            let res = try_place_mars(plan, &mut own, &mut taken, &mut placed, fix);
+            let mut res = try_place_mars(plan, &mut own, &mut taken, &mut placed, fix);
             if res == Placed::Blocked && worst == R::Energy && fix != K::SolarArray {
-                try_place_mars(plan, &mut own, &mut taken, &mut placed, K::SolarArray);
+                res = try_place_mars(plan, &mut own, &mut taken, &mut placed, K::SolarArray);
             }
-            return;
+            if !life_deficit_covered(res, &view.own.mars_life_stock, &after, worst)
+                || placed >= max_mars_builds
+            {
+                return;
+            }
         }
         match try_place_mars(plan, &mut own, &mut taken, &mut placed, kind) {
             Placed::Wait => return,

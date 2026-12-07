@@ -1381,7 +1381,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 96_056_716_193_161_963;
+const GOLDEN_SCRIPTED_GAME: u64 = 16_291_730_597_684_802_662;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -2120,9 +2120,14 @@ fn building_and_demolishing_on_mars_work_as_expected() {
         kind: K::Outpost,
         coord: target
     }));
-    // Outpost: 40/30 x 1.5 = 60/45; Moon Base (+4/+20) + Mars Colony (+4/+14) = +8/+34 per turn.
-    assert_eq!(stock(&g, 0, R::Minerals), m0 - 60 + 8);
-    assert_eq!(stock(&g, 0, R::Credits), c0 - 45 + 34);
+    // Outpost: 40/30 x the Mars surcharge (1.5 x player 0's USA perk), rounded down;
+    // Moon Base (+4/+20) + Mars Colony (+4/+14) = +8/+34 per turn.
+    let surcharge = rules::MARS_COST_PERMILLE
+        * crate::data::superpowers::Superpower::Usa.mars_cost_permille_bonus()
+        / 1000;
+    let (om, oc) = (40 * surcharge / 1000, 30 * surcharge / 1000);
+    assert_eq!(stock(&g, 0, R::Minerals), m0 - om + 8);
+    assert_eq!(stock(&g, 0, R::Credits), c0 - oc + 34);
     assert_eq!(g.mars_structures()[&target].build_left, 1);
     let e2 = run(&mut g, &[]);
     assert!(e2.contains(&Event::MarsConstructionCompleted {
@@ -2147,7 +2152,7 @@ fn building_and_demolishing_on_mars_work_as_expected() {
         coord: target
     }));
     assert!(!g.mars_structures().contains_key(&target));
-    assert_eq!(stock(&g, 0, R::Minerals), m_before_dem + 30 + 8);
+    assert_eq!(stock(&g, 0, R::Minerals), m_before_dem + om / 2 + 8);
 }
 
 #[test]

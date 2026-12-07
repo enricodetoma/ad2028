@@ -1,9 +1,127 @@
 # Superpower balance — scripted AI vs RL agent (Phase 1)
 
-Status: **Phase 1, Mars, Titan, Ceres and Europa tuned against the machine players at `RULES_VERSION` 15** (2026-12-03); see the next section. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
+Status: **World construction surcharges retuned at `RULES_VERSION` 18 (2026-12-07) against the normal and hard scripted AI with rotated seats**: every world within 9 points of the fair share at both difficulties (next section). The ASI Crisis is balanced; Phase 1 general perks still favour the Consortium at normal. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
 section 0 records what changed afterwards (`RULES_VERSION` 12); the section "Check at `RULES_VERSION` 14" re-measures everything after the Ceres, Europa,
 Enceladus and Pluto work (commit `37b99ba`). It compares how the five superpowers do when played by the scripted AI (`crates/ai`)
 and by the RL balance probe (`rl/`, BC warm start + PPO). Both are machine players; human play is still unmeasured.
+
+## Change at `RULES_VERSION` 18 (2026-12-07)
+
+The four world construction surcharges (`mars_`, `titan_`, `ceres_`, `europa_cost_permille_bonus`) were retuned against **normal and hard together,
+with seats rotated** (`--rotate`). Nothing else changed. New values (old in brackets; above 1000 makes that world dearer for that superpower):
+
+| World | USA | China | EU | India | Consortium |
+|---|---|---|---|---|---|
+| Mars | 955 (1000) | 990 (1010) | 1030 (1040) | 960 (915) | 925 (965) |
+| Titan | 975 (970) | 995 (1000) | 1030 (1010) | 985 (985) | 950 (990) |
+| Ceres | 945 (995) | 1015 (1025) | 1030 (1070) | 1000 (945) | 995 (950) |
+| Europa | 930 (930) | 955 (955) | 935 (945) | 945 (950) | 1010 (1010) |
+
+**Method.** Coordinate descent (steps 40 → 5 permille, then pairwise and random moves) with the objective "largest gap from the fair share over normal and hard",
+5 players, scripted AI. Mars and Titan were searched on 400 games per point, then re-searched on 1000 games (seed 7); Ceres and Europa on 400, then 1000 games.
+The worlds are coupled: the Titan scenario starts with Mars colonies (Titan supplies leave from the Mars launchpad), so Titan was retuned after Mars was fixed, and its
+first values went from 7 points to 21 once the new Mars table was in. Ceres, Europa and the ASI Crisis also start with Mars bases, but their results did not move.
+
+**Result.** Share of seats that won, 1000 games, rotated, USA / China / EU / India / Consortium; largest gap from the fair share in the last column.
+Seed 50000 is disjoint from every search; seed 7 overlaps the 1000-game searches.
+
+| Mode | Difficulty | Seed 7 | Seed 50000 | Largest gap (rules 17 → 18) |
+|---|---|---|---|---:|
+| Mars | normal | 33.5 / 17 / 16 / 33 / 27 | 31 / 17 / 21 / 27 / 30 | 38 → **9** |
+| Mars | hard | 19 / 35 / 29 / 20 / 37 | 18 / 36 / 28 / 20 / 34 | 7 → 9 |
+| Titan | normal | 26 / 25 / 20 / 29 / 30 | 27 / 21 / 22 / 26 / 31 | 11 → **6** |
+| Titan | hard | 28 / 36 / 29 / 33 / 23 | 28 / 35 / 28.5 / 36 / 25 | 3 → 7 |
+| Ceres | normal | 30 / 24 / 31 / 34 / 25 | 33 / 22 / 32 / 34 / 24 | 25 → **7** |
+| Ceres | hard | 26 / 26.5 / 20 / 21 / 21 | 27 / 27 / 21 / 20 / 23 | 12 → **4** |
+| Europa | normal | 37 / 35.5 / 38.5 / 38 / 36 | 37.5 / 33 / 39.6 / 36.5 / 36 | 6.5 → **3** |
+| Europa | hard | 39 / 34 / 40 / 39 / 44 | 38.5 / 33 / 37.6 / 36 / 42 | 7 → **5** |
+| ASI Crisis | normal | 60 / 56 / 56 / 60 / 62 | 58.5 / 54 / 56 / 56 / 58.5 | 3 → 3 |
+| ASI Crisis | hard | 65 / 64 / 63 / 64 / 65 | 62 / 60 / 60 / 61 / 59 | 3 → 2 |
+
+Every world is now within 9 points of the fair share at both difficulties (it was up to 38). Mars and Titan hard got a little worse to buy that.
+
+**Mars cannot get below about 9 points with cost alone.** China wins 35 % at hard and 17 % at normal; USA and India the reverse. China's extra construction turn
+decides time-bound races (hard), and costs decide resource-bound ones (normal), so one cost multiplier pulls the two difficulties in opposite directions.
+Closing the gap needs a perk that is not a cost (for example trading part of China's Mars turn bonus for a discount), which is a design choice.
+
+**Unchanged:** Phase 1 (the world surcharges are not used there), the 4- and 5-player Phase 1 baselines, Titan and Pluto baselines. The Moon → Mars and Grand
+campaigns move by 1–2 points only (noise level at 300 games): their imbalance at normal (China about 15 %, Consortium about 30 %, fair 22 %) comes from the
+Phase 1 general perks, which this change does not touch. The Mars, Ceres, Europa and ASI baselines were regenerated. The 4-player normal ASI baseline now has
+80 % Crisis wins and 20 % total defeats (was 72.5 / 27.5 %, 40 games: three games more won).
+
+**AI stall found on the way (not caused by this change):** about 4 % of normal-AI seats never finish Titan's ocean goal within 180 turns, before and after
+this change (3836 and 3837 of 4000 seats finish, 1000 games, seed 42). The AI completes the foothold and hub goals and then stops ordering. Since rules 18 the
+seed-42 game of `normal_ai_completes_standalone_titan_scenario_for_every_seat` hits one, so that test now uses seed 11. Easy and normal also finish Titan
+within a turn of each other (300-game medians 80 and 79 at rules 17, 80 and 80 at rules 18), so the difficulty-ordering test now requires normal ≤ easy and hard < easy.
+
+**Next:** fix the Titan ocean stall in the AI; decide whether China's Mars turn bonus should become a cost perk; tune the Phase 1 general perks for normal
+(Consortium ahead, China behind, also in the campaigns); add rotated 5-player baselines for the outer worlds to the nightly job.
+
+## Check at `RULES_VERSION` 17 (2026-12-07)
+
+Nothing in the rules was changed; this re-measures every mode after the ASI work. Two sim additions made it possible:
+the report now gives ASI Crisis wins and bases lost per superpower (`ASI superpower …` lines, `asi_win` / `asi_bases_lost` in JSON),
+and `--rotate` rotates the superpowers across seats by game index. Without it seat `j` always plays `Superpower::ALL[j % 5]`
+(USA is always player 0), so a seat-order effect looks like a superpower effect. All eight committed baselines pass unchanged.
+
+Scripted AI, 5 players, 400 games, `--seed 42`, share of seats that won (Phase 1: were pioneers). Wins count ties, so the fair
+share is the row total / 5. "rot" rows use `--rotate`. Order: USA / China / EU / India / Private Consortium.
+
+| Mode | Difficulty | Fair | No rotation | Rotated | Largest gap (rotated) |
+|---|---|---:|---|---|---:|
+| ASI Crisis | hard | 65 | 63.5 / 62 / 64.5 / 64 / 59 | 68.5 / 64 / 64 / 66 / 64 | +3 |
+| ASI Crisis | normal | 58 | 55 / 56 / 57 / 63 / 57 | 57 / 57 / 55 / 61 / 61 | −3 |
+| Phase 1 | hard | 21 | 21 / 17.5 / 24.5 / 24 / 20 | 20 / 18 / 22 / 22 / 23.5 | −3 |
+| Phase 1 + ASI | hard | 21 | 21 / 17 / 23 / 25 / 20 | 19.5 / 17 / 24 / 23.5 / 21.5 | −4 |
+| Phase 1 | normal | 21 | 23 / 20 / 23 / 17 / 22 | 15 / 16 / 20.5 / 24 / 29 | +8 |
+| Phase 1 + ASI | normal | 21 | 23 / 19 / 24 / 17 / 23 | 15 / 15 / 20 / 24 / 29.5 | +9 |
+| Mars | hard | 27 | 22.5 / 26 / 24 / 33 / 32.5 | 30 / 23.5 / 27 / 34.5 / 22 | +7 |
+| Mars | normal | 24 | 11 / 13 / 11 / 59.5 / 24 | 11 / 10 / 12.5 / **62** / 26 | **+38** |
+| Titan | hard | 31 | 30.5 / 31 / 30.5 / 29 / 34.5 | 33 / 33 / 32 / 29 / 28.5 | −3 |
+| Titan | normal | 27 | 28 / 24 / 38.5 / 19 / 20 | 28 / 16.5 / **38** / 26.5 / 24.5 | +11 |
+| Ceres | hard | 23 | 19.5 / 28 / 20 / 25 / 20 | 14.5 / 19 / 14 / **35** / 31.5 | +12 |
+| Ceres | normal | 26 | 7 / 16 / 9.5 / 52.5 / 43 | 10 / 18 / 12 / **51** / **39.5** | **+25** |
+| Europa | hard | 38 | 38 / 30 / 36 / 39 / 44.5 | 44.5 / 37.5 / 34 / 31 / 44 | −7 |
+| Europa | normal | 38 | 38 / 32.5 / 36 / 38 / 39 | 44 / 38 / 35 / 32 / 38.5 | +6.5 |
+
+A 400-game share has a standard error of about ±2.5 points (seats in one game are correlated, so a little more).
+
+**The ASI Crisis is balanced.** Every superpower is within 3–4 points of the fair share at both difficulties, and the bases each loses to the ASI
+are within ±5 % of each other (hard, rotated: 769–795 per 1000 seats). It shares victories between surviving teams, so about 58–65 % of seats win and
+21–27 % of games end in total defeat. **Turning ASI on in Phase 1 does not move the superpower balance** (same pioneer shares and mean finish turns, within noise),
+even though an uprising happens in 90–93 % of 5-player games: most of them come after the first Phase 1 completion, when the later, harsher profile applies
+and the sim keeps playing until everyone finishes.
+
+**Hard is close to fair, except Ceres.** With rotation, Ceres hard puts India and the Consortium 9–12 points ahead: the rules-15 tuning was done without rotation,
+so it partly offset a seat-order effect instead of a superpower one. Mars hard and Europa hard are at ±7.
+
+**Normal is not balanced on the outer worlds.** The rules-15 surcharges were tuned on hard only. At normal, India wins 62 % of Mars games (fair 24 %) and
+India and the Consortium win most Ceres games; EU leads Titan by 11 points. Probes on Mars and Ceres normal (rotated, 400 games, one change at a time):
+
+| Change | Mars normal | Ceres normal |
+|---|---|---|
+| none | 11 / 10 / 12.5 / 62 / 26 | 10 / 18 / 12 / 51 / 39.5 |
+| India Mars surcharge 915 → 975 | 16 / 17 / 17 / 47 / 35 | – |
+| India Mars surcharge 915 → 1000 | 18 / 18.5 / 19.5 / 37 / 40 | – |
+| India cargo 700 → 1000 | unchanged | unchanged |
+| India construction 985 → 1000 | 13 / 13 / 14 / 56 / 28 | 13 / 22 / 16 / 28.5 / 50 |
+| Consortium starting bonus off | 12.5 / 10 / 15 / 65.5 / 15.5 | 13 / 20 / 14 / 55.5 / 33 |
+| Ceres India and Consortium surcharge → 1000 | – | 22.5 / 30 / 22 / 45 / 28 |
+| every India perk → 1000 | 21.5 / 22 / 24 / 14.5 / **46.5** | 16 / 26.5 / 19 / 15 / **54** |
+
+The normal AI's outer-world races are decided by construction cost: whoever has the largest total discount (general × world) wins most games, and removing
+India's discounts only hands the lead to the Consortium, the next cheapest. The same probes move hard by a few points only (India Mars 950: hard
+33 / 25 / 28 / 30 / 23). A single table cannot be tuned on one difficulty and expected to hold on the other.
+
+What a fix needs:
+
+1. Retune the outer-world surcharges against **both** normal and hard, **rotated**, with the objective "largest gap from the fair share" over the two difficulties,
+   then check on a second seed. Mars and Ceres first, then Titan.
+2. If no single table fits both, the cause is the race shape at normal (see "The outer races are too tight to absorb perks" above): give the normal AI's races more
+   spread, or make the world perks less about cost.
+3. Add `--rotate` to the 5-player baselines when they are next regenerated, and add rotated 5-player baselines for Ceres and Europa to the nightly job.
+4. Phase 1 normal (rotated) has the Consortium 8 points ahead and USA/China 5–6 behind; Phase 1 hard is fine. Check it after step 1, since it uses the same
+   general perks.
 
 ## Change at `RULES_VERSION` 15 (2026-12-03)
 

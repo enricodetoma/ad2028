@@ -2,13 +2,13 @@
   "config": {"games": 40, "players": 4, "seed": 42, "radius": 24, "max_turns": 300, "difficulty": "normal", "mode": "asi_crisis", "asi": true},
   "tolerance_permille": 60,
   "metrics": {
-    "asi_bases_captured": 135,
-    "asi_bases_purged": 54,
-    "asi_crisis_wins_permille": 725,
+    "asi_bases_captured": 116,
+    "asi_bases_purged": 57,
+    "asi_crisis_wins_permille": 800,
     "asi_discovered_permille": 1000,
-    "asi_probes_intercepted": 1439,
-    "asi_probes_launched": 1383,
-    "asi_total_defeats_permille": 275,
+    "asi_probes_intercepted": 1326,
+    "asi_probes_launched": 1244,
+    "asi_total_defeats_permille": 200,
     "asi_uprising_permille": 1000,
     "rejected_permille": 1
   }

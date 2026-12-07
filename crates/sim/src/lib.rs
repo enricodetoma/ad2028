@@ -82,6 +82,9 @@ pub struct BatchConfig {
     pub mode: SimMode,
     /// Enable the opt-in ASI discovery & uprising mechanic (also forced on in `SimMode::AsiCrisis`).
     pub asi_enabled: bool,
+    /// Rotate superpowers across seats by game index (game `i`, seat `j` plays `Superpower::ALL[(i + j) % 5]`),
+    /// so a seat-order effect is not mistaken for a superpower effect. Off by default: seat `j` plays `ALL[j % 5]`.
+    pub rotate_superpowers: bool,
     /// Worker threads (at least 1).
     pub jobs: usize,
 }
@@ -103,6 +106,17 @@ pub fn run_batch(cfg: &BatchConfig) -> Vec<GameResult> {
         setup.radius = cfg.radius;
         if cfg.asi_enabled || cfg.mode == SimMode::AsiCrisis {
             setup.asi_enabled = true;
+        }
+        if cfg.rotate_superpowers {
+            let n = Superpower::ALL.len();
+            for (j, slot) in setup
+                .superpowers
+                .iter_mut()
+                .take(usize::from(cfg.players))
+                .enumerate()
+            {
+                *slot = Superpower::ALL.get((i + j) % n).copied();
+            }
         }
         let outcome = play_game_with_mode(
             &setup,
@@ -261,6 +275,8 @@ pub struct Report {
     pub asi_bases_captured: u64,
     /// Total ASI-captured bases purged or reclaimed by players.
     pub asi_bases_purged: u64,
+    /// Per superpower: (seats, ASI Crisis wins, bases lost to ASI).
+    pub asi_by_superpower: [(usize, usize, u64); Superpower::ALL.len()],
     /// Total physical ASI probes launched.
     pub asi_probes_launched: u64,
     /// Total player active probe interceptions executed.
@@ -341,6 +357,7 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
         asi_crisis_wins: 0,
         asi_bases_captured: 0,
         asi_bases_purged: 0,
+        asi_by_superpower: [(0, 0, 0); Superpower::ALL.len()],
         asi_probes_launched: 0,
         asi_probes_intercepted: 0,
         orders: 0,
@@ -554,6 +571,16 @@ pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
                 if o.europa_winners.contains(&p.id) {
                     slot.1 += 1;
                 }
+            }
+            if let Some(slot) = r
+                .asi_by_superpower
+                .get_mut(usize::from(p.superpower.code()))
+            {
+                slot.0 += 1;
+                if o.asi_crisis_winners.contains(&p.id) {
+                    slot.1 += 1;
+                }
+                slot.2 += u64::from(p.asi_bases_lost);
             }
         }
         if any {
@@ -990,7 +1017,8 @@ impl Report {
             .zip(self.titan_win_by_superpower.iter())
             .zip(self.ceres_win_by_superpower.iter())
             .zip(self.europa_win_by_superpower.iter())
-            .map(|(((((s, (seats, wins)), (_, mwins)), (_, twins)), (_, cwins)), (_, ewins))| {
+            .zip(self.asi_by_superpower.iter())
+            .map(|((((((s, (seats, wins)), (_, mwins)), (_, twins)), (_, cwins)), (_, ewins)), (_, awins, alost))| {
                 // Sum and count of finish turns per layer, so callers can compute exact means.
                 let i = usize::from(s.code());
                 let fin = |a: &[(u64, usize)]| {
@@ -998,7 +1026,7 @@ impl Report {
                     format!("[{sum},{n}]")
                 };
                 format!(
-                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins},\"titan_win\":{twins},\"ceres_win\":{cwins},\"europa_win\":{ewins},\"finish\":{},\"mars_finish\":{},\"titan_finish\":{},\"ceres_finish\":{},\"europa_finish\":{}}}",
+                    "{{\"superpower\":{},\"seats\":{seats},\"pioneer\":{wins},\"mars_win\":{mwins},\"titan_win\":{twins},\"ceres_win\":{cwins},\"europa_win\":{ewins},\"asi_win\":{awins},\"asi_bases_lost\":{alost},\"finish\":{},\"mars_finish\":{},\"titan_finish\":{},\"ceres_finish\":{},\"europa_finish\":{}}}",
                     s.code(),
                     fin(&self.finish_by_superpower),
                     fin(&self.mars_finish_by_superpower),
@@ -1514,6 +1542,15 @@ impl Report {
                 self.asi_probes_launched,
                 self.asi_probes_intercepted,
             ));
+            for (sp, (seats, wins, lost)) in Superpower::ALL.iter().zip(&self.asi_by_superpower) {
+                s.push_str(&format!(
+                    "ASI superpower {} ({}): seats {seats}, crisis wins {wins} ({}%), bases lost {lost}
+",
+                    sp.code(),
+                    sp.key(),
+                    pct(*wins, *seats),
+                ));
+            }
         }
         s.push_str(&format!(
             "anomaly peak mean {}, games reaching climate level 0/1/2/3: {:?}\ncontests: hex {} slot {}, shortages {}, mars shortages {}, dust storms {}, titan shortages {}, titan squalls {}, ceres shortages {}, ceres hazards {}, europa shortages {}, europa cycles {}, orders {} rejected {}\nfingerprint {}\n",
@@ -1564,8 +1601,13 @@ impl Baseline {
             format!(", \"mode\": \"{}\"", c.mode.key())
         };
         let asi_field = if c.asi_enabled { ", \"asi\": true" } else { "" };
+        let rotate_field = if c.rotate_superpowers {
+            ", \"rotate\": true"
+        } else {
+            ""
+        };
         format!(
-            "{{\n  \"config\": {{\"games\": {}, \"players\": {}, \"seed\": {}, \"radius\": {}, \"max_turns\": {}, \"difficulty\": \"{}\"{}{}}},\n  \"tolerance_permille\": {},\n  \"metrics\": {{\n{}\n  }}\n}}\n",
+            "{{\n  \"config\": {{\"games\": {}, \"players\": {}, \"seed\": {}, \"radius\": {}, \"max_turns\": {}, \"difficulty\": \"{}\"{}{}{}}},\n  \"tolerance_permille\": {},\n  \"metrics\": {{\n{}\n  }}\n}}\n",
             c.games,
             c.players,
             c.base_seed,
@@ -1574,6 +1616,7 @@ impl Baseline {
             c.difficulty.key(),
             mode_field,
             asi_field,
+            rotate_field,
             self.tolerance_permille,
             metrics.join(",\n")
         )
@@ -1600,6 +1643,7 @@ impl Baseline {
             difficulty: Difficulty::parse(c.get("difficulty")?.as_str()?)?,
             mode,
             asi_enabled,
+            rotate_superpowers: c.get("rotate").and_then(|x| x.as_bool()).unwrap_or(false),
             jobs: 1,
         };
         let metrics = v
@@ -1654,6 +1698,7 @@ mod tests {
             difficulty: Difficulty::Normal,
             mode: SimMode::Phase1,
             asi_enabled: false,
+            rotate_superpowers: false,
             jobs,
         }
     }

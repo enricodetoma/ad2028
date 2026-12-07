@@ -332,6 +332,7 @@ cd tests/e2e && npm ci && npx playwright test --trace off
 
 # Headless balance sim (text, json or csv; deterministic for any --jobs)
 cargo run -p ad2028-sim --release -- --games 1000 --players 5 --seed 42 --jobs auto
+cargo run -p ad2028-sim --release -- --games 400 --players 5 --mode asi_crisis --rotate --jobs auto   # --rotate: superpowers rotate across seats (per-superpower balance)
 
 # Relay (local; copy .dev.vars.example to .dev.vars first)
 cd server && npx wrangler dev --port 8787 --local

@@ -100,6 +100,8 @@ pub struct PlayerOutcome {
     pub europa_goal_turns: [Option<u32>; EuropaGoalId::COUNT],
     /// Turn all three Europa goals were completed.
     pub europa_finished: Option<u32>,
+    /// Bases this seat lost to ASI capture (physical or digital) over the game.
+    pub asi_bases_lost: u32,
     /// Orders submitted.
     pub orders: u32,
     /// Orders rejected.
@@ -255,6 +257,7 @@ pub fn play_game_with_mode(
                     .and_then(|ps| ps.arrival),
                 europa_goal_turns: [None; EuropaGoalId::COUNT],
                 europa_finished: None,
+                asi_bases_lost: 0,
                 orders: 0,
                 rejected: 0,
             })
@@ -351,7 +354,12 @@ pub fn play_game_with_mode(
                 } if *hazard != EuropaCycle::QuietTide.code() => out.europa_cycles += 1,
                 Event::AsiDiscovered { .. } => out.asi_discovered = true,
                 Event::AsiUprising { .. } => out.asi_uprising = true,
-                Event::BaseCapturedByAsi { .. } => out.asi_bases_captured += 1,
+                Event::BaseCapturedByAsi { victim, .. } => {
+                    out.asi_bases_captured += 1;
+                    if let Some(o) = out.players.iter_mut().find(|o| o.id == *victim) {
+                        o.asi_bases_lost += 1;
+                    }
+                }
                 Event::AsiBasePurged { .. } => out.asi_bases_purged += 1,
                 Event::AsiProbeLaunched { .. } => out.asi_probes_launched += 1,
                 Event::AsiProbeIntercepted { .. } => out.asi_probes_intercepted += 1,

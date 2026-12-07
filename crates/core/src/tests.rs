@@ -1382,7 +1382,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 6_401_669_975_518_727_216;
+const GOLDEN_SCRIPTED_GAME: u64 = 8_166_767_571_137_288_466;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 
@@ -2597,6 +2597,36 @@ fn titan_layer_is_deterministic_independent_of_moon_and_mars_and_has_fair_starts
                     .is_some_and(|d| d.kind == DepositKind::TholinDunes)
             })
         }));
+    }
+}
+
+#[test]
+fn every_titan_start_has_two_ice_deposits_in_build_range() {
+    use crate::data::titan_mapgen::{TITAN_START_ICE_DEPOSITS, TITAN_START_ICE_RADIUS};
+    use crate::DepositKind;
+    for seed in 9000..9040 {
+        let t = crate::layer::generate_titan(seed, 5).expect("titan map");
+        for start in t.starts() {
+            let ice = start
+                .coord
+                .spiral(TITAN_START_ICE_RADIUS)
+                .into_iter()
+                .filter(|h| *h != start.coord)
+                .filter(|h| {
+                    t.get(*h).is_some_and(|tile| {
+                        tile.terrain.is_buildable()
+                            && tile
+                                .deposit
+                                .is_some_and(|d| d.kind == DepositKind::WaterIce)
+                    })
+                })
+                .count();
+            assert!(
+                ice >= TITAN_START_ICE_DEPOSITS,
+                "seed {seed}: {ice} ice deposits near {:?}",
+                start.coord
+            );
+        }
     }
 }
 

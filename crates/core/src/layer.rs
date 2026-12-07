@@ -360,13 +360,14 @@ fn titanize(map: &mut LunarMap, seed: u64) {
 
     // 4. Guarantee fair local access around every player's Titan landing site.
     for start in starts {
-        ensure_titan_deposit_near(
+        ensure_titan_deposits_near(
             map,
             start,
             tk::TITAN_START_ICE_RADIUS,
             DepositKind::WaterIce,
             &mut rng,
             tk::TITAN_ICE_AMOUNT,
+            tk::TITAN_START_ICE_DEPOSITS,
         );
         ensure_titan_lake_near(
             map,
@@ -410,41 +411,64 @@ fn ensure_titan_deposit_near(
     rng: &mut Pcg32,
     range: (i32, i32),
 ) {
+    ensure_titan_deposits_near(map, center, radius, kind, rng, range, 1);
+}
+
+/// Makes sure at least `want` buildable `kind` deposits lie within `radius` of `center` (the centre
+/// excluded), turning the nearest free tiles into them when needed. Draws one amount from `rng`
+/// whatever the outcome, so callers keep a stable PRNG stream.
+fn ensure_titan_deposits_near(
+    map: &mut LunarMap,
+    center: crate::hex::HexCoord,
+    radius: u32,
+    kind: DepositKind,
+    rng: &mut Pcg32,
+    range: (i32, i32),
+    want: usize,
+) {
     let amount = u16::try_from(rng.range_i32(range.0, range.1)).unwrap_or(60);
     let coords: Vec<_> = center
         .spiral(radius)
         .into_iter()
         .filter(|c| *c != center && map.contains(*c))
         .collect();
-    let already = coords.iter().any(|c| {
-        map.get(*c)
-            .is_some_and(|t| t.deposit.is_some_and(|d| d.kind == kind) && t.terrain.is_buildable())
-    });
-    if already {
-        return;
-    }
-    let target = coords
+    let mut have = coords
         .iter()
-        .copied()
-        .find(|c| {
-            map.get(*c)
-                .is_some_and(|t| t.terrain.is_buildable() && t.deposit.is_none())
+        .filter(|c| {
+            map.get(**c).is_some_and(|t| {
+                t.deposit.is_some_and(|d| d.kind == kind) && t.terrain.is_buildable()
+            })
         })
-        .or_else(|| {
-            coords
-                .into_iter()
-                .find(|c| map.get(*c).is_some_and(|t| t.deposit.is_none()))
-        });
-    if let Some(target) = target {
-        if let Some(idx) = map.index_of(target) {
-            if let Some(tile) = map.tiles_mut().get_mut(idx) {
-                if !tile.terrain.is_buildable() {
-                    tile.terrain = Terrain::Plain;
-                    tile.elevation = 0;
-                }
-                tile.deposit = Some(Deposit { kind, amount });
-            }
+        .count();
+    while have < want {
+        let target = coords
+            .iter()
+            .copied()
+            .find(|c| {
+                map.get(*c)
+                    .is_some_and(|t| t.terrain.is_buildable() && t.deposit.is_none())
+            })
+            .or_else(|| {
+                coords
+                    .iter()
+                    .copied()
+                    .find(|c| map.get(*c).is_some_and(|t| t.deposit.is_none()))
+            });
+        let Some(target) = target else {
+            return;
+        };
+        let Some(tile) = map
+            .index_of(target)
+            .and_then(|idx| map.tiles_mut().get_mut(idx))
+        else {
+            return;
+        };
+        if !tile.terrain.is_buildable() {
+            tile.terrain = Terrain::Plain;
+            tile.elevation = 0;
         }
+        tile.deposit = Some(Deposit { kind, amount });
+        have += 1;
     }
 }
 

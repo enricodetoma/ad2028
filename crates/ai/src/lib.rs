@@ -175,6 +175,8 @@ const MAX_CERES_OUTPOSTS: usize = 8;
 
 /// Minimum projected net per turn the AI wants on each life-support resource.
 const LIFE_MARGIN: i64 = 2;
+/// Turns of deficit a Titan stock must cover before a consumer is placed without a new producer.
+const TITAN_STOCK_COVER_TURNS: i64 = 60;
 
 struct Plan<'a> {
     view: &'a PlayerView,
@@ -1248,8 +1250,16 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
         let after = net_before
             .saturating_add(&buildings::output(kind))
             .saturating_add(&buildings::upkeep(kind).scaled_permille(-1000));
-        if buildings::upkeep(kind).get(R::Hydrocarbons) > 0 && after.get(R::Hydrocarbons) < 0 {
-            try_place_titan(plan, &mut own, &mut taken, &mut placed, K::MethaneHarvester);
+        // A consumer that would push Hydrocarbons negative waits for a new harvester, unless the stock
+        // covers the deficit for a long while or no harvester site is reachable (then waiting would stall
+        // the goal for good, e.g. the OceanDrill with every methane lake in range taken).
+        let hc_net = after.get(R::Hydrocarbons);
+        if buildings::upkeep(kind).get(R::Hydrocarbons) > 0
+            && hc_net < 0
+            && plan.budget.get(R::Hydrocarbons) + hc_net * TITAN_STOCK_COVER_TURNS < 0
+            && try_place_titan(plan, &mut own, &mut taken, &mut placed, K::MethaneHarvester)
+                != Placed::Blocked
+        {
             return;
         }
         if let Some(worst) = [R::Energy, R::Water, R::Oxygen, R::Food]
@@ -1257,11 +1267,18 @@ fn titan(plan: &mut Plan<'_>, params: &AiParams) {
             .find(|k| after.get(*k) < 0)
         {
             let fix = titan_producer_for(worst);
-            let res = try_place_titan(plan, &mut own, &mut taken, &mut placed, fix);
+            let mut res = try_place_titan(plan, &mut own, &mut taken, &mut placed, fix);
             if res == Placed::Blocked && worst == R::Energy && fix != K::RtgArray {
-                try_place_titan(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
+                res = try_place_titan(plan, &mut own, &mut taken, &mut placed, K::RtgArray);
             }
-            return;
+            // With no reachable site for the producer, waiting would stall the goals for good; go ahead
+            // when the Titan life-support stock covers the deficit for a long while.
+            let covered = view.own.titan_life_stock.get(worst)
+                + after.get(worst) * TITAN_STOCK_COVER_TURNS
+                >= 0;
+            if res != Placed::Blocked || !covered || placed >= max_titan_builds {
+                return;
+            }
         }
         match try_place_titan(plan, &mut own, &mut taken, &mut placed, kind) {
             Placed::Wait => return,

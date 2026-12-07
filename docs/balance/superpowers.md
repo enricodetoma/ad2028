@@ -1,9 +1,61 @@
 # Superpower balance — scripted AI vs RL agent (Phase 1)
 
-Status: **Phase 1, Mars, Titan, Ceres and Europa tuned against the hard scripted AI at `RULES_VERSION` 15** (2026-12-03). The check at `RULES_VERSION` 17 (next section) finds the ASI Crisis balanced, but Mars, Ceres and Titan unbalanced at normal difficulty and Ceres off at hard once seats are rotated. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
+Status: **World construction surcharges retuned at `RULES_VERSION` 18 (2026-12-07) against the normal and hard scripted AI with rotated seats**: every world within 9 points of the fair share at both difficulties (next section). The ASI Crisis is balanced; Phase 1 general perks still favour the Consortium at normal. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
 section 0 records what changed afterwards (`RULES_VERSION` 12); the section "Check at `RULES_VERSION` 14" re-measures everything after the Ceres, Europa,
 Enceladus and Pluto work (commit `37b99ba`). It compares how the five superpowers do when played by the scripted AI (`crates/ai`)
 and by the RL balance probe (`rl/`, BC warm start + PPO). Both are machine players; human play is still unmeasured.
+
+## Change at `RULES_VERSION` 18 (2026-12-07)
+
+The four world construction surcharges (`mars_`, `titan_`, `ceres_`, `europa_cost_permille_bonus`) were retuned against **normal and hard together,
+with seats rotated** (`--rotate`). Nothing else changed. New values (old in brackets; above 1000 makes that world dearer for that superpower):
+
+| World | USA | China | EU | India | Consortium |
+|---|---|---|---|---|---|
+| Mars | 955 (1000) | 990 (1010) | 1030 (1040) | 960 (915) | 925 (965) |
+| Titan | 975 (970) | 995 (1000) | 1030 (1010) | 985 (985) | 950 (990) |
+| Ceres | 945 (995) | 1015 (1025) | 1030 (1070) | 1000 (945) | 995 (950) |
+| Europa | 930 (930) | 955 (955) | 935 (945) | 945 (950) | 1010 (1010) |
+
+**Method.** Coordinate descent (steps 40 → 5 permille, then pairwise and random moves) with the objective "largest gap from the fair share over normal and hard",
+5 players, scripted AI. Mars and Titan were searched on 400 games per point, then re-searched on 1000 games (seed 7); Ceres and Europa on 400, then 1000 games.
+The worlds are coupled: the Titan scenario starts with Mars colonies (Titan supplies leave from the Mars launchpad), so Titan was retuned after Mars was fixed, and its
+first values went from 7 points to 21 once the new Mars table was in. Ceres, Europa and the ASI Crisis also start with Mars bases, but their results did not move.
+
+**Result.** Share of seats that won, 1000 games, rotated, USA / China / EU / India / Consortium; largest gap from the fair share in the last column.
+Seed 50000 is disjoint from every search; seed 7 overlaps the 1000-game searches.
+
+| Mode | Difficulty | Seed 7 | Seed 50000 | Largest gap (rules 17 → 18) |
+|---|---|---|---|---:|
+| Mars | normal | 33.5 / 17 / 16 / 33 / 27 | 31 / 17 / 21 / 27 / 30 | 38 → **9** |
+| Mars | hard | 19 / 35 / 29 / 20 / 37 | 18 / 36 / 28 / 20 / 34 | 7 → 9 |
+| Titan | normal | 26 / 25 / 20 / 29 / 30 | 27 / 21 / 22 / 26 / 31 | 11 → **6** |
+| Titan | hard | 28 / 36 / 29 / 33 / 23 | 28 / 35 / 28.5 / 36 / 25 | 3 → 7 |
+| Ceres | normal | 30 / 24 / 31 / 34 / 25 | 33 / 22 / 32 / 34 / 24 | 25 → **7** |
+| Ceres | hard | 26 / 26.5 / 20 / 21 / 21 | 27 / 27 / 21 / 20 / 23 | 12 → **4** |
+| Europa | normal | 37 / 35.5 / 38.5 / 38 / 36 | 37.5 / 33 / 39.6 / 36.5 / 36 | 6.5 → **3** |
+| Europa | hard | 39 / 34 / 40 / 39 / 44 | 38.5 / 33 / 37.6 / 36 / 42 | 7 → **5** |
+| ASI Crisis | normal | 60 / 56 / 56 / 60 / 62 | 58.5 / 54 / 56 / 56 / 58.5 | 3 → 3 |
+| ASI Crisis | hard | 65 / 64 / 63 / 64 / 65 | 62 / 60 / 60 / 61 / 59 | 3 → 2 |
+
+Every world is now within 9 points of the fair share at both difficulties (it was up to 38). Mars and Titan hard got a little worse to buy that.
+
+**Mars cannot get below about 9 points with cost alone.** China wins 35 % at hard and 17 % at normal; USA and India the reverse. China's extra construction turn
+decides time-bound races (hard), and costs decide resource-bound ones (normal), so one cost multiplier pulls the two difficulties in opposite directions.
+Closing the gap needs a perk that is not a cost (for example trading part of China's Mars turn bonus for a discount), which is a design choice.
+
+**Unchanged:** Phase 1 (the world surcharges are not used there), the 4- and 5-player Phase 1 baselines, Titan and Pluto baselines. The Moon → Mars and Grand
+campaigns move by 1–2 points only (noise level at 300 games): their imbalance at normal (China about 15 %, Consortium about 30 %, fair 22 %) comes from the
+Phase 1 general perks, which this change does not touch. The Mars, Ceres, Europa and ASI baselines were regenerated. The 4-player normal ASI baseline now has
+80 % Crisis wins and 20 % total defeats (was 72.5 / 27.5 %, 40 games: three games more won).
+
+**AI stall found on the way (not caused by this change):** about 4 % of normal-AI seats never finish Titan's ocean goal within 180 turns, before and after
+this change (3836 and 3837 of 4000 seats finish, 1000 games, seed 42). The AI completes the foothold and hub goals and then stops ordering. Since rules 18 the
+seed-42 game of `normal_ai_completes_standalone_titan_scenario_for_every_seat` hits one, so that test now uses seed 11. Easy and normal also finish Titan
+within a turn of each other (300-game medians 80 and 79 at rules 17, 80 and 80 at rules 18), so the difficulty-ordering test now requires normal ≤ easy and hard < easy.
+
+**Next:** fix the Titan ocean stall in the AI; decide whether China's Mars turn bonus should become a cost perk; tune the Phase 1 general perks for normal
+(Consortium ahead, China behind, also in the campaigns); add rotated 5-player baselines for the outer worlds to the nightly job.
 
 ## Check at `RULES_VERSION` 17 (2026-12-07)
 

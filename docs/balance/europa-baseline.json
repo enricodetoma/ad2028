@@ -2,10 +2,10 @@
   "config": {"games": 60, "players": 4, "seed": 42, "radius": 24, "max_turns": 180, "difficulty": "normal", "mode": "europa"},
   "tolerance_permille": 60,
   "metrics": {
-    "europa_cycles": 302,
+    "europa_cycles": 269,
     "europa_finish_p50": 40,
     "europa_finish_p90": 43,
-    "europa_finished_seats_permille": 958,
+    "europa_finished_seats_permille": 975,
     "europa_games_with_winner_permille": 1000,
     "europa_goal0_p50": 12,
     "europa_goal1_p50": 40,

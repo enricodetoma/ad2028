@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow `docs/a
 
 ### Changed
 
+- Superpower balance, `RULES_VERSION` 18: the Mars, Titan, Ceres and Europa construction-cost multipliers are retuned against the normal and hard AI with seats rotated, so every superpower is within 9 points of a fair share on every world at both difficulties (was up to 38 at normal). The simulator reports ASI Crisis results per superpower and can rotate superpowers across seats (`--rotate`). Details in `docs/balance/superpowers.md`. Old saves are refused; golden script hash updated.
 - Superpower balance, `RULES_VERSION` 15: China's buildings cost 2.5 % more, India's discount is 1.5 % (was 2.5 %), and every superpower has its own construction-cost multiplier on Mars, Titan, Ceres and Europa. Measured with the scripted AI and the RL probe in `docs/balance/superpowers.md`. Old saves are refused; golden script hash updated.
 
 ### Added

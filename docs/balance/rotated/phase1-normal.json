@@ -1,0 +1,27 @@
+{
+  "config": {"games": 200, "players": 5, "seed": 9000, "radius": 24, "max_turns": 300, "difficulty": "normal", "rotate": true},
+  "tolerance_permille": 60,
+  "metrics": {
+    "anomaly_peak_mean": 917,
+    "finish_p50": 122,
+    "finish_p90": 138,
+    "finished_seats_permille": 990,
+    "games_with_winner_permille": 1000,
+    "goal0_p50": 8,
+    "goal1_p50": 79,
+    "goal2_p50": 54,
+    "goal3_p50": 122,
+    "rejected_permille": 1,
+    "shortages": 0,
+    "superpower0_finish_mean": 122,
+    "superpower0_win_permille": 265,
+    "superpower1_finish_mean": 126,
+    "superpower1_win_permille": 180,
+    "superpower2_finish_mean": 119,
+    "superpower2_win_permille": 225,
+    "superpower3_finish_mean": 120,
+    "superpower3_win_permille": 220,
+    "superpower4_finish_mean": 126,
+    "superpower4_win_permille": 140
+  }
+}

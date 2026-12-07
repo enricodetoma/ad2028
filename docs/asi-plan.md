@@ -38,19 +38,19 @@ Status: **Implemented on `feat/asi-discovery` (`RULES_VERSION` = 17, `PROTOCOL_V
 | A6 | WASM API (`PROTOCOL_VERSION = 6`), multiplayer `HostCoordinator`, client Crisis HUD, visuals, audio, `en`/`it` locales | Done |
 | A7 | Playwright `asi.spec.ts` + full baseline verification | Done |
 
-## 3. Baseline Simulator Metrics (`docs/balance/asi-baseline.json`, regenerated at `RULES_VERSION` 18)
+## 3. Baseline Simulator Metrics (`docs/balance/asi-baseline.json`, regenerated at `RULES_VERSION` 19)
 
 Measured over 40 scripted-AI games (4 players, `seed = 42`, `radius = 24`, `max_turns = 300`, `difficulty = normal`, `mode = asi_crisis`, `asi = true`, tolerance `60` permille):
 
 - `asi_discovered_permille`: `1000`
 - `asi_uprising_permille`: `1000`
-- `asi_crisis_wins_permille`: `800`
-- `asi_total_defeats_permille`: `200`
-- `asi_bases_captured`: `116`
-- `asi_bases_purged`: `57`
-- `asi_probes_launched`: `1244`
-- `asi_probes_intercepted`: `1326`
-- `rejected_permille`: `1`
+- `asi_crisis_wins_permille`: `775`
+- `asi_total_defeats_permille`: `225`
+- `asi_bases_captured`: `122`
+- `asi_bases_purged`: `54`
+- `asi_probes_launched`: `1303`
+- `asi_probes_intercepted`: `1363`
+- `rejected_permille`: `0`
 
 ## 4. Rules 17 calibration
 

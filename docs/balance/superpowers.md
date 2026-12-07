@@ -1,9 +1,82 @@
 # Superpower balance — scripted AI vs RL agent (Phase 1)
 
-Status: **World construction surcharges retuned at `RULES_VERSION` 18 (2026-12-07) against the normal and hard scripted AI with rotated seats**: every world within 9 points of the fair share at both difficulties (next section). The ASI Crisis is balanced; Phase 1 general perks still favour the Consortium at normal. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
+Status: **General perks, China's Mars perk and every world surcharge retuned at `RULES_VERSION` 19 (2026-12-07) against the normal and hard scripted AI with rotated seats**: Phase 1 and both campaigns within about 4 points of the fair share, Titan, Ceres and Europa within about 6–7, Mars within 9, the ASI Crisis within 3 (next section). The nightly job now checks rotated 5-player baselines for every mode. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
 section 0 records what changed afterwards (`RULES_VERSION` 12); the section "Check at `RULES_VERSION` 14" re-measures everything after the Ceres, Europa,
 Enceladus and Pluto work (commit `37b99ba`). It compares how the five superpowers do when played by the scripted AI (`crates/ai`)
 and by the RL balance probe (`rl/`, BC warm start + PPO). Both are machine players; human play is still unmeasured.
+
+## Change at `RULES_VERSION` 19 (2026-12-07)
+
+Three changes, tuned together against **normal and hard with seats rotated** (`--rotate`, 5 players):
+
+1. **Phase 1 general perks.** Private Consortium starts with +250 Credits and no extra Minerals (was +250 / +20); China's construction costs 102 %
+   (was 102.5 %) and it still builds a turn faster; India loses its 1.5 % construction discount (it keeps 30 % cheaper Earth cargo). Searched over Phase 1,
+   the Moon → Mars campaign and the Grand campaign at both difficulties at once (6 runs of 400 games per point, seed 42).
+2. **China's Mars perk is a cost, not a turn** (owner decision, option (a) of the rules-18 note): `mars_build_turns_bonus` is 0 for everyone, and China's
+   `mars_cost_permille_bonus` drops to 955. China still builds a turn faster everywhere through its general perk.
+3. **World surcharges retuned** for the new general perks, in dependency order Mars → Titan → Ceres → Europa, with the objective averaged over two seeds
+   (42 and 4242, 400 games each) because Mars and Europa overfit a single seed. Europa was re-searched on three seeds (adding 9000) after the first values gave
+   11 points on seed 9000; the new search found nothing better than noise on seed 777, so its first values stayed.
+
+| Perk | USA | China | EU | India | Consortium |
+|---|---|---|---|---|---|
+| Construction cost (general) | 1000 | 1020 (1025) | 1000 | 1000 (985) | 1000 |
+| Starting bonus | – | – | – | – | +250 Cr (+250 Cr, +20 Min) |
+| Mars build turns | 0 | 0 (−1) | 0 | 0 | 0 |
+| Mars surcharge | 970 (955) | 955 (990) | 1040 (1030) | 955 (960) | 930 (925) |
+| Titan surcharge | 970 (975) | 1000 (995) | 1035 (1030) | 965 (985) | 960 (950) |
+| Ceres surcharge | 945 (945) | 1030 (1015) | 1045 (1030) | 970 (1000) | 970 (995) |
+| Europa surcharge | 940 (930) | 990 (955) | 950 (935) | 930 (945) | 1000 (1010) |
+
+**Result.** Share of seats that won (Phase 1: were pioneers), 400 games per seed, averaged over seeds 42 and 9000 (seed 9000 was not used by any search
+except Europa's second one), USA / China / EU / India / Consortium. "Before" is the largest gap at rules 18 (Phase 1 and the campaigns: the first rules-19
+measurement before tuning, seed 42; the worlds: the rules-18 table below).
+
+| Mode | Difficulty | Fair | Shares | Largest gap (before → after) |
+|---|---|---:|---|---:|
+| Phase 1 | normal | 20.7 | 21 / 18 / 25 / 22 / 17 | 8.1 → **4.1** |
+| Phase 1 | hard | 21.5 | 20 / 20 / 23 / 20.5 / 24 | 3.4 → 2.5 |
+| Moon → Mars | normal | 23.5 | 26.5 / 22 / 25 / 23.5 / 20 | 7.3 → **3.2** |
+| Moon → Mars | hard | 23.9 | 27 / 22 / 24 / 21.5 / 25 | 4.9 → 3.0 |
+| Grand | normal | 22.2 | 24.5 / 21 / 22 / 23 / 20 | 6.9 → **2.3** |
+| Grand | hard | 22.6 | 26 / 22 / 22 / 19 / 25 | 4.2 → 3.8 |
+| Mars | normal | 26.2 | 35 / 32 / 17 / 27 / 20 | 9 → 8.9 |
+| Mars | hard | 26.9 | 22 / 22 / 35 / 21 / 35 | 9 → 7.9 |
+| Titan | normal | 25.9 | 27 / 22 / 21 / 32 / 27 | 6 → 6.2 |
+| Titan | hard | 30.3 | 35 / 34 / 28 / 29 / 26 | 7 → 4.4 |
+| Ceres | normal | 28.8 | 35 / 32 / 27 / 25.5 / 25 | 7 → 6.4 |
+| Ceres | hard | 23.0 | 29 / 22 / 18 / 22 / 24 | 4 → 5.6 |
+| Europa | normal | 41.6 | 36 / 40 / 46.5 / 45 / 40 | 3 → 5.9 |
+| Europa | hard | 42.2 | 35 / 45.5 / 45 / 46.5 / 39 | 5 → 7.5 |
+| ASI Crisis | normal | 58.4 | 59.5 / 60 / 55.5 / 57.5 / 59 | 3 → 2.9 |
+| ASI Crisis | hard | 64.8 | 66 / 64 / 64 / 64 / 65.5 | 2 → 1.0 |
+
+The general perks were the point of this change: Phase 1 and both campaigns are now within about 4 points at both difficulties (the Consortium led with 29 %
+and USA trailed with 15 % in Phase 1 at normal). The worlds absorb the new general perks at about their rules-18 gaps; Europa is a little worse (up to 11
+points on seed 9000 alone, 5–6 on seeds 42, 4242 and 777), Titan hard better. Per-seed gaps are 1–5 points above these averages: a 400-game share moves by
+about ±2 points from noise alone, and the scripted AI has hard thresholds (15 permille on one surcharge can swing a superpower by 15 points on Mars).
+
+**Mars is still at about 9 points, but no longer because of China.** China now wins 32 % at normal and 22 % at hard. The gap is EU (17 % at normal, 35 % at
+hard) against USA (35 % at normal, 22 % at hard): EU's atmosphere and solar yields pay off in time-bound races and USA's cheaper launches and supplies in
+resource-bound ones, so one cost multiplier again pulls the two difficulties apart. The next lever would be EU's `mars_atmo_permille` or USA's supply discount.
+
+**Titan AI stall fixed (mostly).** The scripted AI held a building back whenever it would push a projected Titan net negative and the producer that would fix
+it (a methane harvester for Hydrocarbons, an ice miner for Water, …) had no reachable site, and it returned without ordering anything else, every turn, even
+with a stock that covered the deficit for over a hundred turns. It now goes ahead when the stock covers the deficit for 60 turns
+(`TITAN_STOCK_COVER_TURNS`) or, for Hydrocarbons, when no harvester site is reachable. Titan scenario, 4 players, 300 games, seed 42: normal seats that finish
+went from 1158 to 1196 of 1200, hard from 1160 to 1169. The rest (about 2.5 % of hard seats, 0.3 % of normal) are starts with no second reachable ice
+deposit: Titan water stays at or below zero, so the foothold goal (all life-support nets positive for 4 turns) never holds. Fixing that needs the map
+generator to guarantee a second ice deposit near each start, or the AI to send water supply pods; neither is in this change. The Titan test uses seed 42 again.
+
+**Nightly job.** `docs/balance/rotated/` holds 16 baselines (8 modes × normal and hard, 5 players, 200 games, seed 9000, `--rotate`). With `--rotate` the
+sim adds `superpower<N>_win_permille` metrics, so a perk change that shifts one superpower's share fails the nightly check. All eight older baselines were
+regenerated for rules 19.
+
+**Tests changed.** Golden scripted game hash (`6_401_669_975_518_727_216`); China's outpost price in the contested-hex test (40 Minerals at 1020 rounds down to
+40); India's build test now expects the base price; the web perk-price test uses a Chinese Habitat (60 × 1.02 = 61); the Ceres and Titan difficulty-ordering
+tests allow easy and normal to tie on their 12-seat samples (300-game medians: Ceres 50 / 47 / 43, Titan 80 / 80 at rules 18).
+
+**Next:** human playtests; Mars EU-vs-USA split (a non-cost perk); a second ice deposit near Titan starts; the RL probe beyond Phase 1.
 
 ## Change at `RULES_VERSION` 18 (2026-12-07)
 

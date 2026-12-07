@@ -3,19 +3,19 @@
   "tolerance_permille": 60,
   "metrics": {
     "rejected_permille": 0,
-    "superpower0_titan_finish_mean": 76,
-    "superpower1_titan_finish_mean": 72,
+    "superpower0_titan_finish_mean": 74,
+    "superpower1_titan_finish_mean": 73,
     "superpower2_titan_finish_mean": 75,
-    "superpower3_titan_finish_mean": 74,
+    "superpower3_titan_finish_mean": 75,
     "superpower4_titan_finish_mean": 0,
-    "titan_finish_p50": 74,
-    "titan_finish_p90": 81,
-    "titan_finished_seats_permille": 964,
+    "titan_finish_p50": 75,
+    "titan_finish_p90": 79,
+    "titan_finished_seats_permille": 993,
     "titan_games_with_winner_permille": 1000,
     "titan_goal0_p50": 44,
-    "titan_goal1_p50": 68,
+    "titan_goal1_p50": 70,
     "titan_goal2_p50": 74,
     "titan_shortages": 0,
-    "titan_squalls": 364
+    "titan_squalls": 322
   }
 }

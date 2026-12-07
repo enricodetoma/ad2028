@@ -143,10 +143,10 @@ against one easy opponent.
 | Superpower | Strength | How to use it |
 |---|---|---|
 | **USA** | Launches cost 20 % less; cheaper Mars ship and supplies; Europa is cheap for it | Get satellites up early: the shield and modules come sooner |
-| **China** | Buildings finish one turn sooner but cost 2.5 % more | Rush mines and habitats; speed matters more than money, except on Europa |
+| **China** | Buildings finish one turn sooner but cost 2 % more; Mars construction is cheap for it | Rush mines and habitats; speed matters more than money, except on Europa |
 | **EU** | Solar Arrays produce 25 % more; science bonuses on Ceres and Europa | Eternal-light peaks first; on Ceres lean on the science bonus, since building there is expensive for it |
-| **India** | Construction 1.5 % cheaper, Earth cargo 30 % cheaper; Mars is very cheap for it | Use cheap cargo while the opening runs on starting stock; push Mars hard |
-| **Private Consortium** | +250 Credits and +20 Minerals at the start; strong radiolysis on Europa and export on Ceres | Spend the starting cash at once on mines and outposts |
+| **India** | Earth cargo 30 % cheaper; Mars is very cheap for it | Use cheap cargo while the opening runs on starting stock; push Mars hard |
+| **Private Consortium** | +250 Credits at the start; strong radiolysis on Europa and export on Ceres | Spend the starting cash at once on mines and outposts |
 
 ## Common mistakes
 

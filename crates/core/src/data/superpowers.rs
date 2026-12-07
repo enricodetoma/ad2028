@@ -8,11 +8,11 @@ use crate::resources::{ResourceKind as R, Stock};
 pub enum Superpower {
     /// United States: cheaper launches and Mars resupply.
     Usa = 0,
-    /// China: faster construction on both Moon and Mars.
+    /// China: faster lunar construction and cheaper Mars construction.
     China = 1,
     /// European Union: better solar panels and terraforming/MOXIE yield.
     Eu = 2,
-    /// India: cheaper construction, Earth cargo, and lower Mars supply surcharge.
+    /// India: cheaper Earth cargo and a lower Mars construction surcharge.
     India = 3,
     /// Private consortium: more starting Credits, stronger propellant/reactor output, extra landing buffer.
     PrivateConsortium = 4,
@@ -80,11 +80,11 @@ impl Superpower {
         }
     }
 
-    /// Structure construction cost multiplier (permille); India pays 98.5 %, China 102.5 % (it builds a turn faster).
+    /// Structure construction cost multiplier (permille); China pays 102 % because it builds a turn faster
+    /// (tuned at rules 19 on normal and hard, seats rotated; India's discount moved to its Earth cargo).
     pub const fn build_cost_permille(self) -> i64 {
         match self {
-            Superpower::India => 985,
-            Superpower::China => 1025,
+            Superpower::China => 1020,
             _ => 1000,
         }
     }
@@ -100,9 +100,7 @@ impl Superpower {
     /// Extra starting stock.
     pub const fn starting_bonus(self) -> Stock {
         match self {
-            Superpower::PrivateConsortium => {
-                Stock::ZERO.with(R::Credits, 250).with(R::Minerals, 20)
-            }
+            Superpower::PrivateConsortium => Stock::ZERO.with(R::Credits, 250),
             _ => Stock::ZERO,
         }
     }
@@ -123,11 +121,16 @@ impl Superpower {
         }
     }
 
-    /// Extra construction time reduction on Mars (cancels Mars's +1 turn surcharge for China).
+    /// Extra construction time reduction on Mars. Zero for everyone since rules 19: China's Mars edge
+    /// is a construction-cost discount instead (`mars_cost_permille_bonus`), because one turn off every
+    /// Mars build helped the time-bound hard AI far more than the cost-bound normal AI.
     pub const fn mars_build_turns_bonus(self) -> u8 {
         match self {
-            Superpower::China => 1,
-            _ => 0,
+            Superpower::Usa
+            | Superpower::China
+            | Superpower::Eu
+            | Superpower::India
+            | Superpower::PrivateConsortium => 0,
         }
     }
 
@@ -141,14 +144,14 @@ impl Superpower {
         }
     }
 
-    /// Multiplier (permille) on `MARS_COST_PERMILLE` (tuned at rules 18 on normal and hard, seats rotated).
+    /// Multiplier (permille) on `MARS_COST_PERMILLE` (tuned at rules 19 on normal and hard, seats rotated).
     pub const fn mars_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::Usa => 955,
-            Superpower::China => 990,
-            Superpower::Eu => 1030,
-            Superpower::India => 960,
-            Superpower::PrivateConsortium => 925,
+            Superpower::Usa => 970,
+            Superpower::China => 955,
+            Superpower::Eu => 1040,
+            Superpower::India => 955,
+            Superpower::PrivateConsortium => 930,
         }
     }
 
@@ -221,14 +224,14 @@ impl Superpower {
         }
     }
 
-    /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge (tuned at rules 18 on normal and hard, seats rotated).
+    /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge (tuned at rules 19 on normal and hard, seats rotated).
     pub const fn titan_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::Usa => 975,
-            Superpower::China => 995,
-            Superpower::Eu => 1030,
-            Superpower::India => 985,
-            Superpower::PrivateConsortium => 950,
+            Superpower::Usa => 970,
+            Superpower::China => 1000,
+            Superpower::Eu => 1035,
+            Superpower::India => 965,
+            Superpower::PrivateConsortium => 960,
         }
     }
 
@@ -287,14 +290,14 @@ impl Superpower {
         }
     }
 
-    /// Multiplier (permille) on `CERES_COST_PERMILLE` construction surcharge (tuned at rules 18 on normal and hard, seats rotated).
+    /// Multiplier (permille) on `CERES_COST_PERMILLE` construction surcharge (tuned at rules 19 on normal and hard, seats rotated).
     pub const fn ceres_cost_permille_bonus(self) -> i64 {
         match self {
             Superpower::Usa => 945,
-            Superpower::China => 1015,
-            Superpower::Eu => 1030,
-            Superpower::India => 1000,
-            Superpower::PrivateConsortium => 995,
+            Superpower::China => 1030,
+            Superpower::Eu => 1045,
+            Superpower::India => 970,
+            Superpower::PrivateConsortium => 970,
         }
     }
 
@@ -324,14 +327,14 @@ impl Superpower {
         }
     }
 
-    /// Multiplier (permille) on `EUROPA_COST_PERMILLE` construction surcharge (tuned at rules 18 on normal and hard, seats rotated).
+    /// Multiplier (permille) on `EUROPA_COST_PERMILLE` construction surcharge (tuned at rules 19 on normal and hard, seats rotated).
     pub const fn europa_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::Usa => 930,
-            Superpower::China => 955,
-            Superpower::Eu => 935,
-            Superpower::India => 945,
-            Superpower::PrivateConsortium => 1010,
+            Superpower::Usa => 940,
+            Superpower::China => 990,
+            Superpower::Eu => 950,
+            Superpower::India => 930,
+            Superpower::PrivateConsortium => 1000,
         }
     }
 

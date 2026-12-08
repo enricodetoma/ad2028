@@ -1,9 +1,32 @@
 # Superpower balance — scripted AI vs RL agent (Phase 1)
 
-Status: **AI stalls fixed and the Titan and Europa surcharges retuned at `RULES_VERSION` 20 (2026-12-08)**: Europa and Titan seats almost all finish now; Phase 1, both campaigns, Europa and the ASI Crisis are within about 4 points of the fair share at normal and hard, Titan, Ceres within about 6, Mars within 9 (a joint search over EU and USA perks found nothing better; next section). The nightly job checks rotated 5-player baselines for every mode. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
+Status: **China's Titan perk is a cost discount at `RULES_VERSION` 21 (2026-12-08)**, after the AI stalls were fixed and the Titan and Europa surcharges retuned at rules 20: Europa and Titan seats almost all finish; Phase 1, both campaigns, Titan, Europa and the ASI Crisis are within about 4 points of the fair share at normal and hard, Ceres within about 6, Mars within 9 (a joint search over EU and USA perks found nothing better; next section). The nightly job checks rotated 5-player baselines for every mode. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
 section 0 records what changed afterwards (`RULES_VERSION` 12); the section "Check at `RULES_VERSION` 14" re-measures everything after the Ceres, Europa,
 Enceladus and Pluto work (commit `37b99ba`). It compares how the five superpowers do when played by the scripted AI (`crates/ai`)
 and by the RL balance probe (`rl/`, BC warm start + PPO). Both are machine players; human play is still unmeasured.
+
+## Change at `RULES_VERSION` 21 (2026-12-08)
+
+**China's Titan perk is a cost, not a turn**, the follow-up named at rules 20 and the same change rules 19 made on Mars. China had a turn off every
+Titan build (`titan_build_turns_bonus`) and another off the `OceanDrill` (`titan_drill_turns_bonus`); a turn saved is worth most to the time-bound hard
+AI, so China won 20 % of Titan seats at normal and 34 % at hard. Both bonuses are now 0 for everyone (the fields stay in the view and the protocol), China
+keeps its general perk (a turn off every build everywhere), and the Titan surcharges were searched again (60 iterations, normal and hard, seeds 42 and 4242,
+400 games each). Removing the turns alone dropped China to 14 % / 24 %; a China multiplier of 960 already brought it back to 29 % / 33 %.
+
+| Multiplier | USA | China | EU | India | Consortium |
+|---|---|---|---|---|---|
+| Titan (was) | 980 | 965 (1000) | 1045 (1030) | 960 | 960 |
+
+Results with seats rotated (400 games per seed, USA / China / EU / India / Consortium, largest gap from the fair share in points):
+
+| Mode | Seeds | normal | hard | gap normal | gap hard (rules 20) |
+|---|---|---|---|---:|---:|
+| Titan | 42, 9000 | 26.9 / 25.6 / 24.9 / 28.0 / 27.8 | 32.4 / 28.1 / 26.8 / 31.8 / 28.0 | **1.8** (6.1) | **3.0** (4.2) |
+| Titan | 9000, 777 (not searched) | 24.1 / 27.1 / 24.6 / 25.5 / 29.4 | 31.4 / 29.1 / 25.4 / 31.1 / 29.4 | 3.2 | 3.9 |
+| Grand | 42, 9000 | 24.5 / 20.4 / 22.0 / 23.0 / 20.6 | 26.8 / 21.4 / 22.4 / 20.6 / 25.5 | 2.4 (1.9) | 3.4 (3.2) |
+
+The other modes do not use Titan costs and are unchanged. **Tests changed.** Golden scripted game hash (`7_915_020_774_780_939_389`). Baselines regenerated:
+`titan-baseline.json` and the rotated Titan and Grand files (the others are byte-identical).
 
 ## Change at `RULES_VERSION` 20 (2026-12-08)
 

@@ -2,17 +2,17 @@
   "config": {"games": 200, "players": 5, "seed": 9000, "radius": 24, "max_turns": 300, "difficulty": "hard", "mode": "titan", "rotate": true},
   "tolerance_permille": 60,
   "metrics": {
-    "rejected_permille": 4,
+    "rejected_permille": 5,
     "superpower0_titan_finish_mean": 60,
-    "superpower0_win_permille": 305,
+    "superpower0_win_permille": 325,
     "superpower1_titan_finish_mean": 61,
-    "superpower1_win_permille": 350,
-    "superpower2_titan_finish_mean": 59,
-    "superpower2_win_permille": 320,
+    "superpower1_win_permille": 285,
+    "superpower2_titan_finish_mean": 60,
+    "superpower2_win_permille": 310,
     "superpower3_titan_finish_mean": 58,
-    "superpower3_win_permille": 275,
+    "superpower3_win_permille": 305,
     "superpower4_titan_finish_mean": 61,
-    "superpower4_win_permille": 255,
+    "superpower4_win_permille": 270,
     "titan_finish_p50": 55,
     "titan_finish_p90": 77,
     "titan_finished_seats_permille": 995,
@@ -21,6 +21,6 @@
     "titan_goal1_p50": 54,
     "titan_goal2_p50": 55,
     "titan_shortages": 0,
-    "titan_squalls": 546
+    "titan_squalls": 539
   }
 }

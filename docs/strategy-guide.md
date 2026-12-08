@@ -2,7 +2,8 @@
 
 How to win each milestone, step by step. Numbers come from the rules tables at `RULES_VERSION` 15
 (`crates/core/src/data/`) and from the opening the RL balance probe found, which the hard AI now plays
-(`AiParams::phase1_rush`, see [the superpower balance note](balance/superpowers.md)).
+(`AiParams::phase1_rush`, see [the superpower balance note](balance/superpowers.md)). The ASI section and the
+superpower table were checked at `RULES_VERSION` 21.
 
 > **Status:** derived from the rules and AI self-play, **not yet confirmed by human playtests**. Treat it as a
 > strong starting plan, not a proven one. When a rules table changes, check the numbers here.
@@ -138,12 +139,85 @@ against one easy opponent.
   then launch.
 - **Costs** start at 1.25×, and each Kuiper Beacon or Charon Optical Relay lowers them, so build those first.
 
+## ASI (optional rule and Crisis scenario)
+
+ASI (artificial superintelligence) is off by default. It appears in two ways: as an **optional rule**
+(`asi_enabled`) in any game, or as the standalone **ASI Crisis** scenario, where it is always on. Numbers come from
+`crates/core/src/data/asi.rs`.
+
+### How it works
+
+- **Discovery.** A **Compute Core** (140 Minerals / 160 Credits, 3 turns, 8 Energy and 2 Water per turn, on plain or
+  highland) adds 10 research per turn while its surface has no shortage. At 100 research you discover ASI, and every
+  other player gets it 2–5 turns later anyway. So being first buys only a few turns of bonuses.
+- **Bonuses once discovered** (they stay even if you later demolish your cores): +25 % industrial output, +15 %
+  life support, +50 % science and terraforming, one turn off every build, satellites and ships 25 % cheaper, and
+  one turn off every transit.
+- **Uprising.** After a grace period, the ASI can rebel. Each turn it has a chance to do so, and **every operational
+  Compute Core in the game, yours and your rivals', raises that chance**.
+
+| | Grace after the first discovery | Chance per turn | Per core | Cap |
+|---|---:|---:|---:|---:|
+| Phase 1 (until someone finishes Phase 1) | 35 turns | 2.8 % | +0.5 points | 10 % |
+| ASI Crisis and later phases | 5 turns | 5 % | +1 point | 18 % |
+
+- **What an uprising does.** Earth is lost: no more Earth cargo (cargo in flight is cancelled), L1 power no longer
+  earns Earth Credits, and your lunar Base earns half its Credits. Each of your bases then rolls to be captured at
+  once: 22 % on the Moon (40 % with a Compute Core there), 12 % on Mars (24 % with a core); in Phase 1 the lunar
+  chance is 8 % (18 % with a core). A captured base becomes part of a hostile ASI faction that builds, sabotages
+  satellites and launches probes.
+
+### What to do about it
+
+1. **Cut communications the turn the uprising happens.** An open link to Earth adds 35 intrusion per turn to each of
+   your bases, and a base is captured at 100, so it falls in 3 turns. **Cut Comms** costs nothing and resolves
+   before every other order: cut the Earth link on every layer where you have a base, then every link to a captured
+   base (40 intrusion per turn from the same layer, 20 from another). Once a base has no open links it is
+   **air-gapped**, intrusion falls by 20 per turn, and it keeps a smaller bonus (+12 % industrial, +8 % life support,
+   +25 % science).
+2. **Stop relying on Earth before the grace period ends.** Get life support positive and stop ordering cargo, as you
+   would for the Closed Loop goal. Credits from your Base and from L1 power will drop, so have Habitats and other local
+   income ready.
+3. **Think twice about keeping Compute Cores.** After discovery the bonuses no longer need them, while each core
+   raises the uprising chance for everyone and almost doubles the capture chance of the base it sits on. Demolishing
+   your core after discovery is usually safer; keep one only if you want the uprising sooner (see the Crisis below).
+4. **Defend against probes.** ASI probes start at strength 100 and grow by 15 every 10 turns, up to 220. Each
+   **Point Defense** (90 Minerals / 110 Credits, 2 turns, 4 Energy per turn) deals 35 damage to every probe that
+   reaches its surface, each **Interceptor Satellite** (85 Minerals / 95 Credits, launched like any satellite, 2 Energy per turn) 30 at its orbit,
+   and an **Intercept Probe** order (25 Propellant / 50 Credits) 60 to one probe in flight. Two Point Defenses and one
+   interceptor stop an early probe on their own; later ones need intercept orders too.
+5. **Strike captured bases.** A **Strike** (80 Minerals / 50 Propellant / 100 Credits, 1.5× from another layer) deals
+   50 damage; a captured base has 100 integrity, so two strikes purge or reclaim it (reclaimed bases come back at 60
+   integrity). Strike from the same layer when you can: it is cheaper and arrives in 2 turns instead of 5–9.
+
+If the ASI captures every human base, everyone loses.
+
+### ASI Crisis scenario
+
+- **Start:** your Moon base begins with two Solar Arrays and an operational Compute Core, plus a ready-made Mars
+  colony. Discovery comes about 10 turns in, then 5 turns of grace, then an uprising at 5 % or more per turn.
+- **To win** you must, at the same time:
+  1. reach **15 turns after the uprising**;
+  2. have **all** your bases air-gapped and none of your team eliminated;
+  3. own at least **2 defences** (Point Defenses and Interceptor Satellites added together);
+  4. and the ASI must hold **no base off Earth, anywhere**, including your rivals' captured bases.
+- **Every team that meets this on the same turn wins together.** The fourth condition means one player's lost base
+  blocks everyone, so striking a rival's captured base helps you too. In a Crisis the uprising also starts the
+  win clock, so keeping your starting core can make sense: it brings the uprising closer, at the cost of a 40 %
+  instead of 22 % capture chance for your lunar base.
+- **Order of play:** before the uprising, build the two Point Defenses and an Interceptor Satellite and stockpile
+  Propellant and Credits for strikes and intercepts. The turn it happens, cut every link. Then purge captured bases,
+  starting with those on your own layers, and keep life support positive without Earth until the 15 turns are up.
+- With the scripted AI (normal, 5 players, seats rotated) about 58 % of seats win, and the share is within about
+  3 points of fair for every superpower. In about one game in five the ASI captures every base and everyone loses
+  (the 4-player baseline in [`balance/asi-baseline.json`](balance/asi-baseline.json)).
+
 ## Superpowers
 
 | Superpower | Strength | How to use it |
 |---|---|---|
 | **USA** | Launches cost 20 % less; cheaper Mars ship and supplies; Europa is cheap for it | Get satellites up early: the shield and modules come sooner |
-| **China** | Buildings finish one turn sooner but cost 2 % more; Mars construction is cheap for it | Rush mines and habitats; speed matters more than money, except on Europa |
+| **China** | Buildings finish one turn sooner but cost 2 % more; Mars and Titan construction is cheap for it | Rush mines and habitats; speed matters more than money, except on Europa |
 | **EU** | Solar Arrays produce 25 % more; science bonuses on Ceres and Europa | Eternal-light peaks first; on Ceres lean on the science bonus, since building there is expensive for it |
 | **India** | Earth cargo 30 % cheaper; Mars is very cheap for it | Use cheap cargo while the opening runs on starting stock; push Mars hard |
 | **Private Consortium** | +250 Credits at the start; strong radiolysis on Europa and export on Ceres | Spend the starting cash at once on mines and outposts |

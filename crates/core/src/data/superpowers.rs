@@ -192,19 +192,26 @@ impl Superpower {
         }
     }
 
-    /// Extra construction time reduction on Titan (offsets Titan's +1 turn surcharge for China).
+    /// Extra construction time reduction on Titan. Zero for everyone since rules 21: China's Titan edge is a
+    /// construction-cost discount instead (`titan_cost_permille_bonus`), for the same reason as on Mars at rules 19.
     pub const fn titan_build_turns_bonus(self) -> u8 {
         match self {
-            Superpower::China => 1,
-            _ => 0,
+            Superpower::Usa
+            | Superpower::China
+            | Superpower::Eu
+            | Superpower::India
+            | Superpower::PrivateConsortium => 0,
         }
     }
 
-    /// Extra build-time reduction specifically for `OceanDrill` on Titan.
+    /// Extra build-time reduction specifically for `OceanDrill` on Titan. Zero for everyone since rules 21.
     pub const fn titan_drill_turns_bonus(self) -> u8 {
         match self {
-            Superpower::China => 1,
-            _ => 0,
+            Superpower::Usa
+            | Superpower::China
+            | Superpower::Eu
+            | Superpower::India
+            | Superpower::PrivateConsortium => 0,
         }
     }
 
@@ -224,12 +231,13 @@ impl Superpower {
         }
     }
 
-    /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge (tuned at rules 20 on normal and hard, seats rotated).
+    /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge (tuned at rules 21 on normal and hard, seats rotated).
+    /// China's Titan edge is this discount since rules 21, replacing a turn off every Titan build and off the `OceanDrill`.
     pub const fn titan_cost_permille_bonus(self) -> i64 {
         match self {
             Superpower::Usa => 980,
-            Superpower::China => 1000,
-            Superpower::Eu => 1030,
+            Superpower::China => 965,
+            Superpower::Eu => 1045,
             Superpower::India => 960,
             Superpower::PrivateConsortium => 960,
         }

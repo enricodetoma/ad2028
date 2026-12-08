@@ -1,9 +1,60 @@
 # Superpower balance — scripted AI vs RL agent (Phase 1)
 
-Status: **General perks, China's Mars perk and every world surcharge retuned at `RULES_VERSION` 19 (2026-12-07) against the normal and hard scripted AI with rotated seats**: Phase 1 and both campaigns within about 4 points of the fair share, Titan, Ceres and Europa within about 6–7, Mars within 9, the ASI Crisis within 3 (next section). The nightly job now checks rotated 5-player baselines for every mode. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
+Status: **AI stalls fixed and the Titan and Europa surcharges retuned at `RULES_VERSION` 20 (2026-12-08)**: Europa and Titan seats almost all finish now; Phase 1, both campaigns, Europa and the ASI Crisis are within about 4 points of the fair share at normal and hard, Titan, Ceres within about 6, Mars within 9 (a joint search over EU and USA perks found nothing better; next section). The nightly job checks rotated 5-player baselines for every mode. Human play is still unmeasured. Sections 1–2 are the measurement at `RULES_VERSION` 11 (commit `c5d35f1`);
 section 0 records what changed afterwards (`RULES_VERSION` 12); the section "Check at `RULES_VERSION` 14" re-measures everything after the Ceres, Europa,
 Enceladus and Pluto work (commit `37b99ba`). It compares how the five superpowers do when played by the scripted AI (`crates/ai`)
 and by the RL balance probe (`rl/`, BC warm start + PPO). Both are machine players; human play is still unmeasured.
+
+## Change at `RULES_VERSION` 20 (2026-12-08)
+
+Four pieces, the first two found while looking at seats that never finished:
+
+1. **Europa AI lost its first Clipper** (`crates/ai`, no rules change). About 5 % of Europa seats built everything for the Jovian infrastructure goal
+   except a `ClipperProbe` at the flyby. The lunar Energy stock runs dry in the Europa scenario (the AI does not manage the Moon there), and the flyby
+   launch waited for a 25 Energy reserve, although the launch itself burns no Energy. The first Clipper now skips that reserve, and extra flyby craft leave
+   one slot free per rival with no Clipper yet (14 slots against 15 wanted by five full fleets). Europa finished seats (400 games, rotated, seed 9000):
+   952 → 998 ‰ at normal, 963 → 998 ‰ at hard. The Titan stock-cover rule from rules 19 is now a shared helper used by the Mars, Ceres and Europa build
+   orders too; it never triggered there in 400-game runs, so it only guards against the same stall.
+2. **Two ice deposits near every Titan start** (mapgen, the rules change). One `IceMiner` cannot feed a Titan habitat, greenhouse and electrolyser,
+   and starts whose only ice in reach was the guaranteed deposit never got a positive Water balance (a probe of 200 hard games: 28 such seats, the next ice
+   5–7 hexes away, rarely taken by a rival). `TITAN_START_ICE_DEPOSITS = 2` within `TITAN_START_ICE_RADIUS` (3). Unfinished hard seats in those games:
+   28 → 5, and the five finished two goals and only ran out of turns on the ocean goal; normal has none.
+3. **Europa surcharges retuned** after (1), averaged over four seeds (42, 4242, 9000, 777; 400 games each). Europa wins are shared on the first winning
+   turn, so the multiplier has sharp steps: India's share drops from 49 % at 937 to 35 % at 940 and 23 % at 946. Searched from India at 938.
+4. **Titan surcharges retuned** for the new maps (two seeds), a small gain (worst gap 7.0 → 6.2 on the search seeds).
+
+| Multiplier | USA | China | EU | India | Consortium |
+|---|---|---|---|---|---|
+| Titan (was) | 980 (970) | 1000 | 1030 (1035) | 960 (965) | 960 |
+| Europa (was) | 945 (940) | 980 (990) | 950 | 938 (930) | 1005 (1000) |
+
+**Mars: the EU and USA perks do not separate normal from hard.** The proposed fix was to lower the EU's atmosphere/MOXIE bonus (`mars_atmo_permille`)
+and the USA's supply discount (`mars_supply_cost_permille`), compensating with the construction cost. Measured: the USA's supply discount has **no effect**
+(the AI almost never sends Mars supply pods; 750 and 1000 give identical games), the EU's Mars solar bonus has none either, and the EU's atmosphere bonus and
+construction cost both move the EU the same way at both difficulties (atmosphere 950: EU 18 % normal / 34 % hard; 900 at cost 1000: 8 % / 28 %). A joint
+random search over the five Mars costs, the EU atmosphere bonus and the Consortium's (which shows the same normal-weak/hard-strong pattern) found nothing
+better than the current values in 100 iterations on three seeds. The likely cause is structural: the hard AI builds two `AtmoProcessor`s and the normal AI one,
+so the atmosphere perks pay twice at hard, while the normal AI is cost-bound. Mars stays at rules-19 values; fixing it needs a perk that acts on something
+both AI levels build equally, or human data on which difficulty to weight.
+
+Results with seats rotated (two seeds, 42 and 9000, 400 games each; largest gap from the fair share in points):
+
+| Mode | normal | hard |
+|---|---|---|
+| Phase 1 | 4.1 | 2.5 |
+| Moon → Mars | 3.2 | 3.0 |
+| Grand | 1.9 | 3.2 |
+| Mars | 8.9 | 7.9 |
+| Titan | 6.1 | 4.2 |
+| Ceres | 6.4 | 5.6 |
+| Europa | 2.9 | 1.7 |
+| ASI Crisis | 2.9 | 1.0 |
+
+Remaining asymmetry worth a follow-up: on Titan, China is weak at normal and strong at hard (20 % / 34 %); China's Titan perks include a turn off every
+build and off the `OceanDrill`, the same kind of time perk that was replaced by a cost discount on Mars at rules 19.
+
+**Tests changed.** Golden scripted game hash (`8_166_767_571_137_288_466`, the state hash covers the Titan map); new test
+`every_titan_start_has_two_ice_deposits_in_build_range`. All baselines in `docs/balance/` and `docs/balance/rotated/` regenerated.
 
 ## Change at `RULES_VERSION` 19 (2026-12-07)
 

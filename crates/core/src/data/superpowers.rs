@@ -224,13 +224,13 @@ impl Superpower {
         }
     }
 
-    /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge (tuned at rules 19 on normal and hard, seats rotated).
+    /// Multiplier (permille) on `TITAN_COST_PERMILLE` construction surcharge (tuned at rules 20 on normal and hard, seats rotated).
     pub const fn titan_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::Usa => 970,
+            Superpower::Usa => 980,
             Superpower::China => 1000,
-            Superpower::Eu => 1035,
-            Superpower::India => 965,
+            Superpower::Eu => 1030,
+            Superpower::India => 960,
             Superpower::PrivateConsortium => 960,
         }
     }
@@ -327,14 +327,14 @@ impl Superpower {
         }
     }
 
-    /// Multiplier (permille) on `EUROPA_COST_PERMILLE` construction surcharge (tuned at rules 19 on normal and hard, seats rotated).
+    /// Multiplier (permille) on `EUROPA_COST_PERMILLE` construction surcharge (tuned at rules 20 on normal and hard, seats rotated).
     pub const fn europa_cost_permille_bonus(self) -> i64 {
         match self {
-            Superpower::Usa => 940,
-            Superpower::China => 990,
+            Superpower::Usa => 945,
+            Superpower::China => 980,
             Superpower::Eu => 950,
-            Superpower::India => 930,
-            Superpower::PrivateConsortium => 1000,
+            Superpower::India => 938,
+            Superpower::PrivateConsortium => 1005,
         }
     }
 

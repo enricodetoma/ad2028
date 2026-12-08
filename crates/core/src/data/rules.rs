@@ -5,7 +5,7 @@ use crate::ids::{PlayerId, TeamId};
 use crate::resources::{ResourceKind, Stock};
 
 /// Save/rules version; bumped whenever rules or state layout change. Mismatches are refused.
-pub const RULES_VERSION: u32 = 19;
+pub const RULES_VERSION: u32 = 20;
 
 /// Reserved seat id for the rogue ASI faction once the uprising triggers.
 pub const ASI_PLAYER_ID: PlayerId = PlayerId(250);

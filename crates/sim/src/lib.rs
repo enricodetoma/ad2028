@@ -147,6 +147,8 @@ const WINNER_WINDOW: (u32, u32) = (100, 150);
 pub struct Report {
     /// Simulation mode used.
     pub mode: SimMode,
+    /// Superpowers rotated across seats (adds per-superpower win shares to the metrics).
+    pub rotated: bool,
     /// Games requested.
     pub games: usize,
     /// Games that ran (the rest had no valid map).
@@ -293,6 +295,7 @@ pub struct Report {
 pub fn summarize(cfg: &BatchConfig, results: &[GameResult]) -> Report {
     let mut r = Report {
         mode: cfg.mode,
+        rotated: cfg.rotate_superpowers,
         games: cfg.games,
         played: 0,
         seats: 0,
@@ -944,6 +947,29 @@ impl Report {
                     usize::try_from(self.orders).unwrap_or(0),
                 ),
             );
+        }
+        if self.rotated {
+            // With rotated seats every superpower sits the same number of times, so these win
+            // shares are the per-superpower balance signal (ties count for every tied seat).
+            let wins: Vec<(usize, usize)> = match self.mode {
+                SimMode::Phase1 => self.pioneer_by_superpower.to_vec(),
+                SimMode::Full | SimMode::Mars => self.mars_win_by_superpower.to_vec(),
+                SimMode::Grand | SimMode::Titan => self.titan_win_by_superpower.to_vec(),
+                SimMode::Ceres => self.ceres_win_by_superpower.to_vec(),
+                SimMode::Europa => self.europa_win_by_superpower.to_vec(),
+                SimMode::AsiCrisis => self
+                    .asi_by_superpower
+                    .iter()
+                    .map(|&(s, w, _)| (s, w))
+                    .collect(),
+                SimMode::Pluto => Vec::new(),
+            };
+            for (sp, (seats, won)) in Superpower::ALL.iter().zip(wins) {
+                put(
+                    &format!("superpower{}_win_permille", sp.code()),
+                    permille(won, seats),
+                );
+            }
         }
         m
     }
@@ -1766,6 +1792,28 @@ mod tests {
         assert!(a.europa_finished_seats > 0);
         assert!(a.metrics().contains_key("europa_finish_p50"));
         assert!(a.to_text().contains("Europa finished"));
+    }
+
+    #[test]
+    fn rotated_batches_report_per_superpower_win_shares() {
+        let mut c = cfg(1);
+        c.players = 5;
+        c.games = 5;
+        let plain = summarize(&c, &run_batch(&c)).metrics();
+        assert!(!plain.contains_key("superpower0_win_permille"));
+        c.rotate_superpowers = true;
+        let report = summarize(&c, &run_batch(&c));
+        let m = report.metrics();
+        for code in 0..5 {
+            let k = format!("superpower{code}_win_permille");
+            let v = m.get(&k).copied().unwrap_or(-1);
+            assert!((0..=1000).contains(&v), "{k} = {v}");
+        }
+        // Every superpower sits once per game when five seats rotate.
+        assert!(report
+            .pioneer_by_superpower
+            .iter()
+            .all(|(seats, _)| *seats == 5));
     }
 
     #[test]

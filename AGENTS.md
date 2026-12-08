@@ -12,7 +12,9 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 ## 0. Session handoff (read this first in a new session)
 
-**ASI discovery & uprising (`RULES_VERSION` 17, `PROTOCOL_VERSION` 6; rules now 18):** Opt-in `asi_enabled` (`false` by default) plus standalone `AsiCrisis` scenario (`VictoryMode::AsiCrisis`, `ScenarioKit::AsiCrisis`). Players build `ComputeCore`s to accelerate research and production while risking an uprising that destroys Earth logistics, rolls per-base initial captures, and spawns the core-internal ASI faction. Players can quarantine bases, intercept probes, and strike captured bases. The five-faction RL pilot informed the separate Phase 1 uprising profile. In the standalone Crisis, all teams qualifying on the first winning turn share the victory. See [the ASI plan](docs/asi-plan.md), [ADR 0015](docs/adr/0015-asi-discovery-and-uprising.md), and [the ASI baseline](docs/balance/asi-baseline.json).
+**ASI discovery & uprising (`RULES_VERSION` 17, `PROTOCOL_VERSION` 6; rules now 19):** Opt-in `asi_enabled` (`false` by default) plus standalone `AsiCrisis` scenario (`VictoryMode::AsiCrisis`, `ScenarioKit::AsiCrisis`). Players build `ComputeCore`s to accelerate research and production while risking an uprising that destroys Earth logistics, rolls per-base initial captures, and spawns the core-internal ASI faction. Players can quarantine bases, intercept probes, and strike captured bases. The five-faction RL pilot informed the separate Phase 1 uprising profile. In the standalone Crisis, all teams qualifying on the first winning turn share the victory. See [the ASI plan](docs/asi-plan.md), [ADR 0015](docs/adr/0015-asi-discovery-and-uprising.md), and [the ASI baseline](docs/balance/asi-baseline.json).
+
+**Superpower balance (2026-12-07, `RULES_VERSION` 19):** general perks (Consortium +250 Credits only, China builds at 102 %, India without a construction discount) and China's Mars perk (a cost discount, no longer a turn) retuned with every world surcharge; Phase 1 and both campaigns within about 4 points of a fair share at normal and hard, Mars within 9 (now EU vs USA), the others within about 7; Titan AI stall fixed except starts without a second reachable ice deposit (~2.5 % of hard seats); the nightly job checks `docs/balance/rotated/` (16 rotated 5-player baselines); see [the balance note](docs/balance/superpowers.md#change-at-rules_version-19-2026-12-07).
 
 **Superpower balance (2026-12-07, `RULES_VERSION` 18):** world construction-cost perks retuned against the normal and hard AI with rotated seats (`sim --rotate`); every superpower within 9 points of a fair share on Mars, Titan, Ceres and Europa at both difficulties, ASI Crisis within 3; open: a Titan ocean-goal AI stall (~4 % of normal seats) and Phase 1 general perks at normal; see [the balance note](docs/balance/superpowers.md#change-at-rules_version-18-2026-12-07).
 
@@ -60,8 +62,8 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles across layers, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `asi`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 18) |
-| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 16_291_730_597_684_802_662`) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `asi`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 19) |
+| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 6_401_669_975_518_727_216`) |
 
 **Other code:**
 
@@ -87,7 +89,7 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `tests/e2e/` | Playwright specs against the production build |
 | `web/src/net-protocol.ts`, `host-coordinator.ts`, `net-session.ts`, `relay-client.ts`, `online.ts`, `cloud-save.ts` | online play: game messages, the host's turn coordinator (orders, timers, AI takeover, per-seat views), `HostSession`/`GuestSession`, WebSocket link with reconnection, lobby UI flows, encrypted cloud saves |
 | `server/src/` | `protocol.ts` (relay envelope), `room.ts` (`RoomCore`: pure room logic, tested without a runtime), `room-do.ts`/`limiter-do.ts`/`index.ts` (Cloudflare adapters), integration tests against `wrangler dev` |
-| `docs/adr/`, `docs/balance/`, `docs/ops/` | ADRs 0001–0009, Phase 1, Mars and Titan balance notes/baselines (`baseline.json`, `mars-baseline.json`, `titan-baseline.json`), soak results and runbook |
+| `docs/adr/`, `docs/balance/`, `docs/ops/` | ADRs 0001–0009, Phase 1, Mars and Titan balance notes/baselines (`baseline.json`, `mars-baseline.json`, `titan-baseline.json`), rotated 5-player superpower baselines (`balance/rotated/`, checked nightly), soak results and runbook |
 | `docs/protocol.md`, `architecture.md`, `translating.md`, `extending.md`, `performance.md`, `phase-2-design.md` | reference documents |
 
 **Things a new session must know (caveats, not bugs we hid):**
@@ -336,6 +338,7 @@ cd tests/e2e && npm ci && npx playwright test --trace off
 # Headless balance sim (text, json or csv; deterministic for any --jobs)
 cargo run -p ad2028-sim --release -- --games 1000 --players 5 --seed 42 --jobs auto
 cargo run -p ad2028-sim --release -- --games 400 --players 5 --mode asi_crisis --rotate --jobs auto   # --rotate: superpowers rotate across seats (per-superpower balance)
+cargo run -p ad2028-sim --release -- --check docs/balance/rotated/mars-normal.json --jobs auto   # rotated baselines add superpower<N>_win_permille; the nightly job checks all of docs/balance/rotated/
 
 # Relay (local; copy .dev.vars.example to .dev.vars first)
 cd server && npx wrangler dev --port 8787 --local

@@ -31,7 +31,7 @@ import {
 
 const wasm = readFileSync(new URL('./wasm/ad2028_wasm_bg.wasm', import.meta.url));
 
-async function session(superpowers?: ('usa' | 'india' | null)[]) {
+async function session(superpowers?: ('usa' | 'china' | 'india' | null)[]) {
   return LocalSession.create(loopbackTransport(wasm), {
     seed: '2028',
     radius: 24,
@@ -56,12 +56,12 @@ describe('view model', () => {
   });
 
   it('prices orders with the superpower perks, like the core', async () => {
-    const s = await session(['india', 'usa', null]);
+    const s = await session(['china', 'usa', null]);
     const [v, rules] = [await s.view(), await s.rules()];
-    const solar: Order = { type: 'build', kind: 'solar_array', q: 0, r: 0 };
-    expect(orderCost(v, rules, solar).minerals).toBe(39); // 40 x 0.985, rounded down
-    const left = budgetAfter(v, rules, [solar, solar]);
-    expect(left.minerals).toBe(v.own.stock.minerals - 78);
+    const habitat: Order = { type: 'build', kind: 'habitat', q: 0, r: 0 };
+    expect(orderCost(v, rules, habitat).minerals).toBe(61); // 60 x 1.02, rounded down
+    const left = budgetAfter(v, rules, [habitat, habitat]);
+    expect(left.minerals).toBe(v.own.stock.minerals - 122);
     expect(orderCost(v, rules, { type: 'demolish', q: 0, r: 0 })).toEqual(zeroStock());
   });
 

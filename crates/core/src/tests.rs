@@ -413,7 +413,7 @@ fn contested_hex_goes_to_the_closer_contender_and_the_loser_pays_nothing() {
     assert_eq!(stock(&g, 0, R::Minerals), m0 + 4, "the loser pays nothing");
     assert_eq!(
         stock(&g, 1, R::Minerals),
-        m1 - 41 + 4 + 3, // player 1 is China: 40 Minerals at 1025 permille
+        m1 - 40 + 4 + 3, // player 1 is China: 40 Minerals at 1020 permille rounds down to 40
         "the winner pays and its outpost works"
     );
 }
@@ -556,13 +556,14 @@ fn cargo_costs_credits_arrives_after_the_delay_and_is_recorded() {
 }
 
 #[test]
-fn india_builds_two_and_a_half_percent_cheaper() {
+fn india_builds_at_the_base_price() {
     let mut g = game(4);
     assert_eq!(g.players()[3].superpower, crate::Superpower::India);
     let t = site(&g, 3, K::SolarArray, &[]);
     let m0 = stock(&g, 3, R::Minerals);
     run(&mut g, &[sub(3, vec![build(K::SolarArray, t)])]);
-    assert_eq!(stock(&g, 3, R::Minerals), m0 - 39 + 4);
+    // India's construction discount was removed at rules 19 (it keeps cheaper Earth cargo).
+    assert_eq!(stock(&g, 3, R::Minerals), m0 - 40 + 4);
 }
 
 #[test]
@@ -1381,7 +1382,7 @@ fn golden_scripted_game_hash() {
     assert_eq!(g.state_hash(), GOLDEN_SCRIPTED_GAME);
 }
 
-const GOLDEN_SCRIPTED_GAME: u64 = 16_291_730_597_684_802_662;
+const GOLDEN_SCRIPTED_GAME: u64 = 6_401_669_975_518_727_216;
 
 // ---------- diplomacy, sabotage, gifts and teams ----------
 

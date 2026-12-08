@@ -5,6 +5,10 @@ name: Balance regression
 #   cargo run -p ad2028-sim --release -- --games 300 --players 4 --seed 7000 --jobs auto --write-baseline docs/balance/baseline.json
 # The 5-player hard baseline seats all five superpowers (4 players never seat Private Consortium):
 #   cargo run -p ad2028-sim --release -- --games 300 --players 5 --seed 7000 --difficulty hard --jobs auto --write-baseline docs/balance/baseline-5p.json
+# docs/balance/rotated/ holds 5-player batches with the superpowers rotated across seats, one per mode and
+# difficulty; their superpower<N>_win_permille metrics catch a perk change that shifts one superpower's
+# share (docs/balance/superpowers.md). Regenerate one with, e.g.:
+#   cargo run -p ad2028-sim --release -- --games 200 --players 5 --seed 9000 --mode mars --difficulty normal --rotate --jobs auto --write-baseline docs/balance/rotated/mars-normal.json
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -26,3 +30,11 @@ jobs:
           cargo run -p ad2028-sim --release -- --check docs/balance/baseline-5p.json --jobs auto
           cargo run -p ad2028-sim --release -- --check docs/balance/mars-baseline.json --jobs auto
           cargo run -p ad2028-sim --release -- --check docs/balance/titan-baseline.json --jobs auto
+      - name: Compare with the rotated 5-player superpower baselines
+        run: |
+          fail=0
+          for f in docs/balance/rotated/*.json; do
+            echo "== $f"
+            cargo run -p ad2028-sim --release -- --check "$f" --jobs auto || fail=1
+          done
+          exit "$fail"

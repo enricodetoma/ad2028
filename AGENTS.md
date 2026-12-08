@@ -12,7 +12,9 @@ Read this file before making changes. Keep it up to date when decisions change.
 
 ## 0. Session handoff (read this first in a new session)
 
-**ASI discovery & uprising (`RULES_VERSION` 17, `PROTOCOL_VERSION` 6; rules now 19):** Opt-in `asi_enabled` (`false` by default) plus standalone `AsiCrisis` scenario (`VictoryMode::AsiCrisis`, `ScenarioKit::AsiCrisis`). Players build `ComputeCore`s to accelerate research and production while risking an uprising that destroys Earth logistics, rolls per-base initial captures, and spawns the core-internal ASI faction. Players can quarantine bases, intercept probes, and strike captured bases. The five-faction RL pilot informed the separate Phase 1 uprising profile. In the standalone Crisis, all teams qualifying on the first winning turn share the victory. See [the ASI plan](docs/asi-plan.md), [ADR 0015](docs/adr/0015-asi-discovery-and-uprising.md), and [the ASI baseline](docs/balance/asi-baseline.json).
+**ASI discovery & uprising (`RULES_VERSION` 17, `PROTOCOL_VERSION` 6; rules now 20):** Opt-in `asi_enabled` (`false` by default) plus standalone `AsiCrisis` scenario (`VictoryMode::AsiCrisis`, `ScenarioKit::AsiCrisis`). Players build `ComputeCore`s to accelerate research and production while risking an uprising that destroys Earth logistics, rolls per-base initial captures, and spawns the core-internal ASI faction. Players can quarantine bases, intercept probes, and strike captured bases. The five-faction RL pilot informed the separate Phase 1 uprising profile. In the standalone Crisis, all teams qualifying on the first winning turn share the victory. See [the ASI plan](docs/asi-plan.md), [ADR 0015](docs/adr/0015-asi-discovery-and-uprising.md), and [the ASI baseline](docs/balance/asi-baseline.json).
+
+**Balance (2026-12-08, `RULES_VERSION` 20):** two water-ice deposits guaranteed near every Titan start (fixes the last Titan AI stall), Europa AI first-Clipper launch fixed (Europa seats ~100 % finish), Titan and Europa surcharges retuned; Europa within 3 points of a fair share, Mars still 9 (EU and USA perk search found nothing: the USA supply discount has no effect on the AI, the atmosphere perks pay double at hard); see [the balance note](docs/balance/superpowers.md#change-at-rules_version-20-2026-12-08).
 
 **Superpower balance (2026-12-07, `RULES_VERSION` 19):** general perks (Consortium +250 Credits only, China builds at 102 %, India without a construction discount) and China's Mars perk (a cost discount, no longer a turn) retuned with every world surcharge; Phase 1 and both campaigns within about 4 points of a fair share at normal and hard, Mars within 9 (now EU vs USA), the others within about 7; Titan AI stall fixed except starts without a second reachable ice deposit (~2.5 % of hard seats); the nightly job checks `docs/balance/rotated/` (16 rotated 5-player baselines); see [the balance note](docs/balance/superpowers.md#change-at-rules_version-19-2026-12-07).
 
@@ -62,8 +64,8 @@ cd server && cp .dev.vars.example .dev.vars && cd ../tests/e2e && npm ci && npx 
 | `state.rs` | `GameSetup`, `GameState` (structures, satellites, climate, pioneers, PRNG, `state_hash`), `StructureKind` |
 | `view.rs` | `PlayerView` (explored/visible tiles across layers, public orbit/climate/goal race) and `visible_events` |
 | `save.rs` | `Game` (state + history) and replay-based saves (ADR 0001) |
-| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `asi`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 19) |
-| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 6_401_669_975_518_727_216`) |
+| `data/*.rs` | all tunables: `rules`, `buildings`, `orbit`, `climate`, `mars_climate`, `mars_mapgen`, `titan_climate`, `titan_mapgen`, `asi`, `kits`, `superpowers`, `mapgen` (`RULES_VERSION` = 20) |
+| `tests.rs` | rule tests and the golden scripted game (`GOLDEN_SCRIPTED_GAME = 8_166_767_571_137_288_466`) |
 
 **Other code:**
 
